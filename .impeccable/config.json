@@ -37,7 +37,7 @@
           "website/docs/reference.html"
         ],
         "createdAt": "2026-12-14T19:07:51.724Z",
-        "reason": "Inline code chips use the site-wide style (padding 1px 6px) shared by every docs page; table cells have 10px 14px padding. Checked in a screenshot."
+        "reason": "False alarm, same as the entry above: the .table wrapper has no padding, but each th and td inside it has 10px 14px, so the text sits inside the border (checked in a screenshot at 1440 px)."
       }
     ]
   }
