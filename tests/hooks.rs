@@ -884,7 +884,7 @@ fn level_two_recalls_the_repos_memories_above_the_gate() {
     w.memory(&w.home.join(".monot/global"), "empty-rows-rule", "preference", "source: G 2026-01-01T00:00:00Z\n", "Rule", "Treat empty rows as a bug in every export, never as data (ABC-12 style).");
 
     let ctx = w.pushed("S", "exports fail on empty rows in ABC-12").expect("level 2 injects");
-    assert!(ctx.starts_with("Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with the address.\n- "), "{ctx}");
+    assert!(ctx.starts_with("Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.\n- "), "{ctx}");
     let lines: Vec<&str> = ctx.lines().skip(1).collect();
     assert!(lines.len() <= 3 && ctx.chars().count() <= 1040, "{ctx}");
     let whole = long.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2616,7 +2616,7 @@ fn a_pick_that_passes_writes_its_result_for_the_tool_hook() {
     assert_eq!(
         result["text"],
         "Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: \
-         mcp__plugin_monot_monot__recall with the address.\n- decision 2026-01-02 \
+         mcp__plugin_monot_monot__recall with `query` set to the address.\n- decision 2026-01-02 \
          github.com/someone/app/bravo-walrus-header: The walrus export puts the header row first, before any data row."
     );
     assert!(!pick_file(&w, "S", "p1.running").exists());
@@ -3189,7 +3189,7 @@ fn the_first_tool_call_after_a_pick_delivers_it() {
         serde_json::from_str::<Value>(out.trim()).unwrap(),
         json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
             "Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: \
-             mcp__plugin_monot_monot__recall with the address.\n- decision 2026-01-02 \
+             mcp__plugin_monot_monot__recall with `query` set to the address.\n- decision 2026-01-02 \
              github.com/someone/app/walrus-header: The walrus export puts the header row first, before any data row."}})
     );
     assert_eq!(session_of(&w, "S")["ledger"], json!([address]));
@@ -3774,7 +3774,7 @@ fn session_start_adds_the_most_used_memories_once_per_context_window_with_hot_on
     assert_eq!(
         lines[0],
         "Memories that Claude used in the most earlier sessions (Monot). They reflect what was true when written. Full \
-         text: mcp__plugin_monot_monot__recall with the address."
+         text: mcp__plugin_monot_monot__recall with `query` set to the address."
     );
     assert_eq!(lines.len(), 4, "the first line and three memories: {ctx}");
     assert!(lines[1].ends_with(&format!("{}: The export queue drains nightly at 02:00, never by hand.", app("queue-drains-nightly"))), "{ctx}");
@@ -3851,7 +3851,7 @@ fn the_habit_list_holds_global_preferences_then_the_repos_own_on_startup_clear_a
         list,
         format!(
             "Monot: the user's standing habits. global/ ones apply in every repo; {APP}/ ones apply in this repo. Follow a habit \
-             when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with its address \
+             when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address \
              first.\n- global/answer-first: Put the answer first\n- global/small-commits: Keep commits small\n- {APP}/export-dates: Name \
              export files by date"
         ),
@@ -3875,7 +3875,7 @@ fn the_habit_list_holds_global_preferences_then_the_repos_own_on_startup_clear_a
     assert_eq!(
         habit_list(&outside, "O", "startup").unwrap(),
         "Monot: the user's standing habits. global/ ones apply in every repo. Follow a habit when the task touches it. For a \
-         line that says to read the rule, call mcp__plugin_monot_monot__recall with its address first.\n- global/answer-first: \
+         line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.\n- global/answer-first: \
          Put the answer first\n- global/small-commits: Keep commits small",
         "outside a repo the list holds global preferences only"
     );

@@ -38,7 +38,7 @@ open the PR and wait for CI
 ## Last answer
 Opened #48. CI passes except the Windows job, which times out in `cargo test export`. Next: find out why Windows is slow.
 
-Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with the address.
+Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test that runs longer than 60 s.
 ```
 
