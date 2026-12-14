@@ -58,7 +58,7 @@
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># you</span>
 why does the Windows job time out?
 <span class="c"># before claude reads the prompt, it sees</span>
-Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with the address.
+Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test that runs longer than 60 s.</code></pre></div>
 <p>Each line is <code class="long">- &lt;type&gt; &lt;date&gt; &lt;address&gt;: &lt;text&gt;</code>. Claude can read the whole memory with the address, or <a href="mcp-tools.html#forget">forget</a> one that Monot wrote.</p>
 <div class="table"><table><thead><tr><th>Recall looks in</th><th>Path</th></tr></thead><tbody><tr><td>Monot's memories for the repo</td><td><code class="long">~/.monot/repos/&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/</code></td></tr><tr><td>Claude Code's built-in memory (read only, <code>MEMORY.md</code> skipped)</td><td><code class="long">~/.claude/projects/&lt;slug&gt;/memory/</code></td></tr><tr><td>Global memories, for every repo</td><td><code>~/.monot/global/</code></td></tr></tbody></table></div>
@@ -80,7 +80,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
 <h2 id="the-habit-list">The habit list</h2>
 <p>At session start, and after <code>/clear</code> or a compaction, Monot lists your preferences: every global one, then the repo's own. Claude follows a line when the task touches it.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># before your first prompt, claude sees</span>
-Monot: the user's standing habits. global/ ones apply in every repo; github.com/acme/exporter/ ones apply in this repo. Follow a habit when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with its address first.
+Monot: the user's standing habits. global/ ones apply in every repo; github.com/acme/exporter/ ones apply in this repo. Follow a habit when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.
 - global/small-commits: Keep each commit to one change
 - github.com/acme/exporter/export-dates: Name export files by date</code></pre></div>
 <details class="more"><summary>details</summary><p>The list has no length limit. Past 10,000 characters, Claude Code saves it to a file and shows Claude the path and a preview. A flagged preference is left out until the flag clears.</p></details>

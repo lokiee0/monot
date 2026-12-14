@@ -161,7 +161,7 @@ fn habits() -> Result<()> {
     let lines: Vec<String> = list.iter().map(|c| format!("- {}: {}", c.address, c.description)).collect();
     let text = format!(
         "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
-         For a line that says to read the rule, call mcp__plugin_monot_monot__recall with its address first.\n{}",
+         For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.\n{}",
         lines.join("\n")
     );
     let global = list.iter().filter(|c| c.address.starts_with("global/")).count();
