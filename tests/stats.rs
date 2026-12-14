@@ -9,10 +9,11 @@ use std::process::{Command, Stdio};
 /// UTC+05:30 all year, so a line at 20:00 UTC counts on the next local day.
 const TZ: &str = "Asia/Kolkata";
 
-const FIELDS: [&str; 42] = [
+const FIELDS: [&str; 43] = [
     "day", "written_at", "versions", "sessions", "prompts", "searched", "prompt_skips", "injections",
     "identifier_rule", "echoes", "used_signal", "hook_ms", "index_size", "pick_jobs", "picks", "pick_skips",
     "picks_delivered", "pick_drops", "picks_used", "pick_cost", "pick_ms", "pushes", "right_pushes", "late_pushes",
+    "push_used",
     "extraction_runs", "facts", "suggestions", "strikes", "failed_sessions", "stops", "extraction_cost",
     "extraction_ms", "redactions", "own_tool_calls", "update_check", "errors", "added_tokens", "cached_input", "models",
     "hot_delivered", "hot_used", "model_tokens",
@@ -247,7 +248,7 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "pick_skips": {"too_big": 1, "rot": 1}, "picks_delivered": 1, "pick_drops": {"late": 1, "ledger": 1},
                "picks_used": {"yes": 0, "judged": 0}, "pick_cost": 0.875, "pick_ms": 2000,
                "pushes": {"settle": 1, "sibling": 1}, "right_pushes": {"right": 0, "wrong": 0, "unjudged": 0},
-               "late_pushes": {"late": 0, "judged": 0}, "extraction_runs": 1,
+               "late_pushes": {"late": 0, "judged": 0}, "push_used": {}, "extraction_runs": 1,
                "facts": {"new": 3, "replaced": 1, "reconciled": 0, "skipped": 2, "dropped": 1}, "suggestions": 1,
                "strikes": 2,
                "failed_sessions": 1, "stops": 1, "extraction_cost": 0.5, "extraction_ms": 20000, "redactions": 1,
@@ -264,7 +265,7 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "pick_jobs": 0, "picks": 0, "pick_skips": {}, "picks_delivered": 0, "pick_drops": {},
                "picks_used": {"yes": 0, "judged": 0}, "pick_cost": 0.0, "pick_ms": 0, "pushes": {},
                "right_pushes": {"right": 0, "wrong": 0, "unjudged": 0}, "late_pushes": {"late": 0, "judged": 0},
-               "extraction_runs": 0, "facts": {"new": 0, "replaced": 0, "reconciled": 0, "skipped": 0, "dropped": 0},
+               "push_used": {}, "extraction_runs": 0, "facts": {"new": 0, "replaced": 0, "reconciled": 0, "skipped": 0, "dropped": 0},
                "suggestions": 0, "strikes": 0, "failed_sessions": 0, "stops": 0, "extraction_cost": 0.0,
                "extraction_ms": 0, "redactions": 0, "own_tool_calls": {}, "update_check": {}, "errors": 0,
                "added_tokens": {"injections": 0, "picks": 0, "pushes": 0, "hot": 0}, "cached_input": {"read": 0, "total": 0},
@@ -287,7 +288,7 @@ fn an_extract_lines_reconciles_count_in_the_row_and_in_the_stats_text() {
     assert_eq!(h.row("2026-01-10")["facts"], json!({"new": 3, "replaced": 1, "reconciled": 2, "skipped": 0, "dropped": 0}));
     let lines: Vec<Vec<&str>> = text.lines().skip(1).map(|l| l.split(' ').collect()).collect();
     let (header, row) = (&lines[0], &lines[1]);
-    assert_eq!(header.len(), 19, "{text}");
+    assert_eq!(header.len(), 20, "{text}");
     let at = header.iter().position(|c| *c == "facts_new").unwrap();
     assert_eq!(header[at..at + 3], ["facts_new", "facts_replaced", "facts_reconciled"], "{text}");
     assert_eq!(row[at..at + 3], ["3", "1", "2"], "{text}");
@@ -741,6 +742,43 @@ fn a_push_is_right_wrong_or_unjudged_and_late_after_an_edit_on_its_branch() {
     let row = h.row("2026-01-10");
     assert_eq!(row["right_pushes"], json!({"right": 2, "wrong": 1, "unjudged": 1}));
     assert_eq!(row["late_pushes"], json!({"late": 2, "judged": 5}));
+}
+
+/// A push is used when the turn that delivered it repeats an identifier of its line that the prompt lacks. An
+/// unanswered turn and a line without identifiers are not judged, and a compact push is not judged for late push.
+#[test]
+fn a_push_is_used_by_route_and_a_compact_push_is_never_late() {
+    let h = Home::new("push-used");
+    let push = |sid: &str, prompt: &str, iso: &str, how: &str, extra: Value| {
+        let line = json!({"event": "pushed", "session": sid, "at": ms(iso) + 10, "how": how, "branch": "feat/x",
+                          "aliases": [], "address": "app/handoffs/feat--x"});
+        [recall(iso, sid, 50, json!({"prompt_hash": fnv(prompt)})), with(line, extra)]
+    };
+    let ids = json!({"identifiers": ["src/a.py", "QQ-11"]});
+    let mut log = vec![];
+    log.extend(push("U1", "go on", "2026-01-10T06:00:00Z", "settle", ids.clone()));
+    log.extend(push("U2", "open src/a.py", "2026-01-10T06:10:00Z", "settle", ids.clone()));
+    log.extend(push("U3", "wait", "2026-01-10T06:20:00Z", "alias", ids.clone()));
+    log.extend(push("U4", "old", "2026-01-10T06:30:00Z", "alias", json!({})));
+    log.extend(push("U5", "after compaction", "2026-01-10T06:40:00Z", "compact", ids));
+    h.log(&log);
+    let read = |iso: &str| tool(iso, "Read", json!({"file_path": "src/a.py"}));
+    let on = |line: Value| with(line, json!({"gitBranch": "feat/x"}));
+    let asked = |iso: &str, text: &str| on(user(iso, text, json!({})));
+    h.transcript("U1", &[asked("2026-01-10T06:00:01Z", "go on"), on(read("2026-01-10T06:00:05Z"))]);
+    h.transcript("U2", &[asked("2026-01-10T06:10:01Z", "open src/a.py"), on(read("2026-01-10T06:10:05Z"))]);
+    h.transcript("U3", &[asked("2026-01-10T06:20:01Z", "wait")]);
+    h.transcript("U4", &[asked("2026-01-10T06:30:01Z", "old"), on(read("2026-01-10T06:30:05Z"))]);
+    h.transcript("U5", &[
+        asked("2026-01-10T06:35:00Z", "edit it"),
+        on(tool("2026-01-10T06:35:05Z", "Edit", json!({"file_path": "b.py"}))),
+        asked("2026-01-10T06:40:01Z", "after compaction"),
+        on(read("2026-01-10T06:40:05Z")),
+    ]);
+    h.job();
+    let row = h.row("2026-01-10");
+    assert_eq!(row["push_used"], json!({"compact": {"yes": 1, "judged": 1}, "settle": {"yes": 1, "judged": 2}}));
+    assert_eq!(row["late_pushes"], json!({"late": 0, "judged": 4}));
 }
 
 /// Spec tests 1 and 4, against the harness's `daily` on the same made-up home: some of the home's lines lack the 0.10.0

@@ -873,8 +873,13 @@ fn prefix(c: &Candidate) -> String {
 /// The identifiers of a line of `c`: `IDENT` of `eval/harness.py` over the text after the prefix, since every address
 /// holds a `/`, without repeats.
 pub fn identifiers(c: &Candidate, line: &str) -> Vec<String> {
+    identifiers_in(&line[prefix(c).len()..])
+}
+
+/// Each `IDENT` match of `text`, without repeats.
+pub(crate) fn identifiers_in(text: &str) -> Vec<String> {
     let mut ids: Vec<String> = vec![];
-    for m in IDENT.find_iter(&line[prefix(c).len()..]) {
+    for m in IDENT.find_iter(text) {
         if !ids.iter().any(|i| i == m.as_str()) {
             ids.push(m.as_str().to_string());
         }

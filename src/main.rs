@@ -398,7 +398,8 @@ fn recall(started: u128) -> Result<()> {
         };
         let pushed = format!("{header} {reflects}\n\n{body}");
         log(json!({"event": "pushed", "session": sid, "address": address, "how": how,
-                   "branch": rec.branch, "aliases": rec.aliases, "chars": pushed.chars().count()}));
+                   "branch": rec.branch, "aliases": rec.aliases, "chars": pushed.chars().count(),
+                   "identifiers": index::identifiers_in(body)}));
         context.push(pushed);
         see(&mut s, &address);
         injected.push(address);

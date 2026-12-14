@@ -338,7 +338,7 @@ A candidate labeled useful that the gate did not inject.
 _Avoid_: false negative, gap
 
 **Used signal**:
-The mechanical check that an injected memory was used: the next assistant turn quotes its address, expands it, or repeats one of its identifiers that the prompt lacked. The prompt lacks an identifier unless its text holds it with no letter, digit, `_` or `-` right after it, and a queued prompt, which has no transcript line of its own, gets no turn. It only sends a label to a person when it disagrees with the judge.
+The mechanical check that an injected memory or a pushed handoff record was used: the next assistant turn quotes its address, expands it, or repeats one of its identifiers that the prompt lacked. The prompt lacks an identifier unless its text holds it with no letter, digit, `_` or `-` right after it, and a queued prompt, which has no transcript line of its own, gets no turn. A push is checked on the turn that delivered it, only when that turn is answered, and counted by route; a push logged without its identifiers is not judged. It only sends a label to a person when it disagrees with the judge.
 _Avoid_: citation check, usage metric
 
 **False injection**:
@@ -378,7 +378,7 @@ A handoff record push to a session that shares one of the record's aliases, or t
 _Avoid_: correct push, hit, good push
 
 **Late push**:
-A handoff record push that arrives after a turn on its branch already edited a file or made a commit.
+A handoff record push that arrives after a turn on its branch already edited a file or made a commit. A push by the compact route is not judged: it re-sends the record after the context was compacted, so the edits of that task come before it.
 _Avoid_: slow push, missed push
 
 **No-harm change**:
