@@ -62,7 +62,8 @@ claude plugin marketplace add rajnandan1/monot
 claude plugin install monot@monot</code></pre></div>
 <p>The first command checks the SHA-256 hash of the release and needs no Rust. <code>~/.local/bin</code> must be on your <code>PATH</code>; a session tells you when it cannot find <code>monot</code>.</p>
 <p>To read the install script before it runs:</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>curl -fsSLo install.sh https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh
+<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>cd "$(mktemp -d)"
+curl -fsSLo install.sh https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh
 less install.sh
 sh install.sh</code></pre></div>
 <h2 id="install-with-claude-code">Install with Claude Code</h2>

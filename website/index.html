@@ -193,7 +193,7 @@ Opened #48. CI passes except the Windows job, which times out in `cargo test exp
           <tr>
             <th scope="row">who writes it</th>
             <td data-label="auto memory">Claude, during the session.</td>
-            <td data-label="monot">A model, from the transcript, after the session ends.</td>
+            <td data-label="monot">A model, from the transcript, after the session ends. Claude can also save one with the <code>remember</code> tool.</td>
           </tr>
           <tr>
             <th scope="row">what Claude gets</th>
@@ -203,13 +203,13 @@ Opened #48. CI passes except the Windows job, which times out in `cargo test exp
           <tr>
             <th scope="row">per branch</th>
             <td data-label="auto memory">Nothing. It keeps one folder per repository.</td>
-            <td data-label="monot">A handoff record for each branch: goal, identifiers, last ask, last answer.</td>
+            <td data-label="monot">A handoff record for each branch other than <code>main</code> or <code>master</code>: goal, identifiers, last ask, last answer.</td>
           </tr>
         </tbody>
       </table>
     </div>
+    <p class="fig-cap">The auto memory facts come from <a href="https://code.claude.com/docs/en/memory">Claude Code's memory docs</a>.</p>
   </div></section>
-
 
   <section class="section" id="how"><div class="wrap">
     <p class="eyebrow"># how it works</p>

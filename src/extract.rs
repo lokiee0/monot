@@ -1239,16 +1239,16 @@ pub fn settings_text(home: &Path) -> String {
 }
 
 /// A key's value in `extract.toml`'s text, quotes and a `#` comment after it trimmed; None when the line is missing or
-/// empty. A `#` inside quotes is part of the value.
+/// empty. A `#` inside quotes is part of the value, and a value in triple quotes reads as in single ones.
 fn setting(toml: &str, key: &str) -> Option<String> {
     toml.lines()
         .filter_map(|l| l.split_once('='))
         .find(|(k, _)| k.trim() == key)
         .map(|(_, v)| {
             let v = v.trim();
-            match v.strip_prefix('"') {
-                Some(quoted) => quoted.split('"').next().unwrap_or_default(),
-                None => v.split('#').next().unwrap_or_default().trim(),
+            match v.starts_with('"') {
+                true => v.trim_start_matches('"').split('"').next().unwrap_or_default(),
+                false => v.split('#').next().unwrap_or_default().trim(),
             }
             .to_string()
         })
@@ -1565,6 +1565,7 @@ mod tests {
         assert_eq!((off.extract, off.pick), (false, true), "extract = false leaves picks on");
         assert!(load("pick = false\n").unwrap().extract, "pick = false leaves extraction on");
         let commented = load("model = \"a#b\"  # the model\npick = true  # on\nextract = false # off\npick_cap = 4 # four\n").unwrap();
+        assert_eq!(load("model = \"\"\"claude-opus-5-5\"\"\"\n").unwrap().model, "claude-opus-5-5", "triple quotes");
         assert_eq!(
             (commented.model.as_str(), commented.pick, commented.extract, commented.pick_cap),
             ("a#b", true, false, 4),
