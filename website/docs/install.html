@@ -61,6 +61,11 @@ curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | 
 claude plugin marketplace add rajnandan1/monot
 claude plugin install monot@monot</code></pre></div>
 <p>The first command checks the SHA-256 hash of the release and needs no Rust. <code>~/.local/bin</code> must be on your <code>PATH</code>; a session tells you when it cannot find <code>monot</code>.</p>
+<p>To read the install script before it runs:</p>
+<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>cd "$(mktemp -d)"
+curl -fsSLo install.sh https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh
+less install.sh
+sh install.sh</code></pre></div>
 <h2 id="install-with-claude-code">Install with Claude Code</h2>
 <p>Paste this into a Claude Code session. Claude shows each command before it runs it.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>[ text ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>Install Monot, the memory plugin for Claude Code, on this machine. Show me each command before you run it.
@@ -80,7 +85,7 @@ claude plugin install monot@monot</code></pre></div>
 /Users/you/.monot/repos/github.com/acme/exporter/handoffs/abc-12-empty-rows.md</code></pre></div>
 <p>To watch Monot work, run <code>monot dashboard</code> in your own terminal. It shows how many prompts got a memory, what reaches Claude as it happens, whether anything is stuck, and the last 30 days (<a href="dashboard.html">dashboard docs</a>).</p>
 <h2 id="update">Update</h2>
-<p>A release build updates itself in the background: it checks for a new release at most once in 24 hours, replaces the binary, then updates the plugin. Open sessions get the new version after you restart Claude Code.</p>
+<p>A release build updates itself in the background: it checks for a new release at most once in 24 hours, checks the SHA-256 hash of the new binary, replaces the binary, then updates the plugin. Open sessions get the new version after you restart Claude Code.</p>
 <p>To turn the update check off, set <code>MONOT_UPDATE</code> in <code>~/.claude/settings.json</code>:</p>
 <div class="code" data-copy-root><div class="code-bar"><span>[ json ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>{
   <span class="k">"env"</span>: {

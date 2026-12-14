@@ -181,6 +181,35 @@ Opened #48. CI passes except the Windows job, which times out in `cargo test exp
     </figure>
   </div></section>
 
+  <section class="section" id="built-in-memory"><div class="wrap">
+    <p class="eyebrow"># with claude code's memory</p>
+    <h2 class="h2">Monot works next to Claude Code's memory.</h2>
+    <p class="lede">Keep Claude Code's auto memory on. Monot reads its files too.</p>
+    <div class="flows vs">
+      <table>
+        <caption class="sr-only">Claude Code's auto memory and Monot, side by side</caption>
+        <thead><tr><th scope="col">what</th><th scope="col">claude code's auto memory</th><th scope="col">monot</th></tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row">who writes it</th>
+            <td data-label="auto memory">Claude, during the session.</td>
+            <td data-label="monot">A model, from the transcript, after the session ends. Claude can also save one with the <code>remember</code> tool.</td>
+          </tr>
+          <tr>
+            <th scope="row">what Claude gets</th>
+            <td data-label="auto memory">The first 200 lines or 25 KB of <code>MEMORY.md</code>, at session start.</td>
+            <td data-label="monot">Up to 3 memories that match the prompt, on each prompt.</td>
+          </tr>
+          <tr>
+            <th scope="row">per branch</th>
+            <td data-label="auto memory">Nothing. It keeps one folder per repository.</td>
+            <td data-label="monot">A handoff record for each branch other than <code>main</code> or <code>master</code>: goal, identifiers, last ask, last answer.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fig-cap">The auto memory facts come from <a href="https://code.claude.com/docs/en/memory">Claude Code's memory docs</a>.</p>
+  </div></section>
 
   <section class="section" id="how"><div class="wrap">
     <p class="eyebrow"># how it works</p>
@@ -339,7 +368,7 @@ Opened #48. CI passes except the Windows job, which times out in `cargo test exp
       </table>
     </div>
     <ul class="facts">
-      <li>With a Claude plan login, the calls count against your plan's limits at no extra cost. With an Anthropic Console login, they are billed as API usage.</li>
+      <li>With a Claude plan login, the calls count against your plan's limits at no extra cost. With an Anthropic Console login, they are billed as API usage. <code>monot stats</code> shows the tokens they used.</li>
             <li><code>MONOT=0 claude</code> turns Monot's hooks off for one session.</li>
       <li>Nothing else leaves your machine. <a href="docs/index.html">The full list is in the docs.</a></li>
     </ul>

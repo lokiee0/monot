@@ -312,6 +312,8 @@ h1, h2, h3 { font-weight: 500; margin: 0; text-wrap: balance; }
 .flows thead th:nth-child(1) { width: 17%; }
 .flows thead th:nth-child(2) { width: 41%; }
 .flows thead th:nth-child(3) { width: 18%; }
+.flows.vs thead th:nth-child(1) { width: 20%; }
+.flows.vs thead th:nth-child(n+2) { width: 40%; }
 .flows tbody tr + tr { border-top: 1px solid var(--line); }
 .flows tbody th { font-size: 15px; font-weight: 600; }
 .flows tbody th a { color: var(--fg); text-decoration-color: var(--fg-dim); }
