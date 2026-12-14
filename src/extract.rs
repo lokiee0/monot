@@ -400,10 +400,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         fs::read(&e.transcript).map_err(|err| Fail::Strike(format!("transcript: {err}")))?;
     data.truncate(data.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1));
     let turns = turn::turns(&data);
-    let split = turns
-        .iter()
-        .position(|(_, end)| *end as u64 > e.cursor)
-        .unwrap_or(turns.len());
+    let split = first_new(&turns, e.cursor);
     let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": data.len(), "model": s.model});
     if !turns[split..].iter().any(|(t, _)| read(t)) {
         detail["proposed"] = json!(0);
@@ -810,6 +807,11 @@ fn condense(turns: &[(Turn, usize)], split: usize) -> (String, bool) {
 }
 
 /// A turn the extraction input holds: a real prompt, or a task notification that Claude answered in text.
+/// The first turn whose content ends past the cursor. Turns from there on are new.
+fn first_new(turns: &[(Turn, usize)], cursor: u64) -> usize {
+    turns.iter().position(|(_, end)| *end as u64 > cursor).unwrap_or(turns.len())
+}
+
 fn read(t: &Turn) -> bool {
     t.real || t.events.iter().any(|e| matches!(e, Event::Text(_)))
 }
@@ -1849,6 +1851,29 @@ mod tests {
         assert!(text.starts_with("[relayed] Please carry out this task from my Orca coordinator.\n[pasted] Always rebase onto main.\n\
                                   [user] Give times in IST from now on.\n[pasted] log: keep dates dotted\n[user] Can’t we keep dates dotted too?"), "{text}");
         assert_eq!(short_form(&turns[1].0), format!("[user] {}", turns[1].0.ask), "picks keep the prompt as it is");
+    }
+
+    #[test]
+    fn metadata_after_the_cursor_makes_no_turn_new() {
+        let user = |t: &str| json!({"type": "user", "message": {"content": t}});
+        let said = |t: &str| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}});
+        let bytes = |v: &[Value]| v.iter().map(|l| format!("{l}\n")).collect::<String>();
+        let answered = bytes(&[user("fix the export"), said("done")]);
+        let cursor = answered.len() as u64;
+        let metadata = bytes(&[
+            json!({"type": "ai-title", "title": "made up"}),
+            json!({"type": "mode", "mode": "plan"}),
+            json!({"type": "away_summary", "summary": "made up"}),
+        ]);
+        let turns = turn::turns(format!("{answered}{metadata}").as_bytes());
+        let split = first_new(&turns, cursor);
+        assert!(!turns[split..].iter().any(|(t, _)| read(t)), "metadata made a turn new");
+
+        let asked = bytes(&[user("now add a test"), said("added")]);
+        let turns = turn::turns(format!("{answered}{metadata}{asked}").as_bytes());
+        let split = first_new(&turns, cursor);
+        assert_eq!(split, 1);
+        assert!(read(&turns[split].0));
     }
 
     #[test]
