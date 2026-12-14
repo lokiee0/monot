@@ -33,6 +33,8 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from functools import reduce
+from operator import add
 
 PROJECTS = os.path.expanduser("~/.claude/projects")
 EVAL = os.path.join(os.environ.get("MONOT_HOME") or os.path.expanduser("~/.monot"), "eval")
@@ -1481,7 +1483,8 @@ def daily(orhome):
     total = lambda lines, key: sum(e.get(key) or 0 for e in lines)
     model_of = lambda t: next((g["model"] for g in t["groups"] if g["model"] and g["model"] != "<synthetic>"), None)
     local = lambda t: datetime.fromtimestamp(t["start"].timestamp()).date().isoformat()
-    cost = lambda lines: sum((e.get("cost") or 0.0 for e in lines), 0.0)
+    # not sum(): from Python 3.12 it rounds floats unlike the binary's plain addition
+    cost = lambda lines: reduce(add, (e.get("cost") or 0.0 for e in lines), 0.0)
     last = None
     for day, by in sorted(days.items()):
         seen = []
