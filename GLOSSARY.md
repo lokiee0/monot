@@ -386,12 +386,16 @@ A change that cannot make a session worse by design. It never removes or rewrite
 _Avoid_: safe change, sure win, absolute improvement
 
 **Daily stats**:
-One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals.
+One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals. From 0.23.0 a row also holds the model tokens.
 _Avoid_: metrics, telemetry, analytics, dashboard
 
 **Added tokens**:
 An estimate of the tokens that the gate's injections, the delivered picks, the handoff record pushes and the hot cache of a day added to context windows, each counted apart: their characters divided by 4. The log records the characters from 0.17.0 on, so an older line counts 0.
 _Avoid_: token cost, context size
+
+**Model tokens**:
+The tokens of a day's pick and extraction lines that called the model through `claude`, each counted apart: the lines with tokens (`runs`), their `tokens_in` (cached input included) and their `tokens_out`. They show what Monot takes from a Claude plan's usage limits, which `cost` does not. A row written before 0.23.0 lacks them, so it counts 0.
+_Avoid_: usage, spend, burn
 
 **Cached input share**:
 The share of a day's input tokens that came from the prompt cache: `cache_read_input_tokens` over the sum of `input_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens`, from the `usage` of each assistant message in the transcripts. A message counts once, however many lines Claude Code writes for it. It covers the turns that started that day, in the sessions with a log line that day.

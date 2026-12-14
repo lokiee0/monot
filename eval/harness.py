@@ -1570,7 +1570,10 @@ def daily(orhome):
             cached_input=dict(read=cached["read"], total=cached["total"]),
             models={m: dict(sessions=len(c["sessions"]), injections=c["injections"],
                             used_signal=dict(yes=c["used"]["yes"], judged=c["used"]["judged"])) for m, c in sorted(models.items())},
-            hot_delivered=len(by["hot"]), hot_used=dict(yes=hot["yes"], judged=hot["judged"])),
+            hot_delivered=len(by["hot"]), hot_used=dict(yes=hot["yes"], judged=hot["judged"]),
+            model_tokens={k: dict(runs=sum((e.get("tokens_in") or 0) + (e.get("tokens_out") or 0) > 0 for e in lines),
+                                  input=total(lines, "tokens_in"), output=total(lines, "tokens_out"))
+                          for k, lines in (("picks", by["pick"]), ("extraction", ex))}),
             separators=(",", ":")))
 
 

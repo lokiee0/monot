@@ -58,6 +58,29 @@ struct Added {
     hot: u64,
 }
 
+/// A day's pick or extraction lines that called the model: their count and tokens, cached input included.
+#[derive(Serialize, Default)]
+struct Tokens {
+    runs: u64,
+    input: u64,
+    output: u64,
+}
+
+impl Tokens {
+    fn add(&mut self, e: &Value) {
+        let (input, output) = (e["tokens_in"].as_u64().unwrap_or(0), e["tokens_out"].as_u64().unwrap_or(0));
+        self.runs += u64::from(input + output > 0);
+        self.input += input;
+        self.output += output;
+    }
+}
+
+#[derive(Serialize, Default)]
+struct ModelTokens {
+    picks: Tokens,
+    extraction: Tokens,
+}
+
 #[derive(Serialize, Default)]
 struct Cached {
     read: u64,
@@ -124,6 +147,7 @@ pub(crate) struct Row {
     models: BTreeMap<String, ByModel>,
     hot_delivered: u64,
     hot_used: Used,
+    model_tokens: ModelTokens,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -491,6 +515,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
                     bump(&mut r.pick_skips, &e["skip"]);
                 }
                 r.pick_cost += e["cost"].as_f64().unwrap_or(0.0);
+                r.model_tokens.picks.add(e);
                 pick_ms.extend(e["ms"].as_i64());
             }
             "deliver" => {
@@ -520,6 +545,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
                 }
                 r.suggestions += n(&e["suggestions"]);
                 r.extraction_cost += e["cost"].as_f64().unwrap_or(0.0);
+                r.model_tokens.extraction.add(e);
                 extraction_ms.extend(e["ms"].as_i64());
             }
             "redacted" => r.redactions += 1,
@@ -996,7 +1022,8 @@ pub fn table(from: &str, to: &str, locked_out: bool) -> crate::Result<String> {
     Ok(lines.join("\n"))
 }
 
-/// The lines after the totals: extraction cost per used memory, the tokens Monot added, the hot cache, and the split by model.
+/// The lines after the totals: extraction cost per used memory, the model tokens, the tokens Monot added, the hot cache,
+/// and the split by model.
 fn summary(rows: &[&Value]) -> Vec<String> {
     let sum = |p: &str| rows.iter().filter_map(|r| r.pointer(p).and_then(Value::as_u64)).sum::<u64>();
     let cost: f64 = rows.iter().filter_map(|r| r["extraction_cost"].as_f64()).sum();
@@ -1019,11 +1046,20 @@ fn summary(rows: &[&Value]) -> Vec<String> {
         .iter()
         .map(|(m, [s, i, y, j])| format!("{m}: sessions {s}, injections {i}, used_signal {y}/{j}"))
         .collect();
+    let model = |of: &str| {
+        let n = |k: &str| sum(&format!("/model_tokens/{of}/{k}"));
+        format!("{} runs, {} in, {} out", n("runs"), n("input"), n("output"))
+    };
     vec![
         format!(
             "Extraction cost per used memory: {per} ({cost:.2} USD of extraction over {} used-signal yes: {injections} \
              injections, {picks} picks).",
             injections + picks
+        ),
+        format!(
+            "Model tokens of Monot's own claude calls, cached input included: picks {}; extraction {}.",
+            model("picks"),
+            model("extraction")
         ),
         format!(
             "Added tokens, estimated as characters / 4: injections {}, picks {}, pushes {}. Cached input share: \
@@ -1108,7 +1144,8 @@ Usage: monot stats [--memories] [FROM [TO]]
 
 Prints the daily stats from FROM to TO, local days as YYYY-MM-DD, both included: the
 7 days up to today when left out. After the totals come the cost per used memory, the
-added tokens, the cached input share and the split by model.
+model tokens of Monot's own claude calls, the added tokens, the cached input share and
+the split by model.
 --memories adds the memories used most and those delivered 5 or more times and never
 used, from uses.jsonl.
 ";

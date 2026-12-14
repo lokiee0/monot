@@ -1238,12 +1238,20 @@ pub fn settings_text(home: &Path) -> String {
     fs::read_to_string(home.join("extract.toml")).unwrap_or_default()
 }
 
-/// A key's value in `extract.toml`'s text, quotes trimmed; None when the line is missing or empty.
+/// A key's value in `extract.toml`'s text, quotes and a `#` comment after it trimmed; None when the line is missing or
+/// empty. A `#` inside quotes is part of the value.
 fn setting(toml: &str, key: &str) -> Option<String> {
     toml.lines()
         .filter_map(|l| l.split_once('='))
         .find(|(k, _)| k.trim() == key)
-        .map(|(_, v)| v.trim().trim_matches('"').to_string())
+        .map(|(_, v)| {
+            let v = v.trim();
+            match v.strip_prefix('"') {
+                Some(quoted) => quoted.split('"').next().unwrap_or_default(),
+                None => v.split('#').next().unwrap_or_default().trim(),
+            }
+            .to_string()
+        })
         .filter(|v| !v.is_empty())
 }
 
@@ -1556,6 +1564,13 @@ mod tests {
         let off = load("extract = false\npick = true\n").unwrap();
         assert_eq!((off.extract, off.pick), (false, true), "extract = false leaves picks on");
         assert!(load("pick = false\n").unwrap().extract, "pick = false leaves extraction on");
+        let commented = load("model = \"a#b\"  # the model\npick = true  # on\nextract = false # off\npick_cap = 4 # four\n").unwrap();
+        assert_eq!(
+            (commented.model.as_str(), commented.pick, commented.extract, commented.pick_cap),
+            ("a#b", true, false, 4),
+            "a comment after a value is not part of it"
+        );
+        assert!(hot_on("hot = true # on\n") && !demote_on("# demote = true\n"));
         assert_eq!(load("pick = true\n").unwrap().model, PLAN_MODEL, "no provider line is the Plan provider");
         let old = load("base_url = \"https://openrouter.ai/api/v1\"\nmodel = \"anthropic/claude-sonnet-5.5\"\npick = true\n").unwrap();
         assert_eq!((old.model.as_str(), old.pick), (PLAN_MODEL, true), "an API file from before 0.16.0 runs on the Plan provider");

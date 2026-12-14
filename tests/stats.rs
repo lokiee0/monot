@@ -9,13 +9,13 @@ use std::process::{Command, Stdio};
 /// UTC+05:30 all year, so a line at 20:00 UTC counts on the next local day.
 const TZ: &str = "Asia/Kolkata";
 
-const FIELDS: [&str; 41] = [
+const FIELDS: [&str; 42] = [
     "day", "written_at", "versions", "sessions", "prompts", "searched", "prompt_skips", "injections",
     "identifier_rule", "echoes", "used_signal", "hook_ms", "index_size", "pick_jobs", "picks", "pick_skips",
     "picks_delivered", "pick_drops", "picks_used", "pick_cost", "pick_ms", "pushes", "right_pushes", "late_pushes",
     "extraction_runs", "facts", "suggestions", "strikes", "failed_sessions", "stops", "extraction_cost",
     "extraction_ms", "redactions", "own_tool_calls", "update_check", "errors", "added_tokens", "cached_input", "models",
-    "hot_delivered", "hot_used",
+    "hot_delivered", "hot_used", "model_tokens",
 ];
 
 /// A made-up user home: `HOME` is `root`, the Monot home is `root/.monot`.
@@ -234,7 +234,7 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
     assert_eq!(days, ["2026-01-08", "2026-01-10", "2026-01-12"], "a day with no log lines gets no row");
     for line in h.text().lines() {
         let at: Vec<usize> = FIELDS.iter().map(|f| line.find(&format!("\"{f}\":")).unwrap()).collect();
-        assert!(at.is_sorted(), "the 39 fields in order: {line}");
+        assert!(at.is_sorted(), "the fields in order: {line}");
     }
     let written = rows[1]["written_at"].as_u64().unwrap();
     assert!((before..=after).contains(&written));
@@ -253,7 +253,8 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "failed_sessions": 1, "stops": 1, "extraction_cost": 0.5, "extraction_ms": 20000, "redactions": 1,
                "own_tool_calls": {"recall": 2, "forget": 1}, "update_check": {"binary_updated": 1, "plugin_updated": 1},
                "errors": 1, "added_tokens": {"injections": 0, "picks": 0, "pushes": 0, "hot": 0},
-               "cached_input": {"read": 0, "total": 0}, "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0}})
+               "cached_input": {"read": 0, "total": 0}, "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0},
+               "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}}})
     );
     assert_eq!(
         without_written_at(rows[0].clone()),
@@ -267,7 +268,8 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "suggestions": 0, "strikes": 0, "failed_sessions": 0, "stops": 0, "extraction_cost": 0.0,
                "extraction_ms": 0, "redactions": 0, "own_tool_calls": {}, "update_check": {}, "errors": 0,
                "added_tokens": {"injections": 0, "picks": 0, "pushes": 0, "hot": 0}, "cached_input": {"read": 0, "total": 0},
-               "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0}}),
+               "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0},
+               "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}}}),
         "a day before any update line has no version"
     );
     assert_eq!(rows[2]["versions"], json!(["0.9.0"]), "a day with no update line takes the last version before it");
@@ -291,6 +293,30 @@ fn an_extract_lines_reconciles_count_in_the_row_and_in_the_stats_text() {
     assert_eq!(row[at..at + 3], ["3", "1", "2"], "{text}");
     assert!(
         text.contains("\nExtraction cost per used memory: - (0.50 USD of extraction over 0 used-signal yes: 0 injections, 0 picks).\n"),
+        "{text}"
+    );
+}
+
+/// The pick and extract lines that called the model, with their tokens; a pick that sent nothing is no run.
+#[test]
+fn a_days_model_tokens_are_its_pick_and_extract_lines_tokens() {
+    let h = Home::new("model-tokens");
+    h.log(&[
+        at("2026-01-10T05:00:00Z", json!({"event": "pick", "session": "S1", "prompt_id": "a", "memory": null, "ms": 900,
+            "tokens_in": 12000, "tokens_out": 250, "cost": 0.0})),
+        at("2026-01-10T05:01:00Z", json!({"event": "pick", "session": "S1", "prompt_id": "b", "memory": null, "ms": 1,
+            "skip": "too_big", "tokens_in": 0, "tokens_out": 0, "cost": 0.0})),
+        at("2026-01-10T06:00:00Z", json!({"event": "extract", "session": "S1", "from": 0, "to": 100, "new": 1,
+            "dropped": {}, "tokens_in": 90000, "tokens_out": 11000, "cost": 0.0})),
+    ]);
+    let text = h.stats_text(json!({"from": "2026-01-10", "to": "2026-01-10"}));
+    assert_eq!(
+        h.row("2026-01-10")["model_tokens"],
+        json!({"picks": {"runs": 1, "input": 12000, "output": 250}, "extraction": {"runs": 1, "input": 90000, "output": 11000}})
+    );
+    assert!(
+        text.contains("\nModel tokens of Monot's own claude calls, cached input included: picks 1 runs, 12000 in, 250 out; \
+                       extraction 1 runs, 90000 in, 11000 out.\n"),
         "{text}"
     );
 }
