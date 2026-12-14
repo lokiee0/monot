@@ -806,12 +806,12 @@ fn condense(turns: &[(Turn, usize)], split: usize) -> (String, bool) {
     (out.join("\n"), marked)
 }
 
-/// A turn the extraction input holds: a real prompt, or a task notification that Claude answered in text.
 /// The first turn whose content ends past the cursor. Turns from there on are new.
 fn first_new(turns: &[(Turn, usize)], cursor: u64) -> usize {
     turns.iter().position(|(_, end)| *end as u64 > cursor).unwrap_or(turns.len())
 }
 
+/// A turn the extraction input holds: a real prompt, or a task notification that Claude answered in text.
 fn read(t: &Turn) -> bool {
     t.real || t.events.iter().any(|e| matches!(e, Event::Text(_)))
 }
