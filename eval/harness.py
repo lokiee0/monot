@@ -33,6 +33,8 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from functools import reduce
+from operator import add
 
 PROJECTS = os.path.expanduser("~/.claude/projects")
 EVAL = os.path.join(os.environ.get("MONOT_HOME") or os.path.expanduser("~/.monot"), "eval")
@@ -1126,7 +1128,7 @@ def used_signal(case, s, path, address, idents=None):
     t = next((t for t in s["turns"] if t["at"] == case["at"]), None) if s else None
     if not t:
         return None
-    after = "\n".join(x for g in t["groups"] for x in g["text"]) + "\n" + "\n".join(json.dumps(i) for _, i in t["tools"])
+    after = "\n".join(x for g in t["groups"] for x in g["text"]) + "\n" + "\n".join(json.dumps(i, ensure_ascii=False) for _, i in t["tools"])
     ids = lacked(line_idents(path) if idents is None else idents, case["prompt"])
     stem = re.escape(address.rsplit("/", 1)[-1])
     named = bool(stem) and re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % stem, after)
@@ -1481,7 +1483,8 @@ def daily(orhome):
     total = lambda lines, key: sum(e.get(key) or 0 for e in lines)
     model_of = lambda t: next((g["model"] for g in t["groups"] if g["model"] and g["model"] != "<synthetic>"), None)
     local = lambda t: datetime.fromtimestamp(t["start"].timestamp()).date().isoformat()
-    cost = lambda lines: sum((e.get("cost") or 0.0 for e in lines), 0.0)
+    # not sum(): from Python 3.12 it rounds floats unlike the binary's plain addition
+    cost = lambda lines: reduce(add, (e.get("cost") or 0.0 for e in lines), 0.0)
     last = None
     for day, by in sorted(days.items()):
         seen = []
@@ -1492,6 +1495,7 @@ def daily(orhome):
         last = seen[-1] if seen else last
         rec, ex = by["recall"], by["extract"]
         used, picked, verdicts, late, cached = Counter(), Counter(), Counter(), Counter(), Counter()
+        push_used = defaultdict(Counter)
         models = defaultdict(lambda: dict(sessions=set(), injections=0, used=Counter()))
         gate = [(e, a) for e in rec for a in e.get("injected") or [] if a in {c["address"] for c in e.get("candidates") or []}]
         for e, a in gate:
@@ -1529,8 +1533,12 @@ def daily(orhome):
             if e.get("how") not in ("sibling", "file"):
                 verdicts[verdict(s, push)] += 1
             push["turn"] = s["turns"].index(t)
-            late["judged"] += 1
-            late["late"] += is_late(s, push)
+            if e.get("how") != "compact":
+                late["judged"] += 1
+                late["late"] += is_late(s, push)
+            v = signal(s, t, e["identifiers"], e.get("address") or "") if "identifiers" in e else None
+            if v is not None:
+                push_used[e.get("how") or ""].update(judged=1, yes=int(v))
         hot = Counter()
         for e in by["hot"]:
             s = by_sid.get(e.get("session"))
@@ -1556,7 +1564,9 @@ def daily(orhome):
             pick_cost=cost(by["pick"]), pick_ms=pct([e["ms"] for e in by["pick"] if "ms" in e], 0.5),
             pushes=count(e.get("how") for e in by["pushed"]),
             right_pushes=dict(right=verdicts["right"], wrong=verdicts["wrong"], unjudged=verdicts["unjudged"]),
-            late_pushes=dict(late=late["late"], judged=late["judged"]), extraction_runs=sum("to" in e for e in ex),
+            late_pushes=dict(late=late["late"], judged=late["judged"]),
+            push_used={how: dict(yes=c["yes"], judged=c["judged"]) for how, c in sorted(push_used.items())},
+            extraction_runs=sum("to" in e for e in ex),
             facts=dict(new=total(ex, "new"), replaced=total(ex, "replaced"), reconciled=total(ex, "reconciled"),
                        skipped=total(ex, "skipped"),
                        dropped=sum(sum((e.get("dropped") or {}).values()) for e in ex)),
@@ -1811,7 +1821,8 @@ def report(now=None, binary=BINARY, label_fn=None, gate=None, dedupe_fn=None, pi
     verdicts = defaultdict(Counter)
     for s, x in level1:
         verdicts[x.get("how")][verdict(s, x)] += 1
-    late = sum(is_late(s, x) for s, x in level1)
+    timed = [(s, x) for s, x in level1 if x.get("how") != "compact"]
+    late = sum(is_late(s, x) for s, x in timed)
     live, since_ms = live_routes()
     errors = Counter(e.get("error", "")[:60] for e in events if e.get("event") == "error")
     drawn = [c for c in cases if c["id"].startswith("D")]
@@ -1884,7 +1895,7 @@ def report(now=None, binary=BINARY, label_fn=None, gate=None, dedupe_fn=None, pi
                 "%s %d right, %d wrong, %d unjudged" % (k, v["right"], v["wrong"], v["unjudged"])
                 for k, v in sorted(verdicts.items())) or "none"),
             "- Late pushes, after a turn on the push's branch edited a file or ran `git commit`: %s. Edits by a subagent "
-            "or by other Bash commands are not seen, so this is a lower bound." % rate(late, len(level1)),
+            "or by other Bash commands are not seen, so this is a lower bound. Compact pushes are not counted." % rate(late, len(timed)),
             "- Live pushes by route, in the recall log%s: %s." % (
                 " since " + when(since_ms) if since_ms else "", ", ".join("%s %d" % kv for kv in sorted(live.items())) or "none"),
             "- At real prompt 1: %d, 2: %d, 3: %d, later: %d." % tuple(

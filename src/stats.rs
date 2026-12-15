@@ -130,6 +130,7 @@ pub(crate) struct Row {
     pushes: Counts,
     right_pushes: Verdicts,
     late_pushes: Late,
+    push_used: BTreeMap<String, Used>,
     extraction_runs: u64,
     facts: Facts,
     suggestions: u64,
@@ -657,8 +658,16 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
                             Verdict::Unjudged => row.right_pushes.unjudged += 1,
                         }
                     }
-                    row.late_pushes.judged += 1;
-                    row.late_pushes.late += u64::from(s.late(t, &branch));
+                    if e["how"] != "compact" {
+                        row.late_pushes.judged += 1;
+                        row.late_pushes.late += u64::from(s.late(t, &branch));
+                    }
+                    if let Some(ids) = e.get("identifiers").filter(|_| s.turns[t].answered) {
+                        let v = used(&s.turns[t], &strings(ids), e["address"].as_str().unwrap_or(""));
+                        let by_route = row.push_used.entry(e["how"].as_str().unwrap_or("").to_string()).or_default();
+                        by_route.judged += 1;
+                        by_route.yes += u64::from(v);
+                    }
                 }
                 _ => {}
             }
@@ -959,7 +968,7 @@ fn candidates(e: &Value) -> HashSet<&str> {
 /// The `stats` tool's first line says this when the job held the lock for the whole wait.
 const LOCKED_OUT: &str = "The stats job held the lock for 10 s, so today and the other open days were not recomputed.";
 
-const HEADER: &str = "day versions sessions prompts injections used_signal picks_delivered picks_used pushes right_pushes \
+const HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used pushes right_pushes \
     late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
 /// The `stats` tool's local days, both inclusive: `to` is today and `from` is 6 days before `to` when left out.
@@ -1159,7 +1168,7 @@ pub fn cli(args: &[&str]) -> Result<String, String> {
     Ok(show(days.first().copied(), days.get(1).copied(), days.len() < args.len())? + "\n")
 }
 
-/// One row's 19 columns, None where the row lacks the field.
+/// One row's 20 columns, None where the row lacks the field.
 fn cells(r: &Value) -> Vec<Option<Cell>> {
     let n = |p: &str| r.pointer(p).and_then(Value::as_u64);
     let f = |p: &str| r.pointer(p).and_then(Value::as_f64);
@@ -1172,6 +1181,10 @@ fn cells(r: &Value) -> Vec<Option<Cell>> {
         n("/prompts").map(Cell::Count),
         n("/injections").map(Cell::Count),
         share("/used_signal/yes", "/used_signal/judged"),
+        r["push_used"].as_object().map(|routes| {
+            let sum = |k: &str| routes.values().filter_map(|u| u[k].as_u64()).sum();
+            Cell::Share(sum("yes"), sum("judged"))
+        }),
         n("/picks_delivered").map(Cell::Count),
         share("/picks_used/yes", "/picks_used/judged"),
         r["pushes"].as_object().map(|p| Cell::Count(p.values().filter_map(Value::as_u64).sum())),

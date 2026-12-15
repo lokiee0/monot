@@ -1507,12 +1507,13 @@ fn stats_row(day: &str, written_at: u64, extra: Value) -> Value {
         "right_pushes": {"right": 2, "wrong": 1, "unjudged": 4}, "late_pushes": {"late": 1, "judged": 3},
         "extraction_runs": 5, "facts": {"new": 7, "replaced": 1, "reconciled": 2, "skipped": 0, "dropped": 0}, "suggestions": 0,
         "strikes": 1, "failed_sessions": 0, "stops": 0, "extraction_cost": 1.5, "extraction_ms": 20000, "redactions": 0,
-        "own_tool_calls": {}, "update_check": {}, "errors": 0});
+        "own_tool_calls": {}, "update_check": {}, "errors": 0,
+        "push_used": {"settle": {"yes": 1, "judged": 2}, "identifier": {"yes": 0, "judged": 1}}});
     row.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     row
 }
 
-const STATS_HEADER: &str = "day versions sessions prompts injections used_signal picks_delivered picks_used pushes \
+const STATS_HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used pushes \
     right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
 /// Spec test 11: the table shows the range's rows, `-` for a field a row lacks, and a totals line.
@@ -1528,6 +1529,7 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
         "models": {"claude-x": {"sessions": 2, "injections": 1, "used_signal": {"yes": 1, "judged": 1}},
                    "claude-y": {"sessions": 1, "injections": 3, "used_signal": {"yes": 0, "judged": 2}}}}));
     older.as_object_mut().unwrap().remove("picks_used");
+    older.as_object_mut().unwrap().remove("push_used");
     let file: Vec<String> = [
         stats_row("2026-01-08", 1_767_900_000_000, json!({})),
         older,
@@ -1547,9 +1549,9 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
     let (text, err) = m.tool("stats", range.clone());
     let table = format!(
         "{}: the newest row was written at 2026-01-16 05:30:00 local time.\n{STATS_HEADER}\n\
-         2026-01-09 0.8.0,0.9.0 3 12 4 2/4 1 - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
-         2026-01-10 0.9.0 2 10 3 1/3 2 1/2 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
-         total - - 22 7 3/7 3 - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
+         2026-01-09 0.8.0,0.9.0 3 12 4 2/4 - 1 - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
+         2026-01-10 0.9.0 2 10 3 1/3 1/3 2 1/2 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
+         total - - 22 7 3/7 - 3 - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
          Extraction cost per used memory: 0.46 USD (1.83 USD of extraction over 4 used-signal yes: 3 injections, 1 picks).\n\
          Model tokens of Monot's own claude calls, cached input included: picks 2 runs, 24000 in, 500 out; extraction 1 runs, \
          90000 in, 11000 out.\n\
@@ -3321,6 +3323,22 @@ fn the_stop_hook_drops_what_the_turn_left_and_session_end_deletes_the_folder() {
 }
 
 #[test]
+fn a_push_line_logs_no_identifier_of_its_branch_repo_or_folder() {
+    let w = World::new("push-identifiers");
+    w.branch("feat/x");
+    start(&w, "E");
+    let folder = w.folder.display();
+    let ask = format!(
+        "Build ABC-12 from docs/spec.md on feat/x of github.com/someone/app, `someone/app`, in {folder} and \
+         `{folder}/src/a.py`. The branch is feat/x."
+    );
+    turn(&w, "E", &ask, "Started.");
+    start(&w, "A");
+    w.pushed("A", "where is ABC-12 now?").expect("the record is pushed");
+    assert_eq!(log_of(&w, "pushed")[0]["identifiers"], json!(["ABC-12", "docs/spec.md"]));
+}
+
+#[test]
 fn the_log_keeps_the_identifiers_given_to_claude_and_the_pushed_records_branch_and_aliases() {
     let w = World::new("log-fields");
     w.branch("feat/x");
@@ -3331,6 +3349,9 @@ fn the_log_keeps_the_identifiers_given_to_claude_and_the_pushed_records_branch_a
     let pushed = log_of(&w, "pushed");
     assert_eq!((&pushed[0]["branch"], &pushed[0]["aliases"]), (&json!("feat/x"), &json!(["ABC-12"])), "{pushed:?}");
     assert_eq!(pushed[0]["chars"], record.chars().count(), "the characters the push added: {record}");
+    let ids = pushed[0]["identifiers"].as_array().unwrap();
+    assert!(ids.contains(&json!("ABC-12")), "the identifiers of the pushed record: {pushed:?}");
+    assert!(!ids.contains(&pushed[0]["address"]), "not those of the push's header: {pushed:?}");
 
     let repo = w.home.join(".monot/repos/github.com/someone/app");
     w.fillers(&repo);
