@@ -3323,6 +3323,22 @@ fn the_stop_hook_drops_what_the_turn_left_and_session_end_deletes_the_folder() {
 }
 
 #[test]
+fn a_push_line_logs_no_identifier_of_its_branch_repo_or_folder() {
+    let w = World::new("push-identifiers");
+    w.branch("feat/x");
+    start(&w, "E");
+    let folder = w.folder.display();
+    let ask = format!(
+        "Build ABC-12 from docs/spec.md on feat/x of github.com/someone/app, `someone/app`, in {folder} and \
+         `{folder}/src/a.py`. The branch is feat/x."
+    );
+    turn(&w, "E", &ask, "Started.");
+    start(&w, "A");
+    w.pushed("A", "where is ABC-12 now?").expect("the record is pushed");
+    assert_eq!(log_of(&w, "pushed")[0]["identifiers"], json!(["ABC-12", "docs/spec.md"]));
+}
+
+#[test]
 fn the_log_keeps_the_identifiers_given_to_claude_and_the_pushed_records_branch_and_aliases() {
     let w = World::new("log-fields");
     w.branch("feat/x");

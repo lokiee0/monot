@@ -338,7 +338,7 @@ A candidate labeled useful that the gate did not inject.
 _Avoid_: false negative, gap
 
 **Used signal**:
-The mechanical check that an injected memory or a pushed handoff record was used: the next assistant turn quotes its address, expands it, or repeats one of its identifiers that the prompt lacked. The prompt lacks an identifier unless its text holds it with no letter, digit, `_` or `-` right after it, and a queued prompt, which has no transcript line of its own, gets no turn. A push is checked on the turn that delivered it, only when that turn is answered, and counted by route; a push logged without its identifiers is not judged. It only sends a label to a person when it disagrees with the judge.
+The mechanical check that an injected memory or a pushed handoff record was used: the next assistant turn quotes its address, expands it, or repeats one of its identifiers that the prompt lacked. The prompt lacks an identifier unless its text holds it with no letter, digit, `_` or `-` right after it, and a queued prompt, which has no transcript line of its own, gets no turn. The identifiers of a push leave out the record's branch, anything the repo identity contains and every path in the session's folder. A push is checked on the turn that delivered it, only when that turn is answered, and counted by route; a push logged without its identifiers is not judged. It only sends a label to a person when it disagrees with the judge.
 _Avoid_: citation check, usage metric
 
 **False injection**:

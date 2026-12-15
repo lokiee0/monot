@@ -662,7 +662,6 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
                         row.late_pushes.judged += 1;
                         row.late_pushes.late += u64::from(s.late(t, &branch));
                     }
-                    // no file fallback: later turns, this session's included, rewrite the record file
                     if let Some(ids) = e.get("identifiers").filter(|_| s.turns[t].answered) {
                         let v = used(&s.turns[t], &strings(ids), e["address"].as_str().unwrap_or(""));
                         let by_route = row.push_used.entry(e["how"].as_str().unwrap_or("").to_string()).or_default();

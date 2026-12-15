@@ -337,6 +337,18 @@ fn known(identity: &str) -> HashSet<String> {
         .collect()
 }
 
+/// The identifiers of a pushed record that a session would not name anyway: not its branch, its repo identity or a
+/// part of it, or a path in the session's folder.
+fn push_identifiers(body: &str, branch: &str, repo: &git::Repo) -> Vec<String> {
+    let folder = repo.folder.strip_prefix("/").unwrap_or(&repo.folder);
+    let mut ids = index::identifiers_in(body);
+    ids.retain(|id| {
+        let id = id.trim_matches('`').trim_start_matches('/').trim_end_matches(['.', '/']);
+        id != branch && !repo.identity.contains(id) && !Path::new(id).starts_with(folder)
+    });
+    ids
+}
+
 /// UserPromptSubmit: push the task's handoff record once the prompt proves the task (ticket 12), then
 /// search the level-2 memories for the prompt (ticket 15's order).
 fn recall(started: u128) -> Result<()> {
@@ -399,7 +411,7 @@ fn recall(started: u128) -> Result<()> {
         let pushed = format!("{header} {reflects}\n\n{body}");
         log(json!({"event": "pushed", "session": sid, "address": address, "how": how,
                    "branch": rec.branch, "aliases": rec.aliases, "chars": pushed.chars().count(),
-                   "identifiers": index::identifiers_in(body)}));
+                   "identifiers": push_identifiers(body, &rec.branch, repo)}));
         context.push(pushed);
         see(&mut s, &address);
         injected.push(address);
