@@ -798,6 +798,17 @@ class HarnessTest(unittest.TestCase):
         for ident in ("src/main.rs", "src/café.rs"):
             self.assertTrue(harness.used_signal(dict(at="t1", prompt="go"), s, None, "app/handoffs/feat--x", [ident]), ident)
 
+    def test_a_program_typed_prompt_is_not_typed_by_a_person(self):
+        human, peer = dict(origin=dict(kind="human")), dict(origin=dict(kind="peer"))
+        for line, ask, want in ((human, "Give times in IST", False), ({}, "You have two options", False),
+                                (peer, "Give times in IST", True),
+                                (human, "You have 1 orchestration message. Run `orca orchestration check`.", True),
+                                (human, "Please carry out this task from my Orca coordinator by following the brief", True),
+                                ({}, "Continue work from the prior Orca session using the context below.", True)):
+            self.assertEqual(harness.relayed(line, ask), want, ask)
+        for real, relayed, want in ((True, False, True), (True, True, False), (False, False, False)):
+            self.assertEqual(harness.typed_by_person(dict(real=real, relayed=relayed)), want)
+
     def test_daily_rows_of_the_made_up_home(self):
         copy = os.path.join(tempfile.mkdtemp(), "daily")
         shutil.copytree(os.path.join(REPO, "tests", "daily"), copy)

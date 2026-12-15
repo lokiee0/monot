@@ -1513,7 +1513,7 @@ fn stats_row(day: &str, written_at: u64, extra: Value) -> Value {
     row
 }
 
-const STATS_HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used pushes \
+const STATS_HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used typed_used pushes \
     right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
 /// Spec test 11: the table shows the range's rows, `-` for a field a row lacks, and a totals line.
@@ -1549,9 +1549,9 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
     let (text, err) = m.tool("stats", range.clone());
     let table = format!(
         "{}: the newest row was written at 2026-01-16 05:30:00 local time.\n{STATS_HEADER}\n\
-         2026-01-09 0.8.0,0.9.0 3 12 4 2/4 - 1 - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
-         2026-01-10 0.9.0 2 10 3 1/3 1/3 2 1/2 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
-         total - - 22 7 3/7 - 3 - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
+         2026-01-09 0.8.0,0.9.0 3 12 4 2/4 - 1 - - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
+         2026-01-10 0.9.0 2 10 3 1/3 1/3 2 1/2 - 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
+         total - - 22 7 3/7 - 3 - - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
          Extraction cost per used memory: 0.46 USD (1.83 USD of extraction over 4 used-signal yes: 3 injections, 1 picks).\n\
          Model tokens of Monot's own claude calls, cached input included: picks 2 runs, 24000 in, 500 out; extraction 1 runs, \
          90000 in, 11000 out.\n\

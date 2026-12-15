@@ -9,14 +9,14 @@ use std::process::{Command, Stdio};
 /// UTC+05:30 all year, so a line at 20:00 UTC counts on the next local day.
 const TZ: &str = "Asia/Kolkata";
 
-const FIELDS: [&str; 43] = [
+const FIELDS: [&str; 44] = [
     "day", "written_at", "versions", "sessions", "prompts", "searched", "prompt_skips", "injections",
     "identifier_rule", "echoes", "used_signal", "hook_ms", "index_size", "pick_jobs", "picks", "pick_skips",
     "picks_delivered", "pick_drops", "picks_used", "pick_cost", "pick_ms", "pushes", "right_pushes", "late_pushes",
     "push_used",
     "extraction_runs", "facts", "suggestions", "strikes", "failed_sessions", "stops", "extraction_cost",
     "extraction_ms", "redactions", "own_tool_calls", "update_check", "errors", "added_tokens", "cached_input", "models",
-    "hot_delivered", "hot_used", "model_tokens",
+    "hot_delivered", "hot_used", "model_tokens", "typed",
 ];
 
 /// A made-up user home: `HOME` is `root`, the Monot home is `root/.monot`.
@@ -187,6 +187,12 @@ fn without_written_at(mut row: Value) -> Value {
     row
 }
 
+/// The `typed` block of a day with no transcript.
+fn no_typed() -> Value {
+    let none = json!({"yes": 0, "judged": 0});
+    json!({"prompts": 0, "injections": 0, "used_signal": none, "picks_delivered": 0, "picks_used": none, "push_used": {}})
+}
+
 #[test]
 fn each_local_day_with_log_lines_gets_one_row_of_counts() {
     let h = Home::new("counts");
@@ -255,7 +261,8 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "own_tool_calls": {"recall": 2, "forget": 1}, "update_check": {"binary_updated": 1, "plugin_updated": 1},
                "errors": 1, "added_tokens": {"injections": 0, "picks": 0, "pushes": 0, "hot": 0},
                "cached_input": {"read": 0, "total": 0}, "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0},
-               "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}}})
+               "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}},
+               "typed": no_typed()})
     );
     assert_eq!(
         without_written_at(rows[0].clone()),
@@ -270,7 +277,8 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "extraction_ms": 0, "redactions": 0, "own_tool_calls": {}, "update_check": {}, "errors": 0,
                "added_tokens": {"injections": 0, "picks": 0, "pushes": 0, "hot": 0}, "cached_input": {"read": 0, "total": 0},
                "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0},
-               "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}}}),
+               "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}},
+               "typed": no_typed()}),
         "a day before any update line has no version"
     );
     assert_eq!(rows[2]["versions"], json!(["0.9.0"]), "a day with no update line takes the last version before it");
@@ -288,7 +296,7 @@ fn an_extract_lines_reconciles_count_in_the_row_and_in_the_stats_text() {
     assert_eq!(h.row("2026-01-10")["facts"], json!({"new": 3, "replaced": 1, "reconciled": 2, "skipped": 0, "dropped": 0}));
     let lines: Vec<Vec<&str>> = text.lines().skip(1).map(|l| l.split(' ').collect()).collect();
     let (header, row) = (&lines[0], &lines[1]);
-    assert_eq!(header.len(), 20, "{text}");
+    assert_eq!(header.len(), 21, "{text}");
     let at = header.iter().position(|c| *c == "facts_new").unwrap();
     assert_eq!(header[at..at + 3], ["facts_new", "facts_replaced", "facts_reconciled"], "{text}");
     assert_eq!(row[at..at + 3], ["3", "1", "2"], "{text}");
@@ -783,6 +791,53 @@ fn a_push_is_used_by_route_and_a_compact_push_is_never_late() {
 
 /// Spec tests 1 and 4, against the harness's `daily` on the same made-up home: some of the home's lines lack the 0.10.0
 /// fields, so their checks take the fallback and read the home's made-up memory and record files.
+#[test]
+fn only_prompts_typed_by_a_person_count_in_the_typed_block() {
+    let h = Home::new("typed");
+    let old = json!({"day": "2026-01-01", "written_at": ms("2026-01-09T00:00:00Z"), "prompts": 3});
+    h.put(".monot/stats/daily.jsonl", format!("{old}\n"));
+    let prompts = [
+        "why do exports fail",
+        "Please carry out this task from my Orca coordinator by following the brief",
+        "You have 1 orchestration message. Run `orca orchestration check`.",
+        "<task-notification><task-id>t1</task-id></task-notification>",
+    ];
+    for (i, prompt) in prompts.iter().enumerate() {
+        let iso = |s: u32| format!("2026-01-10T08:0{i}:{s:02}Z");
+        let id = format!("p{i}");
+        let start = ms(&iso(0));
+        let ids = json!({"global/a": ["src/a.rs"]});
+        h.transcript("T", &[
+            user(&iso(0), prompt, json!({"promptId": id, "origin": {"kind": "human"}})),
+            said(&iso(5), "I read src/a.rs."),
+        ]);
+        h.log(&[
+            json!({"event": "pushed", "session": "T", "address": "github.com/acme/app/handoffs/a", "how": "settle",
+                   "branch": "a", "aliases": [], "identifiers": ["src/a.rs"], "at": start + 5}),
+            recall(&iso(0), "T", 20, injected(prompt, "global/a", json!({"identifiers": ids}))),
+            at(&iso(2), json!({"event": "pick", "session": "T", "prompt_id": id, "memory": "global/b", "identifiers": ["src/a.rs"]})),
+            at(&iso(3), json!({"event": "deliver", "session": "T", "prompt_id": id, "memory": "global/b"})),
+        ]);
+    }
+    h.transcript("T", &[user("2026-01-10T08:05:00Z", "/model", json!({}))]);
+    h.job();
+
+    let row = h.row("2026-01-10");
+    assert_eq!(row["used_signal"], json!({"yes": 4, "judged": 4}));
+    assert_eq!(row["picks_used"], json!({"yes": 4, "judged": 4}));
+    assert_eq!(row["push_used"], json!({"settle": {"yes": 4, "judged": 4}}));
+    let one = json!({"yes": 1, "judged": 1});
+    assert_eq!(row["typed"], json!({"prompts": 1, "injections": 1, "used_signal": one, "picks_delivered": 1,
+                                    "picks_used": one, "push_used": {"settle": one}}));
+
+    let text = h.stats_text(json!({"from": "2026-01-01", "to": "2026-01-10"}));
+    let column = |day: &str| {
+        let header = text.lines().nth(1).unwrap().split(' ').position(|c| c == "typed_used").unwrap();
+        text.lines().find(|l| l.starts_with(day)).unwrap().split(' ').nth(header).unwrap().to_string()
+    };
+    assert_eq!((column("2026-01-10"), column("2026-01-01")), ("2/2".into(), "-".into()), "{text}");
+}
+
 #[test]
 fn the_shared_made_up_home_gives_the_expected_rows_and_a_line_without_the_new_fields_reads_the_made_up_files() {
     let root = std::env::temp_dir().join(format!("monot-stats-shared-{}", std::process::id()));

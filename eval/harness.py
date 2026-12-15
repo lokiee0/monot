@@ -98,6 +98,22 @@ def prompt_of(o):
     return c
 
 
+# The first words of the prompts that Orca types into a session: a coordinator's brief and a hand-over.
+RELAYED = ("Please carry out this task from my Orca coordinator", "Continue work from the prior Orca session")
+
+
+def relayed(o, ask):
+    """True when the prompt of user line `o` is not the person's: its `origin` is not the person, or Orca typed it."""
+    first = ask.lstrip().split("\n", 1)[0]
+    return ((o.get("origin") or {}).get("kind") not in (None, "human") or first.startswith(RELAYED)
+            or first.startswith("You have ") and " orchestration message" in first)
+
+
+def typed_by_person(t):
+    """A real prompt (`real` leaves out task notifications and built-in commands) that no program typed."""
+    return t["real"] and not t["relayed"]
+
+
 def scan(path, until=None):
     """One transcript: its turns (a prompt, then the assistant messages, tool calls and branch after it)."""
     s = dict(sid=os.path.basename(path)[:-6], path=path, entrypoint=None, first=None, last=None, cwd=None, turns=[],
@@ -140,7 +156,7 @@ def scan(path, until=None):
                 if text is not None:
                     cur = dict(line=n, at=o["timestamp"], start=t, end=t, ask=text, real="<task-notification>" not in text,
                                branch_start=branch, branch_end=branch, tools=[], groups=[], results=[],
-                               prompt_id=o.get("promptId"))
+                               prompt_id=o.get("promptId"), relayed=relayed(o, text))
                     s["turns"].append(cur)
                     groups = {}
                     continue
@@ -1496,6 +1512,7 @@ def daily(orhome):
         rec, ex = by["recall"], by["extract"]
         used, picked, verdicts, late, cached = Counter(), Counter(), Counter(), Counter(), Counter()
         push_used = defaultdict(Counter)
+        typed, typed_used, typed_picked, typed_push = Counter(), Counter(), Counter(), defaultdict(Counter)
         models = defaultdict(lambda: dict(sessions=set(), injections=0, used=Counter()))
         gate = [(e, a) for e in rec for a in e.get("injected") or [] if a in {c["address"] for c in e.get("candidates") or []}]
         for e, a in gate:
@@ -1504,6 +1521,10 @@ def daily(orhome):
             v = signal(s, t, e["identifiers"].get(a, []) if "identifiers" in e else None, a)
             used["judged"] += v is not None
             used["yes"] += bool(v)
+            if t and typed_by_person(t):
+                typed["injections"] += 1
+                typed_used["judged"] += v is not None
+                typed_used["yes"] += bool(v)
             if t and t["groups"] and model_of(t):
                 m = models[model_of(t)]
                 m["injections"] += 1
@@ -1517,12 +1538,18 @@ def daily(orhome):
                 cached["total"] += (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) + hit
             if model_of(t):
                 models[model_of(t)]["sessions"].add(sid)
+            typed["prompts"] += typed_by_person(t)
         for e in by["deliver"]:
             s = by_sid.get(e.get("session"))
-            t = next((t for t in s["turns"] if t["prompt_id"] == e.get("prompt_id")), None) if s else None
+            pid = e.get("prompt_id")
+            t = next((t for t in s["turns"] if t["prompt_id"] == pid), None) if s and pid else None
             v = signal(s, t, picks.get((e.get("prompt_id"), e.get("memory")), {}).get("identifiers"), e.get("memory") or "")
             picked["judged"] += v is not None
             picked["yes"] += bool(v)
+            if t and typed_by_person(t):
+                typed["picks_delivered"] += 1
+                typed_picked["judged"] += v is not None
+                typed_picked["yes"] += bool(v)
         for e in by["pushed"]:
             s = by_sid.get(e.get("session"))
             r = next((r for r in recalls[e.get("session")] if r.get("started_at", 0) <= e["at"] <= r.get("ended_at", 0)), None)
@@ -1538,7 +1565,8 @@ def daily(orhome):
                 late["late"] += is_late(s, push)
             v = signal(s, t, e["identifiers"], e.get("address") or "") if "identifiers" in e else None
             if v is not None:
-                push_used[e.get("how") or ""].update(judged=1, yes=int(v))
+                for routes in [push_used] + [typed_push] * typed_by_person(t):
+                    routes[e.get("how") or ""].update(judged=1, yes=int(v))
         hot = Counter()
         for e in by["hot"]:
             s = by_sid.get(e.get("session"))
@@ -1583,7 +1611,12 @@ def daily(orhome):
             hot_delivered=len(by["hot"]), hot_used=dict(yes=hot["yes"], judged=hot["judged"]),
             model_tokens={k: dict(runs=sum((e.get("tokens_in") or 0) + (e.get("tokens_out") or 0) > 0 for e in lines),
                                   input=total(lines, "tokens_in"), output=total(lines, "tokens_out"))
-                          for k, lines in (("picks", by["pick"]), ("extraction", ex))}),
+                          for k, lines in (("picks", by["pick"]), ("extraction", ex))},
+            typed=dict(prompts=typed["prompts"], injections=typed["injections"],
+                       used_signal=dict(yes=typed_used["yes"], judged=typed_used["judged"]),
+                       picks_delivered=typed["picks_delivered"],
+                       picks_used=dict(yes=typed_picked["yes"], judged=typed_picked["judged"]),
+                       push_used={how: dict(yes=c["yes"], judged=c["judged"]) for how, c in sorted(typed_push.items())})),
             separators=(",", ":")))
 
 
