@@ -143,16 +143,20 @@ A skip rule that turns off every hook for a whole session, such as a headless se
 _Avoid_: disabled session, opt-out
 
 **Prompt skip**:
-A skip rule that drops recall for one prompt, such as a task notification or a prompt too short to search on. The skip is logged; a short prompt is still a turn and still gets a pick.
+A skip rule that drops recall for one prompt, such as a wake-up prompt or a prompt too short to search on. The skip is logged; a short prompt is still a turn and still gets a pick.
 _Avoid_: ignored prompt, filtered prompt
 
 **Task notification**:
 A user turn that Claude Code sends itself when background work finishes. It is not a prompt: it never triggers recall, never counts as a turn and never becomes the last ask. The answer Claude gives after it is still the task's last answer.
 _Avoid_: system prompt, background message
 
+**Wake-up prompt**:
+A prompt that no person typed and that carries no task, so it only wakes the session: a task notification, a scheduled fire such as a `/loop` run, or a tool's notice that only says to check messages. It gets a prompt skip and no pick. Extraction waits for a real prompt before it reads wake-up turns. An Orca coordinator's brief and hand-over carry a task, so they are not wake-up prompts.
+_Avoid_: tick, ping, system prompt
+
 **Real prompt**:
-A prompt the user typed that reaches the model. A task notification is not one, and neither is a built-in command such as `/model` or `/effort`, which never fires a hook.
-_Avoid_: user message, turn (a turn also follows a task notification)
+A prompt the user typed, or a task that a tool typed for them, that reaches the model. A wake-up prompt is not one, and neither is a built-in command such as `/model` or `/effort`, which never fires a hook.
+_Avoid_: user message, turn (a turn also follows a wake-up prompt)
 
 **Own words**:
 The parts of a real prompt that the person typed. Text pasted into the prompt is not part of them (Claude Code wraps a paste in `<pasted_content>`), and neither is a prompt that a tool typed, such as an Orca coordinator's brief, hand-over or mail notice, or a prompt whose `origin` is not the person. Extraction keeps a preference global only when its reply quotes at least three of these words in a row.
@@ -236,7 +240,7 @@ Writing the handoff record at the end of each turn, without an LLM: identifiers 
 _Avoid_: extraction, snapshot
 
 **Extraction**:
-Turning a session's new turns into facts, off the prompt path, once the session has ended or gone quiet.
+Turning a session's new turns into facts, off the prompt path, once the session has ended or gone quiet. New turns that are all wake-up turns wait for a real prompt.
 _Avoid_: capture, summarization, ingestion
 
 **Dedupe**:

@@ -98,7 +98,7 @@ Monot: the user's standing habits. global/ ones apply in every repo; github.com/
 <p>Monot skips a memory that:</p>
 <ul><li>This context window already got.</li><li>This session wrote.</li><li>Is a <code>state</code> fact past its <code>expires</code> date.</li><li>Is a <code>pointer</code> whose path is gone, or whose files no longer hold its code symbol.</li><li>Claude <a href="mcp-tools.html#flag">flagged</a> in the last 14 days, if its file has not changed since.</li></ul>
 <p>Monot does no recall for:</p>
-<ul><li>A prompt of fewer than 4 words with no identifier.</li><li>A slash command with no arguments.</li><li>A task notification, which Claude Code sends itself when background work ends.</li><li>A prompt inside a subagent, a helper agent that Claude starts.</li></ul>
+<ul><li>A prompt of fewer than 4 words with no identifier.</li><li>A slash command with no arguments.</li><li>A wake-up prompt, which no person typed and which carries no task: a task notification that Claude Code sends itself when background work ends, a scheduled run such as <code>/loop</code>, or an Orca notice to check messages.</li><li>A prompt inside a subagent, a helper agent that Claude starts.</li></ul>
     </article>
     <nav class="pager" aria-label="previous and next"><a class="prev" href="handoff-records.html"><span>← previous</span>Handoff records</a><a class="next" href="mcp-tools.html"><span>next →</span>MCP tools</a></nav>
   </main>

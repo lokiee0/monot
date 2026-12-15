@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 pub struct Turn {
     /// The prompt as the UserPromptSubmit hook sees it; a slash command is its name plus arguments.
     pub ask: String,
-    /// False for a task notification, which is not a prompt.
+    /// False for a wake-up prompt.
     pub real: bool,
     /// The prompt is not the person's own words: its line's `origin` is not the person, or Orca typed it.
     pub relayed: bool,
@@ -90,6 +90,27 @@ fn relayed(prompt: &Value, ask: &str) -> bool {
         || first.starts_with("You have ") && first.contains(" orchestration message")
 }
 
+/// A prompt that no person typed and that carries no task, so it only wakes the session. `line` is the prompt's
+/// transcript line or the prompt hook's input.
+pub fn wake_up(line: &Value, ask: &str) -> bool {
+    is_notification(ask) || scheduled(line) || message_notice(ask)
+}
+
+/// Claude Code marks a scheduled fire with `turnOrigin` in the transcript and with `source` in some hook inputs.
+fn scheduled(line: &Value) -> bool {
+    line["turnOrigin"] == "scheduled" || matches!(line["source"].as_str(), Some("loop_wakeup" | "schedule_wakeup"))
+}
+
+/// Orca's whole notice, one line; text after it would be a task.
+fn message_notice(ask: &str) -> bool {
+    let ask = ask.trim();
+    !ask.contains('\n')
+        && ask.starts_with("You have ")
+        && ask.contains(" orchestration message")
+        && ask.contains("Run `orca orchestration check")
+        && ask.ends_with("`.")
+}
+
 /// A prompt as its parts in order, each with whether it was pasted: Claude Code wraps pasted text in
 /// `<pasted_content id="…">` and `</pasted_content id="…">`. A block with no end runs to the end of the prompt.
 pub fn pasted(ask: &str) -> Vec<(bool, &str)> {
@@ -136,7 +157,7 @@ pub fn named_tickets(prompt: &str, known: impl FnOnce() -> HashSet<String>) -> V
 
 /// The prompt a transcript line carries, or None when it is not a prompt line.
 fn prompt_of(line: &Value) -> Option<String> {
-    if line["type"] != "user" || line["isMeta"] == true {
+    if line["type"] != "user" || line["isMeta"] == true && !scheduled(line) {
         return None;
     }
     let text = match &line["message"]["content"] {
@@ -288,7 +309,7 @@ impl Turn {
     fn new(prompt: &Value, ask: String, lines: &[Value]) -> Turn {
         let text = |v: &Value| v.as_str().unwrap_or("").to_string();
         let mut turn = Turn {
-            real: !is_notification(&ask),
+            real: !wake_up(prompt, &ask),
             relayed: relayed(prompt, &ask),
             ask,
             events: vec![],
@@ -658,6 +679,41 @@ mod tests {
         assert!(relayed(&json!({}), "You have 1 orchestration message. Run `orca orchestration check`."));
         assert!(relayed(&json!({}), "Please carry out this task from my Orca coordinator by following the brief I pasted below."));
         assert!(relayed(&json!({}), "Continue work from the prior Orca session using the context below."));
+    }
+
+    #[test]
+    fn wake_up_prompts() {
+        let none = json!({});
+        assert!(wake_up(&none, "<task-notification>done</task-notification>"));
+        assert!(wake_up(&none, "\nYou have 1 orchestration message. Run `orca orchestration check --terminal term_made_up`."));
+        assert!(wake_up(&none, "You have 2 orchestration messages. Run `orca orchestration check`."));
+        assert!(wake_up(&json!({"turnOrigin": "scheduled"}), "check the made-up build"));
+        assert!(wake_up(&json!({"source": "loop_wakeup"}), "check the made-up build"));
+        assert!(wake_up(&json!({"source": "schedule_wakeup"}), "check the made-up build"));
+        for ask in [
+            "Please carry out this task from my Orca coordinator by following the brief I pasted below.",
+            "Continue work from the prior Orca session using the context below.",
+            "You have two options here",
+            "You have 1 orchestration message. Run `orca orchestration check`.\nThen fix the export.",
+            "Why does the walrus export fail?",
+        ] {
+            assert!(!wake_up(&json!({"turnOrigin": "human", "source": "user"}), ask), "{ask}");
+        }
+    }
+
+    #[test]
+    fn a_scheduled_fire_opens_its_own_turn() {
+        let data = lines(&[
+            json!({"type": "user", "message": {"content": "Watch the made-up build"}}),
+            json!({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Watching."}]}}),
+            json!({"type": "system", "subtype": "scheduled_task_fire", "prompt": "check the build"}),
+            json!({"type": "user", "isMeta": true, "turnOrigin": "scheduled", "wakeupSource": "schedule_wakeup",
+                   "message": {"content": "check the build"}}),
+            json!({"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": "Still running."}]}}),
+            json!({"type": "user", "isMeta": true, "message": {"content": "a skill's text"}}),
+        ]);
+        let found: Vec<(String, bool)> = turns(&data).into_iter().map(|(t, _)| (t.ask, t.real)).collect();
+        assert_eq!(found, [("Watch the made-up build".to_string(), true), ("check the build".to_string(), false)]);
     }
 
     #[test]
