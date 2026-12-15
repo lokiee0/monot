@@ -155,8 +155,12 @@ A prompt that no person typed and that carries no task, so it only wakes the ses
 _Avoid_: tick, ping, system prompt
 
 **Real prompt**:
-A prompt the user typed, or a task that a tool typed for them, that reaches the model. A wake-up prompt is not one, and neither is a built-in command such as `/model` or `/effort`, which never fires a hook.
+A prompt that reaches the model, typed by the person or a task that a program typed for them. A wake-up prompt is not one, and neither is a built-in command such as `/model` or `/effort`, which never fires a hook.
 _Avoid_: user message, turn (a turn also follows a wake-up prompt)
+
+**Typed by a person**:
+A real prompt that no program typed. A program-typed prompt is one whose transcript line has an `origin` that is not the person, or that Orca typed: a coordinator's brief, a hand-over or a mail notice. Orca types into the terminal, so the `origin` of those is the person and their first words tell them apart.
+_Avoid_: human prompt, manual prompt
 
 **Own words**:
 The parts of a real prompt that the person typed. Text pasted into the prompt is not part of them (Claude Code wraps a paste in `<pasted_content>`), and neither is a prompt that a tool typed, such as an Orca coordinator's brief, hand-over or mail notice, or a prompt whose `origin` is not the person. Extraction keeps a preference global only when its reply quotes at least three of these words in a row.
@@ -390,7 +394,7 @@ A change that cannot make a session worse by design. It never removes or rewrite
 _Avoid_: safe change, sure win, absolute improvement
 
 **Daily stats**:
-One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals. From 0.23.0 a row also holds the model tokens.
+One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals. From 0.23.0 a row also holds the model tokens. A row's `typed` block counts `prompts`, `injections`, `used_signal`, `picks_delivered`, `picks_used` and `push_used` again, over only the prompts typed by a person, so the prompts a program typed cannot swamp them; the table's `typed_used` column is its used signal of injections and picks together. A prompt queued while a turn ran has no transcript line of its own, so the block leaves it out.
 _Avoid_: metrics, telemetry, analytics, dashboard
 
 **Added tokens**:
