@@ -2577,24 +2577,29 @@ fn a_wake_up_prompt_gets_no_recall_and_no_pick() {
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
     w.memory(&repo, "walrus-header", "decision", "", "The walrus export puts the header row first", "The header row comes first.");
-    let p = Provider::start(vec![answer(json!({"ids": []}))]);
+    let p = Provider::start(vec![answer(json!({"ids": []})), answer(json!({"ids": []}))]);
     picks_on(&w, &p);
     transcript(&w, "S", &[]);
     let cron = "check the walrus export header since yesterday";
-    w.hook(&["capture"], "S", json!({"session_crons": [{"id": "c1", "prompt": cron}]}));
+    let long = "check the walrus export header ".repeat(40);
+    let clipped = format!("{}… [+{} chars]", &long[..1000], long.len() - 1000);
+    w.hook(&["capture"], "S", json!({"session_crons": [{"id": "c1", "prompt": cron}, {"id": "c2", "prompt": clipped}]}));
     prompt(&w, "S", "note", "<task-notification>done</task-notification>");
     prompt(&w, "S", "orca", "You have 1 orchestration message. Run `orca orchestration check`.");
     prompt(&w, "S", "cron", cron);
+    prompt(&w, "S", "long", &long);
     w.hook(&["recall"], "S", json!({"prompt": "walrus export header", "prompt_id": "src", "source": "loop_wakeup"}));
     let skips: Vec<Value> = log_of(&w, "skipped").iter().map(|e| e["reason"].clone()).collect();
-    assert_eq!(skips, [json!("notification"), json!("wake_up"), json!("wake_up"), json!("wake_up")]);
+    assert_eq!(skips, [json!("notification"), json!("wake_up"), json!("wake_up"), json!("wake_up"), json!("wake_up")]);
     assert!(log_of(&w, "recall").is_empty());
 
     w.hook(&["capture"], "S", json!({"session_crons": []}));
     prompt(&w, "S", "typed", cron);
     prompt(&w, "S", "brief", "Please carry out this task from my Orca coordinator: check the walrus export header.");
-    pick_line(&w, "typed");
-    pick_line(&w, "brief");
+    for id in ["typed", "brief"] {
+        let line = pick_line(&w, id);
+        assert_ne!(line["skip"], "error", "{line}");
+    }
     assert_eq!(log_of(&w, "recall").len(), 2, "a brief and a prompt that is no longer scheduled are recalled");
     let picked: Vec<Value> = log_of(&w, "pick").iter().map(|l| l["prompt_id"].clone()).collect();
     assert!(picked.len() == 2 && !picked.contains(&json!("cron")), "{picked:?}");

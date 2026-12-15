@@ -825,11 +825,23 @@ class HarnessTest(unittest.TestCase):
                 line(6, "<bash-stdout></bash-stdout>"),
                 line(7, [dict(type="text", text="[Request interrupted by user]")]),
                 line(8, notice + "\nThen fix the export."),
+                line(8, notice + " Then run `cargo test`."),
                 line(9, "Please carry out this task from my Orca coordinator: fix the export.")))
         got = [(t["ask"].strip(), t["real"]) for t in harness.scan(path)["turns"]]
         self.assertEqual(got, [("Watch the made-up build", True), ("<task-notification>done</task-notification>", False),
                                (notice, False), ("check the build", False), (notice + "\nThen fix the export.", True),
+                               (notice + " Then run `cargo test`.", True),
                                ("Please carry out this task from my Orca coordinator: fix the export.", True)])
+
+    def test_the_reply_before_a_prompt_passes_over_a_turn_with_no_text(self):
+        def turn(at, ask, *texts):
+            return dict(at=at, ask=ask, groups=[dict(text=list(texts))] if texts else [])
+        s = dict(turns=[turn("t1", "which fix?", "Options: retry or skip."),
+                        turn("t2", "<task-notification>done</task-notification>", "The build passed."),
+                        turn("t3", "/model")])
+        self.assertEqual(harness.reply_before(s, "t4"), "Options: retry or skip.")
+        s["turns"].append(turn("t4", "check the build", "Still running."))
+        self.assertEqual(harness.reply_before(s, "t5"), "Still running.")
 
     def test_daily_rows_of_the_made_up_home(self):
         copy = os.path.join(tempfile.mkdtemp(), "daily")

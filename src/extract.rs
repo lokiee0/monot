@@ -819,9 +819,13 @@ fn first_new(turns: &[(Turn, usize)], cursor: u64) -> usize {
     turns.iter().position(|(_, end)| *end as u64 > cursor).unwrap_or(turns.len())
 }
 
-/// A turn the extraction input holds: a real prompt, or a wake-up turn that Claude answered in text.
+/// A turn the extraction input holds: a real prompt, or a wake-up turn that has a line to show after its own.
 fn read(t: &Turn) -> bool {
-    t.real || t.events.iter().any(|e| matches!(e, Event::Text(_)))
+    t.real || t.events.iter().any(|e| match e {
+        Event::Text(_) => true,
+        Event::Tool(name, _) => !name.starts_with(OWN_TOOL),
+        Event::Output(..) => false,
+    })
 }
 
 /// One turn's lines of the short form: its prompt, the assistant's text and one line per tool call that is not
@@ -1987,6 +1991,25 @@ mod tests {
         let (text, marked) = condense(&turns, 2);
         assert!(marked && text.contains("check.\n=== NEW TURNS ===\n[user] second ask"));
         assert!(!condense(&turns, 4).1);
+    }
+
+    #[test]
+    fn a_wake_up_turn_of_only_tool_calls_reaches_the_input() {
+        let user = |t: &str| json!({"type": "user", "message": {"content": t}});
+        let fire = |t: &str| json!({"type": "user", "isMeta": true, "turnOrigin": "scheduled", "message": {"content": t}});
+        let call = |name: &str, input: Value| {
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": name, "name": name, "input": input}]}})
+        };
+        let lines = [
+            fire("check the build"),
+            call("Bash", json!({"command": "cargo test"})),
+            fire("check the memory"),
+            call(&format!("{OWN_TOOL}recall"), json!({"address": "made-up"})),
+            user("Ship it"),
+        ];
+        let data: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let turns = turn::turns(data.as_bytes());
+        assert_eq!(condense(&turns, 0).0, "[wake-up]\n[tool] Bash cargo test\n[user] Ship it");
     }
 
     #[test]

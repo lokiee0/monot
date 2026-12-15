@@ -110,13 +110,14 @@ def relayed(o, ask):
             or first.startswith("You have ") and " orchestration message" in first)
 
 
+NOTICE = re.compile(r"You have \d+ orchestration messages?\. Run `orca orchestration check[^`\n]*`\.")
+
+
 def wake_up(o, ask):
     """True for a prompt that no person typed and that carries no task: a task notification, a scheduled fire or
     Orca's one-line message notice."""
-    s = ask.strip()
     return ("<task-notification>" in ask or o.get("turnOrigin") == "scheduled"
-            or "\n" not in s and s.startswith("You have ") and " orchestration message" in s
-            and "Run `orca orchestration check" in s and s.endswith("`."))
+            or bool(NOTICE.fullmatch(ask.strip())))
 
 
 def typed_by_person(t):
@@ -1046,10 +1047,9 @@ def load_labels(path):
 
 
 def reply_before(s, at):
-    """Claude's last text before the prompt at `at`: the last text block of the session's last turn, task
-    notifications aside, as the pick reads the session."""
-    turns = [t for t in s["turns"] if "<task-notification>" not in t["ask"] and t["at"] < at] if s else []
-    texts = [x for g in turns[-1]["groups"] for x in g["text"]] if turns else []
+    """Claude's last text before the prompt at `at`, task notification turns aside, as the pick reads the session."""
+    texts = [x for t in (s["turns"] if s else []) if "<task-notification>" not in t["ask"] and t["at"] < at
+             for g in t["groups"] for x in g["text"]]
     return texts[-1] if texts else ""
 
 

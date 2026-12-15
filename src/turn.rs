@@ -75,6 +75,9 @@ static PATH: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+static NOTICE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^You have \d+ orchestration messages?\. Run `orca orchestration check[^`\n]*`\.$").unwrap()
+});
 pub(crate) static LINE_SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\d+(?:-\d+)?$").unwrap());
 static AT_FILE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^@[\w.-]*[A-Za-z][\w.-]*\.[A-Za-z]\w{0,7}(?::\d+(?:-\d+)?)?$").unwrap());
@@ -96,22 +99,12 @@ fn relayed(prompt: &Value, ask: &str) -> bool {
 /// A prompt that no person typed and that carries no task, so it only wakes the session. `line` is the prompt's
 /// transcript line or the prompt hook's input.
 pub fn wake_up(line: &Value, ask: &str) -> bool {
-    is_notification(ask) || scheduled(line) || message_notice(ask)
+    is_notification(ask) || scheduled(line) || NOTICE.is_match(ask.trim())
 }
 
 /// Claude Code marks a scheduled fire with `turnOrigin` in the transcript and with `source` in some hook inputs.
 fn scheduled(line: &Value) -> bool {
     line["turnOrigin"] == "scheduled" || matches!(line["source"].as_str(), Some("loop_wakeup" | "schedule_wakeup"))
-}
-
-/// Orca's whole notice, one line; text after it would be a task.
-fn message_notice(ask: &str) -> bool {
-    let ask = ask.trim();
-    !ask.contains('\n')
-        && ask.starts_with("You have ")
-        && ask.contains(" orchestration message")
-        && ask.contains("Run `orca orchestration check")
-        && ask.ends_with("`.")
 }
 
 /// A prompt as its parts in order, each with whether it was pasted: Claude Code wraps pasted text in
@@ -698,6 +691,7 @@ mod tests {
             "Continue work from the prior Orca session using the context below.",
             "You have two options here",
             "You have 1 orchestration message. Run `orca orchestration check`.\nThen fix the export.",
+            "You have 1 orchestration message. Run `orca orchestration check`. Then run `cargo test`.",
             "Why does the walrus export fail?",
         ] {
             assert!(!wake_up(&json!({"turnOrigin": "human", "source": "user"}), ask), "{ask}");
