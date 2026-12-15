@@ -212,7 +212,8 @@ pub fn last_turn(transcript: &[u8], last_message: &str) -> Option<Turn> {
     None
 }
 
-/// Every turn of a transcript, oldest first, each with the byte offset just past its last line (ticket 17's cursor).
+/// Every turn of a transcript, oldest first, each with the byte offset just past its last content line (ticket 17's
+/// cursor). Metadata lines after the last content line do not move it.
 pub fn turns(transcript: &[u8]) -> Vec<(Turn, usize)> {
     let mut out: Vec<(Turn, usize)> = vec![];
     let mut open: Option<(Value, String, usize)> = None;
@@ -235,7 +236,9 @@ pub fn turns(transcript: &[u8]) -> Vec<(Turn, usize)> {
             }
             None => {
                 if let Some((_, _, end)) = open.as_mut() {
-                    *end = at;
+                    if matches!(line["type"].as_str(), Some("user" | "assistant")) {
+                        *end = at;
+                    }
                     lines.push(line);
                 }
             }
@@ -807,6 +810,23 @@ mod tests {
         assert_eq!((t.at, t.branch.as_str(), t.prompt_id.as_str(), t.answered), (1_768_032_001_250, "feat/abc-12", "p1", true));
         let t = &all[1].0;
         assert_eq!((t.at, t.branch.as_str(), t.prompt_id.as_str(), t.answered), (1_768_032_300_000, "", "p2", false));
+    }
+
+    #[test]
+    fn metadata_lines_do_not_move_a_turn_end() {
+        let mut data = lines(&[
+            json!({"type": "user", "message": {"content": "fix the export"}}),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}),
+        ]);
+        let end = data.len();
+        data.extend(lines(&[
+            json!({"type": "ai-title", "title": "made up"}),
+            json!({"type": "mode", "mode": "plan"}),
+            json!({"type": "away_summary", "summary": "made up"}),
+        ]));
+        let all = turns(&data);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].1, end, "the end is the last content line, not the metadata after it");
     }
 
     #[test]
