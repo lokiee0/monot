@@ -31,6 +31,13 @@ struct Used {
     judged: u64,
 }
 
+impl Used {
+    fn add(&mut self, yes: bool) {
+        self.judged += 1;
+        self.yes += u64::from(yes);
+    }
+}
+
 #[derive(Serialize, Default)]
 struct Spread {
     median: i64,
@@ -103,6 +110,17 @@ struct Facts {
     dropped: u64,
 }
 
+/// A row's numbers over only the prompts typed by a person (`typed_by_person`).
+#[derive(Serialize, Default)]
+struct Typed {
+    prompts: u64,
+    injections: u64,
+    used_signal: Used,
+    picks_delivered: u64,
+    picks_used: Used,
+    push_used: BTreeMap<String, Used>,
+}
+
 /// One local day's row (spec section 4): every field, in this order.
 #[derive(Serialize, Default)]
 pub(crate) struct Row {
@@ -149,6 +167,7 @@ pub(crate) struct Row {
     hot_delivered: u64,
     hot_used: Used,
     model_tokens: ModelTokens,
+    typed: Typed,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -611,7 +630,11 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
             let row = rows.get_mut(day).expect("a check only for an open day");
             match e["event"].as_str().unwrap_or("") {
                 "recall" => {
+                    if s.turn_of(e).is_some_and(|t| typed_by_person(&s.turns[t])) {
+                        row.typed.injections += gate_injections(e).len() as u64;
+                    }
                     let Some((t, verdicts)) = injections_used(&s, e) else { continue };
+                    let person = typed_by_person(&s.turns[t]);
                     let model = (!s.turns[t].model.is_empty()).then(|| names.of(&s.turns[t].model));
                     for (_, v) in verdicts {
                         let mut by_model = model.as_ref().map(|m| row.models.entry(m.clone()).or_default());
@@ -619,24 +642,28 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
                             m.injections += 1;
                         }
                         let Some(v) = v else { continue };
-                        for used in [Some(&mut row.used_signal), by_model.map(|m| &mut m.used_signal)].into_iter().flatten() {
-                            used.judged += 1;
-                            used.yes += u64::from(v);
+                        let by_model = by_model.map(|m| &mut m.used_signal);
+                        let typed = person.then_some(&mut row.typed.used_signal);
+                        for used in [Some(&mut row.used_signal), by_model, typed].into_iter().flatten() {
+                            used.add(v);
                         }
                     }
                 }
                 "deliver" => {
+                    let person = s.prompted(e["prompt_id"].as_str().unwrap_or("")).is_some_and(typed_by_person);
+                    row.typed.picks_delivered += u64::from(person);
                     if let Some(v) = pick_used(&s, e, &picks) {
-                        row.picks_used.judged += 1;
-                        row.picks_used.yes += u64::from(v);
+                        let typed = person.then_some(&mut row.typed.picks_used);
+                        for used in [Some(&mut row.picks_used), typed].into_iter().flatten() {
+                            used.add(v);
+                        }
                     }
                 }
                 "hot" => {
                     let at = e["at"].as_i64().unwrap_or(0);
                     let end = cleared.get(sid).into_iter().flatten().copied().filter(|&c| c > at).min();
                     if let Some(v) = hot_used(&s, e, at, end) {
-                        row.hot_used.judged += 1;
-                        row.hot_used.yes += u64::from(v);
+                        row.hot_used.add(v);
                     }
                 }
                 "pushed" => {
@@ -664,9 +691,11 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
                     }
                     if let Some(ids) = e.get("identifiers").filter(|_| s.turns[t].answered) {
                         let v = used(&s.turns[t], &strings(ids), e["address"].as_str().unwrap_or(""));
-                        let by_route = row.push_used.entry(e["how"].as_str().unwrap_or("").to_string()).or_default();
-                        by_route.judged += 1;
-                        by_route.yes += u64::from(v);
+                        let how = e["how"].as_str().unwrap_or("");
+                        let typed = typed_by_person(&s.turns[t]).then_some(&mut row.typed.push_used);
+                        for routes in [Some(&mut row.push_used), typed].into_iter().flatten() {
+                            routes.entry(how.to_string()).or_default().add(v);
+                        }
                     }
                 }
                 _ => {}
@@ -676,6 +705,7 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
         for t in &s.turns {
             let Some(day) = local_day(t.at).filter(|d| days.contains(d.as_str())) else { continue };
             let row = rows.get_mut(day.as_str()).expect("an open day of the session");
+            row.typed.prompts += u64::from(typed_by_person(t));
             row.cached_input.read += t.cache_read;
             row.cached_input.total += t.input_tokens;
             if !t.model.is_empty() {
@@ -712,6 +742,12 @@ impl Names {
     }
 }
 
+/// A real prompt that no program, such as Orca, typed; a built-in command is no prompt. The harness's
+/// `typed_by_person`.
+fn typed_by_person(t: &Turn) -> bool {
+    t.real && !t.relayed && (t.answered || !t.ask.starts_with('/'))
+}
+
 type Picks<'a> = HashMap<(&'a str, &'a str), &'a Value>;
 type Judged<'a> = Vec<(&'a str, Option<bool>)>;
 
@@ -746,7 +782,7 @@ fn injections_used<'a>(s: &Session, e: &'a Value) -> Option<(usize, Judged<'a>)>
 fn pick_used(s: &Session, e: &Value, picks: &Picks) -> Option<bool> {
     let id = e["prompt_id"].as_str().unwrap_or("");
     let memory = e["memory"].as_str().unwrap_or("");
-    let t = s.turns.iter().find(|t| !id.is_empty() && t.prompt_id == id).filter(|t| t.answered)?;
+    let t = s.prompted(id).filter(|t| t.answered)?;
     let ids = match picks.get(&(id, memory)).and_then(|p| p.get("identifiers")) {
         Some(list) => strings(list),
         None => memory_idents(memory)?,
@@ -799,7 +835,7 @@ fn transcripts() -> HashMap<String, PathBuf> {
 /// One session's turns, as `scan` and `load` of the harness see them.
 struct Session {
     turns: Vec<Turn>,
-    /// The real turns: no task notification, and no built-in command, which gets no assistant line.
+    /// The real turns: no wake-up prompt, and no built-in command, which gets no assistant line.
     real: Vec<usize>,
     /// The tickets the real prompts name, a lower-case form in upper case (the harness's `tickets_in`).
     tickets: HashSet<String>,
@@ -828,6 +864,11 @@ impl Session {
             })
             .collect();
         Session { turns, real, tickets, queued: turn::queued(transcript) }
+    }
+
+    /// The turn of a `promptId`; an empty id names none.
+    fn prompted(&self, id: &str) -> Option<&Turn> {
+        self.turns.iter().find(|t| !id.is_empty() && t.prompt_id == id)
     }
 
     /// The harness's `verdict`: right when the session names an alias of the record or does 2 or more real turns on
@@ -968,8 +1009,8 @@ fn candidates(e: &Value) -> HashSet<&str> {
 /// The `stats` tool's first line says this when the job held the lock for the whole wait.
 const LOCKED_OUT: &str = "The stats job held the lock for 10 s, so today and the other open days were not recomputed.";
 
-const HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used pushes right_pushes \
-    late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
+const HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used typed_used pushes \
+    right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
 /// The `stats` tool's local days, both inclusive: `to` is today and `from` is 6 days before `to` when left out.
 pub fn range(from: Option<&str>, to: Option<&str>) -> Result<(String, String), String> {
@@ -1168,7 +1209,7 @@ pub fn cli(args: &[&str]) -> Result<String, String> {
     Ok(show(days.first().copied(), days.get(1).copied(), days.len() < args.len())? + "\n")
 }
 
-/// One row's 20 columns, None where the row lacks the field.
+/// One row's 21 columns, None where the row lacks the field.
 fn cells(r: &Value) -> Vec<Option<Cell>> {
     let n = |p: &str| r.pointer(p).and_then(Value::as_u64);
     let f = |p: &str| r.pointer(p).and_then(Value::as_f64);
@@ -1187,6 +1228,10 @@ fn cells(r: &Value) -> Vec<Option<Cell>> {
         }),
         n("/picks_delivered").map(Cell::Count),
         share("/picks_used/yes", "/picks_used/judged"),
+        add(
+            share("/typed/used_signal/yes", "/typed/used_signal/judged"),
+            share("/typed/picks_used/yes", "/typed/picks_used/judged"),
+        ),
         r["pushes"].as_object().map(|p| Cell::Count(p.values().filter_map(Value::as_u64).sum())),
         n("/right_pushes/right").zip(n("/right_pushes/wrong")).map(|(r, w)| Cell::Share(r, r + w)),
         share("/late_pushes/late", "/late_pushes/judged"),

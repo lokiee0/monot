@@ -1513,7 +1513,7 @@ fn stats_row(day: &str, written_at: u64, extra: Value) -> Value {
     row
 }
 
-const STATS_HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used pushes \
+const STATS_HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used typed_used pushes \
     right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
 /// Spec test 11: the table shows the range's rows, `-` for a field a row lacks, and a totals line.
@@ -1549,9 +1549,9 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
     let (text, err) = m.tool("stats", range.clone());
     let table = format!(
         "{}: the newest row was written at 2026-01-16 05:30:00 local time.\n{STATS_HEADER}\n\
-         2026-01-09 0.8.0,0.9.0 3 12 4 2/4 - 1 - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
-         2026-01-10 0.9.0 2 10 3 1/3 1/3 2 1/2 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
-         total - - 22 7 3/7 - 3 - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
+         2026-01-09 0.8.0,0.9.0 3 12 4 2/4 - 1 - - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
+         2026-01-10 0.9.0 2 10 3 1/3 1/3 2 1/2 - 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
+         total - - 22 7 3/7 - 3 - - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
          Extraction cost per used memory: 0.46 USD (1.83 USD of extraction over 4 used-signal yes: 3 injections, 1 picks).\n\
          Model tokens of Monot's own claude calls, cached input included: picks 2 runs, 24000 in, 500 out; extraction 1 runs, \
          90000 in, 11000 out.\n\
@@ -2527,20 +2527,82 @@ fn extract_false_stops_the_worker_and_leaves_picks_on() {
 }
 
 #[test]
-fn a_run_of_only_task_notification_turns_with_text_still_runs() {
-    let w = World::new("extract-notification");
+fn extraction_holds_wake_up_turns_until_a_real_turn_follows() {
+    let w = World::new("extract-wake-up");
     w.branch("feat/x");
     let home = w.home.join(".monot");
     let p = Provider::start(vec![answer(json!({"facts": [], "claude_md_rules": []}))]);
     extraction_on(&w, &p);
-    w.turn("S1", &[user("<task-notification><status>completed</status><summary>exit code 0</summary></task-notification>"),
-                   said("The deploy check for ABC-12 ended with 1 failed.", None)], "");
-    w.hook(&["extract"], "S1", json!({"hook_event_name": "SessionEnd"}));
-    wait_for(&home.join("log/monot.jsonl"), "\"event\":\"extract\",\"from\":0");
+    let fire = json!({"type": "user", "isMeta": true, "turnOrigin": "scheduled", "message": {"content": "check the build"}});
+    let lines = [
+        user("<task-notification><status>completed</status><summary>exit code 0</summary></task-notification>"),
+        said("The deploy check for ABC-12 ended with 1 failed.", None),
+        user("You have 1 orchestration message. Run `orca orchestration check`."),
+        said("The worker reported.", None),
+        fire,
+        said("The build is green.", None),
+    ];
+    let path = queue(&w, "S1", &lines, json!({"ended": true}));
+    let entry = || serde_json::from_str::<Value>(&fs::read_to_string(home.join("extract/S1.json")).unwrap()).unwrap();
+
+    w.run(&["extract", "--job"], "");
+    w.run(&["extract", "--job"], "");
+    let held = runs(&w, "S1", 1);
+    assert_eq!(held.len(), 1, "an unchanged held session is not read again: {held:?}");
+    assert_eq!((&held[0]["held"], &held[0]["to"]), (&json!(true), &json!(0)), "{held:?}");
+    assert_eq!(entry()["cursor"], 0);
+    assert!(p.requests().is_empty(), "wake-up turns alone make no call");
+
+    let text = fs::read_to_string(&path).unwrap() + &format!("{}\n{}\n", user("Ship it"), said("Shipped.", None));
+    fs::write(&path, &text).unwrap();
+    w.run(&["extract", "--job"], "");
+    runs(&w, "S1", 2);
     let reqs = p.requests();
-    assert_eq!(reqs.len(), 1, "the run calls the model");
+    assert_eq!(reqs.len(), 1);
     let input = reqs[0].1["messages"][1]["content"].as_str().unwrap();
-    assert!(input.ends_with("Transcript:\n[task notification]\n[assistant] The deploy check for ABC-12 ended with 1 failed."), "{input}");
+    assert!(
+        input.ends_with(
+            "Transcript:\n[task notification]\n[assistant] The deploy check for ABC-12 ended with 1 failed.\n\
+             [wake-up]\n[assistant] The worker reported.\n[wake-up]\n[assistant] The build is green.\n\
+             [user] Ship it\n[assistant] Shipped."
+        ),
+        "{input}"
+    );
+    assert_eq!(entry()["cursor"], text.len());
+}
+
+#[test]
+fn a_wake_up_prompt_gets_no_recall_and_no_pick() {
+    let w = World::new("wake-up");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "walrus-header", "decision", "", "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![answer(json!({"ids": []})), answer(json!({"ids": []}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    let cron = "check the walrus export header since yesterday";
+    let long = "check the walrus export header ".repeat(40);
+    let clipped = format!("{}… [+{} chars]", &long[..1000], long.len() - 1000);
+    w.hook(&["capture"], "S", json!({"session_crons": [{"id": "c1", "prompt": cron}, {"id": "c2", "prompt": clipped}]}));
+    prompt(&w, "S", "note", "<task-notification>done</task-notification>");
+    prompt(&w, "S", "orca", "You have 1 orchestration message. Run `orca orchestration check`.");
+    prompt(&w, "S", "cron", cron);
+    prompt(&w, "S", "long", &long);
+    w.hook(&["recall"], "S", json!({"prompt": "walrus export header", "prompt_id": "src", "source": "loop_wakeup"}));
+    let skips: Vec<Value> = log_of(&w, "skipped").iter().map(|e| e["reason"].clone()).collect();
+    assert_eq!(skips, [json!("notification"), json!("wake_up"), json!("wake_up"), json!("wake_up"), json!("wake_up")]);
+    assert!(log_of(&w, "recall").is_empty());
+
+    w.hook(&["capture"], "S", json!({"session_crons": []}));
+    prompt(&w, "S", "typed", cron);
+    prompt(&w, "S", "brief", "Please carry out this task from my Orca coordinator: check the walrus export header.");
+    for id in ["typed", "brief"] {
+        let line = pick_line(&w, id);
+        assert_ne!(line["skip"], "error", "{line}");
+    }
+    assert_eq!(log_of(&w, "recall").len(), 2, "a brief and a prompt that is no longer scheduled are recalled");
+    let picked: Vec<Value> = log_of(&w, "pick").iter().map(|l| l["prompt_id"].clone()).collect();
+    assert!(picked.len() == 2 && !picked.contains(&json!("cron")), "{picked:?}");
 }
 
 const PICK_SYSTEM: &str = "You pick memories for a coding assistant (Claude Code) that is about to act on the user's prompt. You get the list of memories (id, name and description), the session so far, newest turn first, and the prompt. Pick at most one memory, and only one that states a fact, decision, pointer or gotcha that the assistant needs to act on this prompt and that neither the prompt nor the session already contains. A memory about the same project but another task, or one that only repeats what the prompt or the session says, is a wrong pick. Most prompts need no memory: pick none unless you are sure. Return its id, or no id.";

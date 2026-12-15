@@ -355,14 +355,17 @@ fn recall(started: u128) -> Result<()> {
     let input = read_input()?;
     let sid = session_id(&input)?;
     let prompt = input["prompt"].as_str().unwrap_or("");
+    let (_lock, mut s) = load_session(&sid)?;
+    let cron = is_cron(&s, prompt);
     let skip = if !input["agent_id"].is_null() {
         Some("subagent")
     } else if turn::is_notification(prompt) {
         Some("notification")
+    } else if cron || turn::wake_up(&input, prompt) {
+        Some("wake_up")
     } else {
         None
     };
-    let (_lock, mut s) = load_session(&sid)?;
     let total = s["injections"].as_u64().unwrap_or(0);
     if let Some(reason) = skip {
         log(
@@ -658,7 +661,9 @@ fn route(
 /// picks go first, in the hook itself, so the next prompt's job cannot race them.
 fn capture_hook() -> Result<()> {
     let mut job = read_input()?;
-    pick::end_turn(&session_id(&job)?);
+    let sid = session_id(&job)?;
+    pick::end_turn(&sid);
+    remember_crons(&sid, &job)?;
     let transcript = job["transcript_path"].as_str().unwrap_or("").to_string();
     job["transcript_len"] = json!(fs::metadata(&transcript).map_or(0, |m| m.len()));
     detach(&["capture", "--job"], Stdio::piped())?
@@ -667,6 +672,35 @@ fn capture_hook() -> Result<()> {
         .ok_or("no stdin")?
         .write_all(job.to_string().as_bytes())?;
     Ok(())
+}
+
+/// A scheduled fire reaches the prompt hook as a plain prompt, so the Stop hook keeps a hash of each scheduled one.
+/// Claude Code clips a long one in `session_crons` and ends it `… [+N chars]`, so its entry also has the length kept.
+fn remember_crons(sid: &str, job: &Value) -> Result<()> {
+    let Some(crons) = job["session_crons"].as_array() else {
+        return Ok(());
+    };
+    let (_lock, mut s) = load_session(sid)?;
+    s["crons"] = crons.iter().filter_map(|c| c["prompt"].as_str()).map(cron_entry).collect();
+    save_session(sid, &s)
+}
+
+fn cron_entry(prompt: &str) -> Value {
+    match prompt.rsplit_once("… [+") {
+        Some((head, rest)) if rest.ends_with(" chars]") => json!([head.chars().count(), fnv(head)]),
+        _ => json!([null, fnv(prompt)]),
+    }
+}
+
+fn is_cron(s: &Value, prompt: &str) -> bool {
+    s["crons"].as_array().into_iter().flatten().any(|c| match c[0].as_u64() {
+        Some(kept) => {
+            let mut rest = prompt.chars();
+            let head: String = rest.by_ref().take(kept as usize).collect();
+            rest.next().is_some() && c[1] == fnv(&head).as_str()
+        }
+        None => c[1] == fnv(prompt).as_str(),
+    })
 }
 
 /// SessionEnd: delete the session's picks, mark it ended and start the extraction worker, then return (ticket 17).

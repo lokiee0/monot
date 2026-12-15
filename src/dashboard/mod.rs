@@ -360,7 +360,7 @@ fn scan(home: &Path, now: i64) -> (Vec<i64>, usize) {
         let Ok(meta) = fs::metadata(transcript) else {
             continue;
         };
-        if meta.len() <= e["cursor"].as_u64().unwrap_or(0) {
+        if meta.len() <= e["cursor"].as_u64().unwrap_or(0) || e["held"].as_u64() == Some(meta.len()) {
             continue;
         }
         let quiet_since = extract::quiet_clock(transcript, &meta);

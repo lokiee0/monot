@@ -178,14 +178,14 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     Ok(Some(json!({"address": c.address, "text": text})))
 }
 
-/// The session's real turns, oldest first, without the transcript's copy of the prompt.
+/// The session's turns, task notifications aside, oldest first, without the transcript's copy of the prompt.
 fn turns(input: &Value, prompt: &str) -> Vec<turn::Turn> {
     // ken: parses the whole transcript (p90 5 MB); read it from the end if pick ms grows with transcript size.
     let data = fs::read(input["transcript_path"].as_str().unwrap_or("")).unwrap_or_default();
     let mut turns: Vec<turn::Turn> = turn::turns(&data)
         .into_iter()
         .map(|(t, _)| t)
-        .filter(|t| t.real)
+        .filter(|t| !turn::is_notification(&t.ask))
         .collect();
     if turns.last().is_some_and(|t| t.ask == prompt) {
         turns.pop();
