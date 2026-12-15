@@ -792,6 +792,12 @@ class HarnessTest(unittest.TestCase):
                      "ready before their turn's first tool call: 0 of 2; turns with no tool call or no transcript: 2."):
             self.assertIn(part, text)
 
+    def test_a_tool_input_keeps_a_non_ascii_identifier(self):
+        s = dict(turns=[dict(at="t1", groups=[], tools=[("Read", dict(file_path="src/café.rs")),
+                                                        ("Read", dict(file_path="src/main.rs"))])])
+        for ident in ("src/main.rs", "src/café.rs"):
+            self.assertTrue(harness.used_signal(dict(at="t1", prompt="go"), s, None, "app/handoffs/feat--x", [ident]), ident)
+
     def test_daily_rows_of_the_made_up_home(self):
         copy = os.path.join(tempfile.mkdtemp(), "daily")
         shutil.copytree(os.path.join(REPO, "tests", "daily"), copy)

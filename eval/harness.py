@@ -1128,7 +1128,7 @@ def used_signal(case, s, path, address, idents=None):
     t = next((t for t in s["turns"] if t["at"] == case["at"]), None) if s else None
     if not t:
         return None
-    after = "\n".join(x for g in t["groups"] for x in g["text"]) + "\n" + "\n".join(json.dumps(i) for _, i in t["tools"])
+    after = "\n".join(x for g in t["groups"] for x in g["text"]) + "\n" + "\n".join(json.dumps(i, ensure_ascii=False) for _, i in t["tools"])
     ids = lacked(line_idents(path) if idents is None else idents, case["prompt"])
     stem = re.escape(address.rsplit("/", 1)[-1])
     named = bool(stem) and re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % stem, after)
