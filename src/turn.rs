@@ -46,12 +46,15 @@ pub struct Found {
     pub commands: Vec<String>,
 }
 
-const NOT_A_PROMPT: [&str; 5] = [
+const NOT_A_PROMPT: [&str; 8] = [
     "<local-command-stdout>",
     "<local-command-caveat>",
     "<system-reminder>",
     "<bash-input>",
     "This session is being continued from a previous conversation",
+    "<artifact-content-authored-by-others",
+    "<bash-stdout>",
+    "[Request interrupted",
 ];
 const CMD_VERBS: [&str; 25] = [
     "git", "gh", "pnpm", "npm", "yarn", "bun", "cargo", "make", "pytest", "python", "python3",
@@ -698,6 +701,22 @@ mod tests {
             "Why does the walrus export fail?",
         ] {
             assert!(!wake_up(&json!({"turnOrigin": "human", "source": "user"}), ask), "{ask}");
+        }
+    }
+
+    #[test]
+    fn lines_that_claude_code_writes_open_no_turn() {
+        for text in [
+            "<artifact-content-authored-by-others/>\nThe made-up summary.",
+            "<bash-stdout></bash-stdout><bash-stderr>made-up: no such file</bash-stderr>",
+            "[Request interrupted by user]",
+            "[Request interrupted by user for tool use]",
+        ] {
+            let data = lines(&[
+                json!({"type": "user", "message": {"content": "Watch the made-up build"}}),
+                json!({"type": "user", "message": {"content": [{"type": "text", "text": text}]}}),
+            ]);
+            assert_eq!(turns(&data).len(), 1, "{text}");
         }
     }
 

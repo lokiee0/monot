@@ -835,7 +835,7 @@ fn transcripts() -> HashMap<String, PathBuf> {
 /// One session's turns, as `scan` and `load` of the harness see them.
 struct Session {
     turns: Vec<Turn>,
-    /// The real turns: no task notification, and no built-in command, which gets no assistant line.
+    /// The real turns: no wake-up prompt, and no built-in command, which gets no assistant line.
     real: Vec<usize>,
     /// The tickets the real prompts name, a lower-case form in upper case (the harness's `tickets_in`).
     tickets: HashSet<String>,

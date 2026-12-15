@@ -71,7 +71,8 @@ STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{6}Z")
 DOC = re.compile(r"\.(?:md|txt|rst|org|adoc)$", re.I)
 MAX_DOC_BYTES = 262144
 NOT_A_PROMPT = ("<local-command-stdout>", "<local-command-caveat>", "<system-reminder>", "<bash-input>",
-                "This session is being continued from a previous conversation")
+                "This session is being continued from a previous conversation",
+                "<artifact-content-authored-by-others", "<bash-stdout>", "[Request interrupted")
 
 
 def ts_of(s):
@@ -80,7 +81,7 @@ def ts_of(s):
 
 def prompt_of(o):
     """The prompt a user line carries, as the UserPromptSubmit hook sees it, or None."""
-    if o.get("isMeta"):
+    if o.get("isMeta") and o.get("turnOrigin") != "scheduled":
         return None
     c = o.get("message", {}).get("content")
     if isinstance(c, list):
@@ -109,8 +110,17 @@ def relayed(o, ask):
             or first.startswith("You have ") and " orchestration message" in first)
 
 
+def wake_up(o, ask):
+    """True for a prompt that no person typed and that carries no task: a task notification, a scheduled fire or
+    Orca's one-line message notice."""
+    s = ask.strip()
+    return ("<task-notification>" in ask or o.get("turnOrigin") == "scheduled"
+            or "\n" not in s and s.startswith("You have ") and " orchestration message" in s
+            and "Run `orca orchestration check" in s and s.endswith("`."))
+
+
 def typed_by_person(t):
-    """A real prompt (`real` leaves out task notifications and built-in commands) that no program typed."""
+    """A real prompt (`real` leaves out wake-up prompts and built-in commands) that no program typed."""
     return t["real"] and not t["relayed"]
 
 
@@ -154,7 +164,7 @@ def scan(path, until=None):
             if typ == "user":
                 text = prompt_of(o)
                 if text is not None:
-                    cur = dict(line=n, at=o["timestamp"], start=t, end=t, ask=text, real="<task-notification>" not in text,
+                    cur = dict(line=n, at=o["timestamp"], start=t, end=t, ask=text, real=not wake_up(o, text),
                                branch_start=branch, branch_end=branch, tools=[], groups=[], results=[],
                                prompt_id=o.get("promptId"), relayed=relayed(o, text))
                     s["turns"].append(cur)
@@ -1036,8 +1046,9 @@ def load_labels(path):
 
 
 def reply_before(s, at):
-    """Claude's last text before the prompt at `at`: the last text block of the session's last real turn."""
-    turns = [t for t in s["turns"] if t["real"] and t["at"] < at] if s else []
+    """Claude's last text before the prompt at `at`: the last text block of the session's last turn, task
+    notifications aside, as the pick reads the session."""
+    turns = [t for t in s["turns"] if "<task-notification>" not in t["ask"] and t["at"] < at] if s else []
     texts = [x for g in turns[-1]["groups"] for x in g["text"]] if turns else []
     return texts[-1] if texts else ""
 

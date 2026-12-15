@@ -809,6 +809,28 @@ class HarnessTest(unittest.TestCase):
         for real, relayed, want in ((True, False, True), (True, True, False), (False, False, False)):
             self.assertEqual(harness.typed_by_person(dict(real=real, relayed=relayed)), want)
 
+    def test_scan_counts_wake_up_prompts_and_claude_codes_own_lines_as_the_binary_does(self):
+        def line(n, content, **more):
+            return dict(type="user", timestamp="2026-01-05T10:%02d:00Z" % n, message=dict(content=content), **more)
+        notice = "You have 1 orchestration message. Run `orca orchestration check`."
+        path = os.path.join(tempfile.mkdtemp(), "made-up.jsonl")
+        with open(path, "w") as fh:
+            fh.writelines(json.dumps(o) + "\n" for o in (
+                line(0, "Watch the made-up build"),
+                line(1, "<task-notification>done</task-notification>"),
+                line(2, "\n" + notice),
+                line(3, "check the build", isMeta=True, turnOrigin="scheduled"),
+                line(4, "a skill's text", isMeta=True),
+                line(5, "<artifact-content-authored-by-others/>\nThe made-up summary."),
+                line(6, "<bash-stdout></bash-stdout>"),
+                line(7, [dict(type="text", text="[Request interrupted by user]")]),
+                line(8, notice + "\nThen fix the export."),
+                line(9, "Please carry out this task from my Orca coordinator: fix the export.")))
+        got = [(t["ask"].strip(), t["real"]) for t in harness.scan(path)["turns"]]
+        self.assertEqual(got, [("Watch the made-up build", True), ("<task-notification>done</task-notification>", False),
+                               (notice, False), ("check the build", False), (notice + "\nThen fix the export.", True),
+                               ("Please carry out this task from my Orca coordinator: fix the export.", True)])
+
     def test_daily_rows_of_the_made_up_home(self):
         copy = os.path.join(tempfile.mkdtemp(), "daily")
         shutil.copytree(os.path.join(REPO, "tests", "daily"), copy)
