@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# Without this line, the file replaces all the CodeRabbit web settings.
+inheritance: true
+
+reviews:
+  # CodeRabbit comments, but does not request changes: that review blocks the merge into main until someone dismisses it.
+  auto_approvals:
+    enabled: false
