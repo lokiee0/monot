@@ -1,14 +1,14 @@
-# A push to main, a daily run or a manual run fills in the star count and version and deploys website/ to GitHub Pages; a pull request only checks the fill.
+# A push to main, a daily run or a manual run fills in the star count, version and published eval numbers and deploys website/ to GitHub Pages; a pull request only checks the fill.
 name: pages
 
 on:
   push:
     branches: [main]
-    paths: [website/**, Cargo.toml]
+    paths: [website/**, Cargo.toml, eval/public/result.json]
   schedule:
     - cron: '23 3 * * *'
   pull_request:
-    paths: [website/**, .github/scripts/**, .github/workflows/pages.yml]
+    paths: [website/**, .github/scripts/**, .github/workflows/pages.yml, eval/public/result.json]
   workflow_dispatch:
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Self-check the fill script
         run: sh .github/scripts/fill-site.test.sh
-      - name: Fill in the star count and the version
+      - name: Fill in the star count, the version and the eval numbers
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -36,7 +36,7 @@ jobs:
             echo "::warning::Could not read the star count: $(printf %s "$stars" | tr '\n' ' ')"
             stars=
           fi
-          sh .github/scripts/fill-site.sh website "$stars" "$version"
+          sh .github/scripts/fill-site.sh website "$stars" "$version" eval/public/result.json
       - if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v6.0.0
       - if: github.event_name != 'pull_request'

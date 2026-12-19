@@ -746,7 +746,29 @@ Keep each commit to one logical change with a concise subject line. Do not bundl
     <div class="section-head">
       <p class="eyebrow"># measuring what works</p>
       <h2 class="h2">How well does it work?</h2>
-      <p class="lede">Real developer transcripts stay private, so Monot does not publish cherry-picked synthetic scores. Instead, it ships live observability and its full evaluation harness.</p>
+      <p class="lede">Real developer transcripts stay private. So the numbers here come from a public set of made-up sessions that anyone can rerun.</p>
+    </div>
+
+    <div class="cells eval-stats">
+      <div class="cell">
+        <b data-eval="default_install.precision:pct">83%</b>
+        <h3>precision</h3>
+        <p><span data-eval="default_install.precision:of">35 of 42</span> memories that reached Claude at a prompt were useful for that prompt.</p>
+      </div>
+      <div class="cell">
+        <b data-eval="default_install.false_injections:pct">10%</b>
+        <h3>false injections</h3>
+        <p><span data-eval="default_install.false_injections:of">4 of 42</span> memories reached a prompt that needed no memory.</p>
+      </div>
+      <div class="cell">
+        <b data-eval="default_install.carry_over:pct">86%</b>
+        <h3>carry-over</h3>
+        <p>Handoff records passed <span data-eval="default_install.carry_over:of">25 of 29</span> ticket IDs, file paths and PR numbers to later sessions on the same task.</p>
+      </div>
+    </div>
+    <div class="eval-source">
+      <p class="section-foot">Measured with Monot <span data-eval="version">0.25.0</span>, default settings, on <span data-eval="set.sessions">18</span> made-up sessions with <span data-eval="set.cases">59</span> prompts. A model chooses the picks (extra memories), so a rerun can differ a little. The numbers describe this set. <a href="https://github.com/rajnandan1/monot/blob/main/eval/public/RESULTS.md">full results ↗</a></p>
+      <p class="section-foot">To rerun it from a clone of the repo: <code>python3 eval/public.py --binary "$(command -v monot)"</code> <a href="https://github.com/rajnandan1/monot/blob/main/eval/public/README.md">what a run needs ↗</a></p>
     </div>
 
     <div class="eval-grid">
