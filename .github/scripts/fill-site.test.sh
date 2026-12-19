@@ -62,6 +62,7 @@ default_install.nothing_cases_injected:pct 33%
 default_install.precision:of 1 of 8
 default_install.precision:pct 12%
 default_install.useful_not_delivered:of 2 of 11
+default_install.useful_not_delivered:pct 18%
 picks.model_calls 404
 picks.tokens_in:k 6k
 picks.tokens_out:k 8k
