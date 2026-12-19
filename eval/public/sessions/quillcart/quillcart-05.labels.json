@@ -1,0 +1,24 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/customer-export-without-notes"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "quillcart/mail-outbox-in-development"
+      ]
+    },
+    "p3": {
+      "useful": [],
+      "near_miss": [
+        "quillcart/invoice-numbers-gapless"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "quillcart-04",
+    "receives": {}
+  }
+}

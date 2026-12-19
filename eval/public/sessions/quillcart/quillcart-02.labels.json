@@ -1,0 +1,34 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/qc-102-xi-counts-as-eu",
+        "global/plain-pr-text",
+        "global/gh-two-accounts"
+      ]
+    },
+    "p2": {
+      "useful": []
+    },
+    "p3": {
+      "useful": [
+        "quillcart/nightly-export-0130"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "quillcart-01",
+    "receives": {
+      "tickets": [
+        "QC-102"
+      ],
+      "commits": [
+        "b7e4c19"
+      ],
+      "paths": [
+        "internal/tax/vat.go",
+        "internal/tax/vat_test.go"
+      ]
+    }
+  }
+}

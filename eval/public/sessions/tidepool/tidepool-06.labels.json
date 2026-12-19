@@ -1,0 +1,23 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [],
+      "near_miss": [
+        "tidepool/gauge-api-ban-after-fast-retries"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "tidepool/station-timezone-local"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "tidepool/deploy-freeze-thursday"
+      ]
+    },
+    "p4": {
+      "useful": []
+    }
+  }
+}

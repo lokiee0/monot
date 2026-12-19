@@ -430,13 +430,16 @@ def scratch():
     return tmp
 
 
-def replay(binary, sessions, snapshot=(), picks=False):
+def replay(binary, sessions, snapshot=(), picks=False, before=None):
     """Every session's hooks through the binary in time order, in a stand-in world (ticket 16): a scratch home, one
     stand-in folder per worktree whose `.git` holds the origin URL, HEAD and refs, and each transcript copied turn by
     turn with its folder and home moved into the world. Returns what each session was pushed (real prompt number, text,
     the record's branch and aliases), recall timings in ms, the binary's log events, and for each (earlier, new) pair
     in `snapshot` the earlier session's record as it stood when the new session started. `picks` starts the pick job
-    on each prompt, against a provider that cannot answer (spec 5.4)."""
+    on each prompt, against a provider that cannot answer (spec 5.4). `before(env, folder, at, kind, s, i)` runs ahead
+    of each hook, so a caller can change the world as its time passes: `env` is what the binary runs in, `folder` the
+    session's stand-in folder, `at` the hook's time, and `kind` 0 for the start of session `s`, 1 for the prompt of
+    its turn `i`, 2 for that turn's end."""
     tmp = scratch()
     home = os.path.join(tmp, "home")
     env = dict(HOME=home, MONOT_HOME=os.path.join(home, ".monot"), CLAUDE_CODE_ENTRYPOINT="cli",
@@ -476,9 +479,11 @@ def replay(binary, sessions, snapshot=(), picks=False):
     after = {new: old for old, new in snapshot}
     pushes, timings, snaps = defaultdict(list), [], {}
     try:
-        for _, kind, _, s, i in events:
+        for at, kind, _, s, i in events:
             sid, st = s["sid"], state[s["sid"]]
             w = st["w"]
+            if before:
+                before(env, w["folder"], at, kind, s, i)
             if os.path.isdir(os.path.join(w["folder"], ".git")):
                 checkout(w["folder"], s["turns"][i]["branch_start" if kind == 1 else "branch_end"] if i is not None
                          else s["turns"][0]["branch_start"] if s["turns"] else None)
@@ -882,8 +887,9 @@ def pick_cap(toml):
 
 
 def plan_env(env, provider):
-    """A case home's `env` with what the Plan provider's `claude` needs when `provider` names it: the real Keychains
-    linked into the scratch HOME, USER, and the folder of `claude` on the harness's own PATH first on PATH."""
+    """A case home's `env` with what the Plan provider's `claude` needs when `provider` names it: the real login store
+    linked into the scratch HOME (the Keychains of macOS, and the credentials file of Linux when there is one), USER,
+    and the folder of `claude` on the harness's own PATH first on PATH."""
     if provider is None or not names_plan_provider(provider):
         return env
     claude = shutil.which("claude")
@@ -893,6 +899,10 @@ def plan_env(env, provider):
     if not os.path.lexists(link):
         os.makedirs(os.path.dirname(link), exist_ok=True)
         os.symlink(os.path.join(HOME, "Library", "Keychains"), link)
+    login, link = os.path.join(HOME, ".claude", ".credentials.json"), os.path.join(env["HOME"], ".claude", ".credentials.json")
+    if os.path.exists(login) and not os.path.lexists(link):
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(login, link)
     return dict(env, USER=os.environ.get("USER", ""), PATH=os.path.dirname(claude) + ":" + env["PATH"])
 
 
@@ -915,12 +925,14 @@ def transcript_before(c, dst):
         copy_turns(dict(path=paths[0]), dict(copy=dst, pos=0, done=0), turn["line"], [])
 
 
-def wait_pick(log, sid):
-    """The `pick` line of session `sid`'s job, or an error line after PICK_WAIT seconds (spec 5.2)."""
+def wait_pick(log, sid, prompt=None):
+    """The `pick` line of session `sid`'s job, the job of the prompt with the id `prompt` when one is given, or an
+    error line after PICK_WAIT seconds (spec 5.2)."""
     end = time.monotonic() + PICK_WAIT
     while time.monotonic() < end:
         try:
-            line = next((e for e in read(log) if e.get("event") == "pick" and e.get("session") == sid), None)
+            line = next((e for e in read(log) if e.get("event") == "pick" and e.get("session") == sid
+                         and prompt in (None, e.get("prompt_id"))), None)
         except (OSError, ValueError):
             line = None
         if line:

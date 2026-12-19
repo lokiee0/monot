@@ -1,0 +1,24 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/backfill-script-location"
+      ],
+      "near_miss": [
+        "tidepool/station-12-sensor-offset"
+      ]
+    },
+    "p2": {
+      "useful": []
+    },
+    "p3": {
+      "useful": [
+        "global/commit-message-style"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "tidepool-02",
+    "receives": {}
+  }
+}

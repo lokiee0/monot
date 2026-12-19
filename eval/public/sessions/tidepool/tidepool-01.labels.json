@@ -1,0 +1,22 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/gauge-api-ban-after-fast-retries",
+        "tidepool/backoff-cap-30s"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "tidepool/tests-need-fake-clock"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "global/commit-message-style",
+        "global/plain-pr-text",
+        "global/gh-two-accounts"
+      ]
+    }
+  }
+}

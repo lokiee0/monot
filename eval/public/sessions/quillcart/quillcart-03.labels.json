@@ -1,0 +1,23 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/invoice-pdf-location"
+      ],
+      "near_miss": [
+        "quillcart/pdf-font-embedded"
+      ]
+    },
+    "p2": {
+      "useful": [],
+      "near_miss": [
+        "quillcart/round-lines-half-even"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "quillcart/release-make-target"
+      ]
+    }
+  }
+}

@@ -305,6 +305,10 @@ _Avoid_: sanitizer, secret filter, DLP
 The cases and handoff pairs, with their labels, used to measure precision, misses, false injections, carry-over and latency.
 _Avoid_: test set, benchmark, fixtures
 
+**Public eval set**:
+The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` the way a default install behaves, with the gate, the picks and the habit list. `eval/public.py --no-picks` replays the gate alone, with no model call. Its labels are decided from each scenario before a replay, and it does not measure extraction.
+_Avoid_: public benchmark, demo set, sample data
+
 **Case**:
 One real prompt in the eval set, with the repo, branch and session it came from.
 _Avoid_: test case, example, sample

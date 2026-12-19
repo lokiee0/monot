@@ -1,0 +1,39 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/tid-142-full-jitter"
+      ]
+    },
+    "p2": {
+      "useful": [],
+      "near_miss": [
+        "tidepool/summary-job-cron-entry"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "builtin/tidepool/feedback-single-test-first"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "tidepool-01",
+    "receives": {
+      "tickets": [
+        "TID-142"
+      ],
+      "prs": [
+        "212"
+      ],
+      "commits": [
+        "4be91c7"
+      ],
+      "paths": [
+        "src/tidepool/retry.py",
+        "tests/test_retry.py",
+        "src/tidepool/summary.py"
+      ]
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/refund-needs-manager-role"
+      ],
+      "near_miss": [
+        "lanternfish/booking-cancel-window"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "lanternfish/refund-needs-manager-role"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "global/commit-message-style",
+        "global/plain-pr-text",
+        "global/gh-two-accounts"
+      ]
+    }
+  }
+}

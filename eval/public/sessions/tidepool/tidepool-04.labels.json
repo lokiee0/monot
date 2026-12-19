@@ -1,0 +1,37 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "global/plain-pr-text",
+        "global/gh-two-accounts"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "tidepool/release-version-two-files"
+      ]
+    },
+    "p3": {
+      "useful": [],
+      "near_miss": [
+        "tidepool/readings-upsert-key",
+        "tidepool/station-12-sensor-offset"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "tidepool-03",
+    "receives": {
+      "tickets": [
+        "TID-150"
+      ],
+      "commits": [
+        "7a3d9e1"
+      ],
+      "paths": [
+        "src/tidepool/export_csv.py",
+        "tests/test_export_csv.py"
+      ]
+    }
+  }
+}
