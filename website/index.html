@@ -120,7 +120,7 @@ claude plugin install monot@monot</code></pre>
 5. Run `claude plugin marketplace add rajnandan1/monot`.
 6. Run `claude plugin install monot@monot`.
 7. Tell me to restart Claude Code or start a new session, because the hooks load when a session starts.
-8. Tell me how to check the install: open a session in a git repo, on a branch other than main or master. Send one prompt and wait for the answer. Then run `find ~/.monot/repos -path '*/handoffs/*.md'`. It must list a handoff record for that branch.</code></pre>
+8. Run `monot doctor` and show me its output. No line may start with `fail`: for each one that does, tell me the fix at the end of the line.</code></pre>
           </div>
         </div>
         <p class="hero-meta">
@@ -965,8 +965,8 @@ Rejected Redis locks because requests can reach different regions. Use a databas
         <li>Installs to <code>~/.local/bin/monot</code> (must be on your <code>PATH</code>). Start a new Claude Code session so hooks load.</li>
       </ul>
       <div class="band-verify">
-        <strong># verify after one prompt on a feature branch</strong><br>
-        find ~/.monot/repos -path '*/handoffs/*.md' &nbsp;·&nbsp; monot dashboard
+        <strong># verify the install</strong><br>
+        monot doctor &nbsp;·&nbsp; monot dashboard
       </div>
       <div class="hero-actions">
         <a class="btn btn-white" href="docs/install.html">read the install guide</a>
@@ -997,7 +997,7 @@ claude plugin install monot@monot</code></pre>
 5. Run `claude plugin marketplace add rajnandan1/monot`.
 6. Run `claude plugin install monot@monot`.
 7. Tell me to restart Claude Code or start a new session, because the hooks load when a session starts.
-8. Tell me how to check the install: open a session in a git repo, on a branch other than main or master. Send one prompt and wait for the answer. Then run `find ~/.monot/repos -path '*/handoffs/*.md'`. It must list a handoff record for that branch.</code></pre>
+8. Run `monot doctor` and show me its output. No line may start with `fail`: for each one that does, tell me the fix at the end of the line.</code></pre>
         </div>
       </div>
     </div>

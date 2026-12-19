@@ -106,15 +106,17 @@ sh install.sh</code></pre></div>
 5. Run `claude plugin marketplace add rajnandan1/monot`.
 6. Run `claude plugin install monot@monot`.
 7. Tell me to restart Claude Code or start a new session, because the hooks load when a session starts.
-8. Tell me how to check the install: open a session in a git repo, on a branch other than main or master. Send one prompt and wait for the answer. Then run `find ~/.monot/repos -path '*/handoffs/*.md'`. It must list a handoff record for that branch.</code></pre></div>
+8. Run `monot doctor` and show me its output. No line may start with `fail`: for each one that does, tell me the fix at the end of the line.</code></pre></div>
 
       <h2 id="check-the-install">Verify the install</h2>
-      <p>Start a <strong>new</strong> Claude Code session (hooks load on session start) inside any Git repository on a branch other than <code>main</code> or <code>master</code>. First confirm the binary is reachable:</p>
-      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy version check"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>monot version</code></pre></div>
-      <p>Then send one prompt in Claude Code, wait for Claude's answer, give the background capture hook a second, and list your handoff records:</p>
-      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy handoff check command"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>find ~/.monot/repos -path '*/handoffs/*.md'
+      <p>Restart Claude Code so the hooks load, then run <code>monot doctor</code> in a Git repository. It prints one line per check: <code>ok</code>, <code>fail</code>, or <code>skip</code> (the check could not run). Each <code>fail</code> line ends with the fix.</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy doctor command"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>monot doctor
 <span class="c"># example output</span>
-/Users/you/.monot/repos/github.com/acme/exporter/handoffs/abc-12-empty-rows.md</code></pre></div>
+ok   binary   monot &lt;version&gt; at /Users/you/.local/bin/monot
+ok   plugin   monot@monot &lt;version&gt; is installed and enabled
+ok   settings provider claude-code, model claude-sonnet-5-5, extraction on, picks on
+ok   login    claude is logged in with claude.ai
+ok   repo     github.com/acme/exporter: branch abc-12-empty-rows has a handoff record; 14 memories</code></pre></div>
 
       <h2 id="what-happens-after">What happens after installation</h2>
       <ul>
@@ -135,6 +137,7 @@ find ~/.monot/repos ~/.monot/global -name '*.md' 2&gt;/dev/null</code></pre></di
 
       <h2 id="troubleshooting">Troubleshooting</h2>
       <ul>
+        <li><strong>Not sure what is wrong:</strong> Run <code>monot doctor</code>. It checks the binary, the plugin, the settings, the login, and the repo, and ends each <code>fail</code> line with the fix.</li>
         <li><strong>“Monot is off: no monot on PATH”:</strong> Add <code>export PATH="$HOME/.local/bin:$PATH"</code> to <code>~/.zshrc</code> or <code>~/.bashrc</code>, open a new terminal, and confirm <code>monot version</code> prints a version number.</li>
         <li><strong>No handoff file created after a prompt:</strong> Check that you restarted Claude Code after installing, that you are inside a Git repository, and that you are not on <code>main</code>, <code>master</code>, or a detached <code>HEAD</code> (trunk branches never get handoff files).</li>
         <li><strong>No memories recalled yet:</strong> The local gate intentionally stays quiet until at least 10 memories exist across your index (<code>MIN_ROWS = 10</code>) and skips prompts under 4 words that lack a ticket, PR, or path.</li>

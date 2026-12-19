@@ -63,14 +63,13 @@ claude plugin install monot@monot
 
 The first command verifies the release's SHA-256 hash and needs no Rust. `~/.local/bin` must be on your `PATH`. Start a new Claude Code session after the install so hooks load. Extraction and picks are on by default and call Anthropic through your existing `claude` login (local storage is not offline processing, and no separate API key is not zero tokens): see [What leaves your machine](#what-leaves-your-machine) for exact disclosures and off switches.
 
-To verify the install, confirm `monot version`, then open a new Claude Code session in a Git repo on any branch except `main` or `master`, send one prompt, wait for the answer, and run:
+To verify the install, start a new Claude Code session so hooks load, then run this in a Git repo:
 
 ```sh
-monot version
-find ~/.monot/repos -path '*/handoffs/*.md'
+monot doctor
 ```
 
-It should print a version number and list a handoff record for your branch. To watch Monot live, run `monot dashboard` in your own terminal ([dashboard docs](https://monot.dev/docs/dashboard.html)); to inspect added context tokens and Monot's own model tokens, run `monot stats`.
+It prints one line per check: `ok`, `fail`, or `skip` (the check could not run). Each `fail` line ends with the fix. To watch Monot live, run `monot dashboard` in your own terminal ([dashboard docs](https://monot.dev/docs/dashboard.html)); to inspect added context tokens and Monot's own model tokens, run `monot stats`.
 
 Monot updates its binary and plugin in the background at most once every 24 hours. The [install docs](https://monot.dev/docs/install.html) cover updates, troubleshooting, and a pasteable prompt that lets Claude Code run the install for you.
 

@@ -1,5 +1,6 @@
 mod cli;
 mod dashboard;
+mod doctor;
 mod extract;
 mod git;
 mod history;
@@ -102,6 +103,24 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
         ["dashboard"] => dashboard::run(&home(), &cwd()).map(|()| String::new()),
         ["dashboard", "--help" | "-h"] => Ok(dashboard::HELP.into()),
         ["dashboard", ..] => Err(dashboard::HELP.into()),
+        ["doctor"] => {
+            let env = doctor::Env {
+                path: &std::env::var_os("PATH").unwrap_or_default(),
+                exe: &std::env::current_exe().unwrap_or_default(),
+                home: &home(),
+                user_home: &user_home(),
+                cwd: &cwd(),
+                claude: "claude",
+            };
+            let (text, passed) = doctor::run(&env);
+            print!("{text}");
+            if !passed {
+                std::process::exit(1);
+            }
+            Ok(String::new())
+        }
+        ["doctor", "--help" | "-h"] => Ok(doctor::HELP.into()),
+        ["doctor", ..] => Err(doctor::HELP.into()),
         ["stats", "--help" | "-h"] => Ok(stats::HELP.into()),
         ["stats", rest @ ..] if rest != ["--job"] => stats::cli(rest),
         _ => return None,
