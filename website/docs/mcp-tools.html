@@ -19,12 +19,11 @@
 <meta name="twitter:title" content="MCP tools · Monot docs">
 <meta name="twitter:description" content="Claude can call six tools: recall, remember, forget, flag, stats and history.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-mcp-tools.png">
-<meta name="theme-color" content="#1f1e1c">
+<meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;family=Inter:wght@400;500;600&amp;display=swap">
-<script>document.documentElement.classList.add('js');</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300..700&amp;family=PT+Mono&amp;display=swap">
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
 <script type="application/ld+json">
@@ -38,41 +37,28 @@
   gtag('config', 'G-XY8P7ZVPV5');
 </script>
 </head>
-<body class="docs">
-<a class="skip" href="#main">skip to content</a>
-<header class="nav"><div class="wrap">
-  <a class="brand" href="../index.html"><img src="../assets/monot-symbol.svg" alt="" width="26" height="26">monot</a>
-  <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
-  <nav class="nav-links" aria-label="main">
-    <a href="../index.html#how-it-works">how it works</a>
-    <a href="../index.html#evals">benchmarks</a>
-    <a href="../docs/index.html" aria-current="page">docs</a>
-    <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
-  </nav>
-  <details class="nav-mobile">
-    <summary aria-label="navigation menu">menu</summary>
-    <nav class="nav-drawer" aria-label="mobile navigation">
-      <a href="../index.html">home</a>
-      <a href="../index.html#how-it-works">how it works</a>
-      <a href="../index.html#evals">benchmarks</a>
-      <a href="../docs/index.html">docs</a>
-      <a href="https://github.com/rajnandan1/monot">github ↗</a>
-    </nav>
-  </details>
-  <a class="btn btn-cta" href="install.html">install</a>
-</div></header>
-<div class="docs-grid">
-  <nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html" aria-current="page">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html">faq</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav wrap">
+  <div class="nav-bar">
+    <a class="brand" href="../index.html"><img src="../assets/monot-symbol-white.svg" alt="" width="28" height="28">monot</a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a></nav>
+    <details class="nav-menu"><summary>Menu</summary><nav aria-label="Mobile"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a><a href="https://github.com/rajnandan1/monot">GitHub</a></nav></details>
+  </div>
+  <a class="nav-cell nav-git" href="https://github.com/rajnandan1/monot">GitHub<span class="stars" data-stars></span></a>
+  <a class="nav-cell nav-install" href="install.html">Install</a>
+</header>
+<div class="wrap docs-grid">
+  <nav class="side" aria-label="Docs"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html" aria-current="page">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav>
   <main class="doc" id="main">
-    <details class="side-mobile"><summary>docs menu · mcp tools</summary><nav class="side" aria-label="docs mobile"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html" aria-current="page">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html">faq</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav></details>
+    <details class="side-mobile"><summary>Docs menu: MCP tools</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html" aria-current="page">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
     <article>
-      <p class="eyebrow"># how it works</p>
       <h1 id="mcp-tools">MCP tools</h1>
       <p class="doc-lede">Claude can call six tools: recall, remember, forget, flag, stats and history.</p>
 <p>Each memory is a short fact from an earlier session, with an address such as <code>github.com/acme/exporter/export-format</code>. You ask Claude in plain words, and Claude calls the tool. The Monot plugin sets up the tool server, <code>monot mcp</code>, for you.</p>
 <h2 id="recall">recall</h2>
 <p>Reads a whole memory by its address, or searches by words: 5 memories, or up to 20.</p>
-<div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># you</span>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 what did we decide about the export format?
 <span class="c"># claude calls recall</span>
 query: "export format"
@@ -80,13 +66,13 @@ query: "export format"
 - decision 2026-11-02 github.com/acme/exporter/export-format: Exports stay CSV with a header row; JSON was dropped for size</code></pre></div>
 <h2 id="remember">remember</h2>
 <p>Saves a fact now, without waiting for extraction. It refuses a fact that holds a secret.</p>
-<div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># you</span>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 remember that the Windows runner kills tests after 60 s
 <span class="c"># claude calls remember and sees</span>
 Stored as github.com/acme/exporter/windows-runner-timeout (/Users/you/.monot/repos/github.com/acme/exporter/windows-runner-timeout.md)</code></pre></div>
 <h2 id="forget">forget</h2>
 <p>Deletes one memory that Monot wrote, with its saved older versions, so you cannot undo it. Claude Code's own memory files and handoff records are not deleted.</p>
-<div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># you</span>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 forget the memory about the old staging URL
 <span class="c"># claude calls forget</span>
 id: github.com/acme/exporter/staging-url
@@ -94,28 +80,28 @@ id: github.com/acme/exporter/staging-url
 Forgot github.com/acme/exporter/staging-url (/Users/you/.monot/repos/github.com/acme/exporter/staging-url.md)</code></pre></div>
 <h2 id="flag">flag</h2>
 <p>Marks a memory as wrong, with a note on what is true now. Monot stops showing it to Claude at once. Extraction can rewrite it from the note; otherwise the flag clears after 14 days and the memory comes back as it was.</p>
-<div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># you</span>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 that memory is out of date: staging moved to staging2.acme.dev
 <span class="c"># claude calls flag</span>
 address: github.com/acme/exporter/staging-url
 note: "Staging is now staging2.acme.dev"
 <span class="c"># claude sees</span>
 Flagged github.com/acme/exporter/staging-url: Monot stops injecting and picking it until extraction rewrites it from the note, or for 14 days.</code></pre></div>
-<details class="more"><summary>details</summary><p>Extraction never rewrites a built-in memory, and never rewrites a global memory from a flag, so a flag only hides one of those for 14 days. Extraction can still replace a global memory when a new fact repeats it; <code>monot restore</code> undoes that. Monot keeps flags in <code>~/.monot/flags.jsonl</code>, with secrets in the note replaced.</p></details>
+<details class="more"><summary>Details</summary><p>Extraction never rewrites a built-in memory, and never rewrites a global memory from a flag, so a flag only hides one of those for 14 days. Extraction can still replace a global memory when a new fact repeats it; <code>monot restore</code> undoes that. Monot keeps flags in <code>~/.monot/flags.jsonl</code>, with secrets in the note replaced.</p></details>
 <h2 id="stats">stats</h2>
 <p>Shows how Monot did, as counts per day. Default: the last 7 days. The counts stay on your machine.</p>
-<div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># you</span>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 how did monot do this week?
 <span class="c"># claude calls stats and answers from the counts</span>
 
 <span class="c"># the same text in a terminal</span>
 monot stats
 monot stats --memories 2026-11-01 2026-11-07</code></pre></div>
-<details class="more"><summary>details</summary><p>After the daily rows come the cost per used memory, the tokens of Monot's own model calls, the tokens Monot added, the prompt-cache share and a split by model. The <code>typed_used</code> column is the used signal of injections and picks on only the prompts that you typed, not those that a program such as Orca typed. <code>--memories</code> adds the memories used most, and those given 5 or more times but never used.</p></details>
+<details class="more"><summary>Details</summary><p>After the daily rows come the cost per used memory, the tokens of Monot's own model calls, the tokens Monot added, the prompt-cache share and a split by model. The <code>typed_used</code> column is the used signal of injections and picks on only the prompts that you typed, not those that a program such as Orca typed. <code>--memories</code> adds the memories used most, and those given 5 or more times but never used.</p></details>
 <h2 id="history">history</h2>
 <p>Searches and reads your past sessions, from the transcripts that Claude Code keeps. Tool output is left out, and secrets are replaced.</p>
 <p>When a session starts in a git repo, Monot tells Claude that it can search past sessions.</p>
-<div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># you</span>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 how did we fix the flaky upload test?
 <span class="c"># claude calls history</span>
 query: "flaky upload test"
@@ -124,44 +110,35 @@ query: "flaky upload test"
 <ul><li>Claude can search every repo, not only this one. Then another repo's text can appear here.</li><li><code>~/.monot/history.db</code> caches turns as readable text. Delete it any time; it rebuilds.</li><li>Claude Code deletes transcripts after <code>cleanupPeriodDays</code>, 30 days by default. After that, <code>history</code> cannot find the session.</li></ul>
 <h2 id="allow-the-tools">Allow the tools</h2>
 <p>In Claude Code's "don't ask" permission mode, Claude Code denies these tools until you allow them, for example in <code>~/.claude/settings.json</code>:</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ json ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>{
+<div class="code" data-copy-root><div class="code-bar"><span>json</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>{
   <span class="k">"permissions"</span>: {
     <span class="k">"allow"</span>: [
-      <span class="s">"mcp__plugin_monot_monot__recall"</span>,
-      <span class="s">"mcp__plugin_monot_monot__remember"</span>,
-      <span class="s">"mcp__plugin_monot_monot__forget"</span>,
-      <span class="s">"mcp__plugin_monot_monot__flag"</span>,
-      <span class="s">"mcp__plugin_monot_monot__stats"</span>,
-      <span class="s">"mcp__plugin_monot_monot__history"</span>
+      "mcp__plugin_monot_monot__recall",
+      "mcp__plugin_monot_monot__remember",
+      "mcp__plugin_monot_monot__forget",
+      "mcp__plugin_monot_monot__flag",
+      "mcp__plugin_monot_monot__stats",
+      "mcp__plugin_monot_monot__history"
     ]
   }
 }</code></pre></div>
     </article>
-    <nav class="pager" aria-label="previous and next"><a class="prev" href="recall.html"><span>← previous</span>Recalled memories</a><a class="next" href="extraction-and-picks.html"><span>next →</span>Extraction and picks</a></nav>
+    <nav class="pager" aria-label="previous and next"><a class="prev" href="recall.html"><span>Previous</span>Recalled memories</a><a class="next" href="extraction-and-picks.html"><span>Next</span>Extraction and picks</a></nav>
   </main>
-  <aside class="toc" aria-label="on this page"><p>on this page</p><a href="#recall">recall</a><a href="#remember">remember</a><a href="#forget">forget</a><a href="#flag">flag</a><a href="#stats">stats</a><a href="#history">history</a><a href="#allow-the-tools">Allow the tools</a></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><a href="#recall">recall</a><a href="#remember">remember</a><a href="#forget">forget</a><a href="#flag">flag</a><a href="#stats">stats</a><a href="#history">history</a><a href="#allow-the-tools">Allow the tools</a></aside>
 </div>
-<footer class="foot"><div class="wrap">
+<footer class="on-ink foot"><div class="wrap">
   <div class="foot-top">
-    <div class="foot-origin">
-      <div class="foot-word"><img src="../assets/monot-symbol.svg" alt="" width="24" height="24"><span class="assamese" lang="as">মনত</span><span class="foot-word-latin">Monot</span></div>
-      <p class="foot-etymology">From Assamese <em>mon</em> (<span class="assamese" lang="as" style="font-size:1em;color:inherit">মন</span>, mind) + locative <em>-ot</em>: “in mind” — used to say remember (<em>monot rakha</em>).</p>
+    <div>
+      <p class="foot-word"><img src="../assets/monot-symbol-white.svg" alt="" width="40" height="40"><span lang="as">মনত</span></p>
+      <p>Monot is Assamese for “in mind”, as in <em>monot rakha</em>, to keep in mind.</p>
     </div>
-    <nav class="foot-nav" aria-label="footer">
-      <a href="index.html">docs</a>
-      <a href="install.html">install</a>
-      <a href="faq.html">faq</a>
-      <a href="reference.html">reference</a>
-      <a href="https://github.com/rajnandan1/monot">github</a>
-      <a href="https://github.com/rajnandan1/monot/releases">releases</a>
-      <a href="https://github.com/rajnandan1/monot/issues">report a bug</a>
-      <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
+    <nav aria-label="Footer">
+      <a href="index.html">Docs</a><a href="install.html">Install</a><a href="faq.html">FAQ</a><a href="reference.html">Reference</a>
+      <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <div class="foot-bottom">
-    <p class="foot-tm">MIT license · <a href="../llms.txt">llms.txt</a></p>
-    <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
-  </div>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

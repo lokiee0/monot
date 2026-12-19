@@ -18,12 +18,11 @@
 <meta name="twitter:title" content="Privacy, local storage, and token usage · Monot docs">
 <meta name="twitter:description" content="Exact details on where Monot stores files, what leaves your machine, secret redaction limits, Claude plan vs API billing, and local-only mode.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-configuration.png">
-<meta name="theme-color" content="#1f1e1c">
+<meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;family=Inter:wght@400;500;600&amp;display=swap">
-<script>document.documentElement.classList.add('js');</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300..700&amp;family=PT+Mono&amp;display=swap">
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
 <script type="application/ld+json">
@@ -37,52 +36,25 @@
   gtag('config', 'G-XY8P7ZVPV5');
 </script>
 </head>
-<body class="docs">
-<a class="skip" href="#main">skip to content</a>
-<header class="nav"><div class="wrap">
-  <a class="brand" href="../index.html"><img src="../assets/monot-symbol.svg" alt="" width="26" height="26">monot</a>
-  <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
-  <nav class="nav-links" aria-label="main">
-    <a href="../index.html#how-it-works">how it works</a>
-    <a href="../index.html#evals">benchmarks</a>
-    <a href="../docs/index.html" aria-current="page">docs</a>
-    <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
-  </nav>
-  <details class="nav-mobile">
-    <summary aria-label="navigation menu">menu</summary>
-    <nav class="nav-drawer" aria-label="mobile navigation">
-      <a href="../index.html">home</a>
-      <a href="../index.html#how-it-works">how it works</a>
-      <a href="../index.html#evals">benchmarks</a>
-      <a href="../docs/index.html">docs</a>
-      <a href="https://github.com/rajnandan1/monot">github ↗</a>
-    </nav>
-  </details>
-  <a class="btn btn-cta" href="install.html">install</a>
-</div></header>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav wrap">
+  <div class="nav-bar">
+    <a class="brand" href="../index.html"><img src="../assets/monot-symbol-white.svg" alt="" width="28" height="28">monot</a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a></nav>
+    <details class="nav-menu"><summary>Menu</summary><nav aria-label="Mobile"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a><a href="https://github.com/rajnandan1/monot">GitHub</a></nav></details>
+  </div>
+  <a class="nav-cell nav-git" href="https://github.com/rajnandan1/monot">GitHub<span class="stars" data-stars></span></a>
+  <a class="nav-cell nav-install" href="install.html">Install</a>
+</header>
 
-<div class="docs-grid">
-  <nav class="side" aria-label="docs">
-    <div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div>
-    <div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div>
-    <div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html" aria-current="page">privacy &amp; tokens</a><a href="faq.html">faq</a></div>
-    <div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div>
-    <div class="side-group"><p># more</p><a href="reference.html">reference</a></div>
-  </nav>
+<div class="wrap docs-grid">
+  <nav class="side" aria-label="Docs"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html" aria-current="page">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav>
 
   <main class="doc" id="main">
-    <details class="side-mobile"><summary>docs menu · privacy &amp; tokens</summary>
-      <nav class="side" aria-label="docs mobile">
-        <div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div>
-        <div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div>
-        <div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html" aria-current="page">privacy &amp; tokens</a><a href="faq.html">faq</a></div>
-        <div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div>
-        <div class="side-group"><p># more</p><a href="reference.html">reference</a></div>
-      </nav>
-    </details>
+    <details class="side-mobile"><summary>Docs menu: Privacy &amp; tokens</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html" aria-current="page">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
 
     <article>
-      <p class="eyebrow"># guides</p>
       <h1 id="privacy-and-tokens">Privacy, local storage, and token usage</h1>
       <p class="doc-lede">Two distinctions matter before you install any coding-agent plugin: local storage is not the same as offline processing, and “no separate API key” is not the same as zero tokens.</p>
 
@@ -110,7 +82,7 @@
 
       <h2 id="local-only">Running completely offline / local-only</h2>
       <p>To keep every byte local with zero extra model calls, put this in <code>~/.monot/extract.toml</code>:</p>
-      <div class="code" data-copy-root><div class="code-bar"><span>[ toml ]</span><button class="copy" type="button" aria-label="copy offline extract.toml settings"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="k">provider</span> = <span class="s">"claude-code"</span>
+      <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy offline extract.toml settings"><span>Copy</span></button></div><pre><code><span class="k">provider</span> = "claude-code"
 <span class="k">extract</span> = false
 <span class="k">pick</span> = false</code></pre></div>
       <p>And add <code>"MONOT_UPDATE": "0"</code> under <code>"env"</code> in <code>~/.claude/settings.json</code> (or build from source, which never checks for updates). Branch handoffs, local gate recall, habit lists, and all six MCP tools (including manual <code>remember</code>) continue to work offline.</p>
@@ -121,7 +93,7 @@
         <li><strong>Anthropic Console login:</strong> Calls are billed as standard API usage on your Console account.</li>
         <li><strong>Inspect actual usage:</strong> Run <code>monot stats</code> in your terminal. Look at both <strong>Added tokens</strong> (context injected into your Claude Code turns) and <strong>Model tokens</strong> (tokens consumed by Monot's own extraction and pick runs). Note that the <code>cost</code> field in <code>monot.jsonl</code> reads 0 for Plan provider runs; <code>Model tokens</code> is the accurate measure.</li>
       </ul>
-      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy monot stats command"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>monot stats
+      <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy monot stats command"><span>Copy</span></button></div><pre><code>monot stats
 monot stats --memories</code></pre></div>
 
       <h2 id="secret-redaction">Secret redaction and its limits</h2>
@@ -133,13 +105,13 @@ monot stats --memories</code></pre></div>
     </article>
 
     <nav class="pager" aria-label="previous and next">
-      <a class="prev" href="branch-memory.html"><span>← previous</span>Branches &amp; fresh sessions</a>
-      <a class="next" href="faq.html"><span>next →</span>FAQ</a>
+      <a class="prev" href="branch-memory.html"><span>Previous</span>Branches &amp; fresh sessions</a>
+      <a class="next" href="faq.html"><span>Next</span>FAQ</a>
     </nav>
   </main>
 
-  <aside class="toc" aria-label="on this page">
-    <p>on this page</p>
+  <aside class="toc" aria-label="On this page">
+    <p>On this page</p>
     <a href="#local-storage">What lives locally</a>
     <a href="#what-goes-online">What goes online</a>
     <a href="#local-only">Local-only mode</a>
@@ -149,27 +121,18 @@ monot stats --memories</code></pre></div>
   </aside>
 </div>
 
-<footer class="foot"><div class="wrap">
+<footer class="on-ink foot"><div class="wrap">
   <div class="foot-top">
-    <div class="foot-origin">
-      <div class="foot-word"><img src="../assets/monot-symbol.svg" alt="" width="24" height="24"><span class="assamese" lang="as">মনত</span><span class="foot-word-latin">Monot</span></div>
-      <p class="foot-etymology">From Assamese <em>mon</em> (<span class="assamese" lang="as" style="font-size:1em;color:inherit">মন</span>, mind) + locative <em>-ot</em>: “in mind” — used to say remember (<em>monot rakha</em>).</p>
+    <div>
+      <p class="foot-word"><img src="../assets/monot-symbol-white.svg" alt="" width="40" height="40"><span lang="as">মনত</span></p>
+      <p>Monot is Assamese for “in mind”, as in <em>monot rakha</em>, to keep in mind.</p>
     </div>
-    <nav class="foot-nav" aria-label="footer">
-      <a href="index.html">docs</a>
-      <a href="install.html">install</a>
-      <a href="faq.html">faq</a>
-      <a href="reference.html">reference</a>
-      <a href="https://github.com/rajnandan1/monot">github</a>
-      <a href="https://github.com/rajnandan1/monot/releases">releases</a>
-      <a href="https://github.com/rajnandan1/monot/issues">report a bug</a>
-      <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
+    <nav aria-label="Footer">
+      <a href="index.html">Docs</a><a href="install.html">Install</a><a href="faq.html">FAQ</a><a href="reference.html">Reference</a>
+      <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <div class="foot-bottom">
-    <p class="foot-tm">MIT license · <a href="../llms.txt">llms.txt</a></p>
-    <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
-  </div>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

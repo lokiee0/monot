@@ -1,58 +1,18 @@
 (() => {
-  const live = document.getElementById('live');
-  const announce = (msg) => {
-    if (!live) return;
-    live.textContent = '';
-    requestAnimationFrame(() => { live.textContent = msg; });
-  };
-
-  /* ---------------- copy buttons ---------------- */
-  for (const button of document.querySelectorAll('.copy')) {
-    let timer;
-    button.addEventListener('click', async () => {
-      const code = button.closest('[data-copy-root]')?.querySelector('code');
-      if (!code) return;
-      const text = code.textContent;
-      let copied = true;
-      try {
-        await navigator.clipboard.writeText(text);
-      } catch {
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.setAttribute('readonly', '');
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.append(ta);
-          ta.select();
-          copied = document.execCommand('copy');
-          ta.remove();
-        } catch {
-          copied = false;
-        }
-      }
-      const label = button.querySelector('.copy-b');
-      if (label) label.textContent = copied ? 'copied' : 'copy manually';
-      button.toggleAttribute('data-failed', !copied);
-      button.dataset.copied = '';
-      announce(copied ? 'Copied to clipboard' : 'Copy failed; select the text and copy it manually');
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        delete button.dataset.copied;
-      }, copied ? 1600 : 3500);
-    });
+  // One mark for each case. The text ("35 of 42") is the only source of the numbers.
+  for (const row of document.querySelectorAll('.unit')) {
+    const [part, total] = row.querySelector('.num [data-eval$=":of"]').textContent.split(' of ').map(Number);
+    if (!total) continue;
+    const marks = row.querySelector('.marks');
+    const good = marks.dataset.good === 'first' ? part : total - part;
+    for (let i = 0; i < total; i++) {
+      const m = document.createElement('i');
+      m.className = i < good ? 'm' : 'm m-miss';
+      marks.append(m);
+    }
   }
 
-  /* ---------------- keyboard access to boxes that scroll ---------------- */
-  const scrollers = new ResizeObserver((entries) => {
-    for (const { target: el } of entries) {
-      if (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight) el.tabIndex = 0;
-      else el.removeAttribute('tabindex');
-    }
-  });
-  for (const el of document.querySelectorAll('pre, .table, .flows')) scrollers.observe(el);
-
-  /* ---------------- generic accessible tablists ---------------- */
+  // Without JavaScript every panel shows.
   for (const list of document.querySelectorAll('[role="tablist"]')) {
     const tabs = [...list.querySelectorAll('[role="tab"]')];
     const select = (tab, focus) => {
@@ -61,92 +21,69 @@
         t.setAttribute('aria-selected', String(on));
         t.tabIndex = on ? 0 : -1;
         const panel = document.getElementById(t.getAttribute('aria-controls'));
-        if (panel) {
-          panel.hidden = !on;
-          panel.removeAttribute('data-tab-hidden');
-        }
+        panel.hidden = !on;
+        panel.removeAttribute('data-later');
       }
       if (focus) tab.focus();
     };
     tabs.forEach((tab, i) => {
-      tab.addEventListener('click', () => select(tab, false));
+      tab.addEventListener('click', () => select(tab));
       tab.addEventListener('keydown', (e) => {
-        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-        if (e.key === 'Home' || e.key === 'End' || step) {
-          e.preventDefault();
-          const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + step + tabs.length) % tabs.length;
-          select(tabs[next], true);
-        }
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : step && (i + step + tabs.length) % tabs.length;
+        if (next === undefined) return;
+        e.preventDefault();
+        select(tabs[next], true);
       });
     });
-    const initial = tabs.find((t) => t.getAttribute('aria-selected') === 'true') || tabs[0];
-    if (initial) select(initial, false);
+    select(tabs[0]);
   }
 
-  /* ---------------- mobile nav drawer close ---------------- */
-  for (const details of document.querySelectorAll('.nav-mobile')) {
-    for (const link of details.querySelectorAll('a')) {
-      link.addEventListener('click', () => { details.open = false; });
-    }
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && details.open) {
-        details.open = false;
-        details.querySelector('summary')?.focus();
+  const live = document.getElementById('live');
+  for (const button of document.querySelectorAll('.copy')) {
+    const label = button.querySelector('span');
+    let timer;
+    button.addEventListener('click', async () => {
+      const code = button.closest('[data-copy-root]').querySelector('code');
+      let ok = true;
+      try { await navigator.clipboard.writeText(code.textContent); } catch {
+        ok = false;
+        getSelection().selectAllChildren(code);
       }
-    });
-    document.addEventListener('click', (e) => {
-      if (details.open && !details.contains(e.target)) details.open = false;
+      label.textContent = ok ? 'Copied' : 'Selected';
+      live.textContent = ok ? 'Copied to clipboard' : 'Copy failed. The text is selected, so you can copy it yourself.';
+      clearTimeout(timer);
+      timer = setTimeout(() => { label.textContent = 'Copy'; live.textContent = ''; }, 2000);
     });
   }
 
-  /* ---------------- dialogs: the launch film and the enlarged screenshots ---------------- */
-  const openDialog = (link) => {
-    const dialog = document.getElementById(link.dataset.dialog);
+  const film = document.getElementById('film');
+  if (film) {
+    const dialog = document.getElementById('film-dialog');
     const video = dialog.querySelector('video');
-    if (video) video.poster = video.dataset.poster;
-    const shot = link.querySelector('img');
-    if (shot) {
-      const img = new Image(shot.width, shot.height);
-      img.src = link.href;
-      img.alt = shot.alt;
-      dialog.querySelector('.dialog-scroll').replaceChildren(img);
-      dialog.querySelector('h2').textContent = link.dataset.title;
-    }
-    dialog.showModal();
-  };
-  for (const link of document.querySelectorAll('[data-dialog]')) {
-    link.addEventListener('click', (e) => {
+    const openFilm = () => { video.poster = video.dataset.poster; dialog.showModal(); };
+    film.addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey) return;
       e.preventDefault();
-      openDialog(link);
+      openFilm();
     });
-  }
-  for (const dialog of document.querySelectorAll('dialog')) {
-    dialog.addEventListener('close', () => dialog.querySelector('video')?.pause());
+    dialog.addEventListener('close', () => video.pause());
     dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+    if (location.hash === '#film') openFilm();
   }
-  const film = document.getElementById('film');
-  if (film && location.hash === '#film') openDialog(film);
 
-  /* ---------------- demo: CSS shows the chosen state, this keeps the controls consistent ---------------- */
-  const demo = document.querySelector('[data-demo]');
-  if (demo) {
-    const inspect = demo.querySelector('#demo-inspect');
-    const stage = demo.querySelector('[data-stage]');
-    inspect.addEventListener('change', () => {
-      if (inspect.checked) {
-        demo.querySelector('#day-today').checked = true;
-        demo.querySelector('#monot-on').checked = true;
-      }
-    });
-    for (const radio of demo.querySelectorAll('[name="day"], [name="monot"]')) {
-      radio.addEventListener('change', () => { inspect.checked = false; });
+  // Boxes that scroll take the keyboard focus, so the arrow keys can scroll them.
+  const boxes = new ResizeObserver((entries) => {
+    for (const { target: box } of entries) {
+      if (box.scrollWidth > box.clientWidth) box.tabIndex = 0;
+      else box.removeAttribute('tabindex');
     }
-    demo.querySelector('[data-replay]').addEventListener('click', () => {
-      inspect.checked = false;
-      stage.classList.remove('is-replaying');
-      void stage.offsetWidth;
-      stage.classList.add('is-replaying');
-    });
-  }
+  });
+  for (const box of document.querySelectorAll('.code pre, .table')) boxes.observe(box);
+
+  const menu = document.querySelector('.nav-menu');
+  menu.addEventListener('click', (e) => { if (e.target.closest('a')) menu.open = false; });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); }
+  });
 })();

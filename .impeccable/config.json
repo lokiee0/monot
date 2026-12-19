@@ -40,33 +40,6 @@
         "reason": "False alarm, same as the entry above: the .table wrapper has no padding, but each th and td inside it has 10px 14px, so the text sits inside the border (checked in a screenshot at 1440 px)."
       },
       {
-        "rule": "overused-font",
-        "value": "inter",
-        "files": [
-          "website/**"
-        ],
-        "createdAt": "2026-12-19T09:54:09.499Z",
-        "reason": "Deliberate: Inter is the body face that website/DESIGN.md documents; Azeret Mono carries the identity"
-      },
-      {
-        "rule": "design-system-font",
-        "value": "azeret mono fallback",
-        "files": [
-          "website/style.css"
-        ],
-        "createdAt": "2026-12-19T09:54:09.647Z",
-        "reason": "Not a typeface choice: a metric-adjusted @font-face over local fonts that limits layout shift (see DESIGN.md, Typography)"
-      },
-      {
-        "rule": "design-system-font",
-        "value": "inter fallback",
-        "files": [
-          "website/style.css"
-        ],
-        "createdAt": "2026-12-19T09:54:09.784Z",
-        "reason": "Not a typeface choice: a metric-adjusted @font-face over local fonts that limits layout shift (see DESIGN.md, Typography)"
-      },
-      {
         "rule": "cramped-padding",
         "value": "*",
         "files": [
