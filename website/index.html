@@ -542,7 +542,7 @@ Keep each commit to one logical change with a concise subject line. Do not bundl
             <li><code>recall</code> — read a full memory by address, or search past the gate (up to 20 results).</li>
             <li><code>remember</code> — save a fact immediately (refuses text containing a detected secret).</li>
             <li><code>forget</code> — delete a Monot memory and its replaced copies (never touches built-in memory).</li>
-            <li><code>flag</code> — hide a wrong memory immediately until extraction rewrites it from your note.</li>
+            <li><code>flag</code> — hide a wrong memory for up to 14 days (or until extraction rewrites a repo fact from your note; global and built-in memories need manual edits).</li>
             <li><code>stats</code> — return daily counts, used-signal rate, and token usage.</li>
             <li><code>history</code> — search and read past Claude Code transcripts (tool output omitted, secrets redacted).</li>
           </ul>
@@ -736,7 +736,7 @@ Keep each commit to one logical change with a concise subject line. Do not bundl
       <li><b>Quiet when nothing clears the bar.</b><span>Below 10 stored memories total, or on prompts under 4 words with no identifier, or when no candidate passes the gate, recall injects nothing.</span></li>
       <li><b>Model-assisted pick (separate slot).</b><span>When picks are on (default), a background model call can add at most 1 extra memory on Claude's next tool call (up to 50 calls per window). Picks skip the score threshold — so a prompt can receive up to 3 gate memories plus 1 pick — while still honoring expiry, rot, flag, echo, and duplicate checks.</span></li>
       <li><b>Expiration and rot detection.</b><span><code>state</code> facts expire after 14 days. <code>pointer</code> facts drop automatically if their cited file or code symbol no longer exists. Idle handoff records retire after 7 days.</span></li>
-      <li><b>Duplicate, echo, flag, and demotion filters.</b><span>A memory is shown at most once per context window, never to the session that wrote it, and never if it only echoes a path you already named. Flagged memories stay hidden until rewritten; optional <code>demote = true</code> suppresses memories delivered 5+ times and never used.</span></li>
+      <li><b>Duplicate, echo, flag, and demotion filters.</b><span>A memory is shown at most once per context window, never to the session that wrote it, and never if it only echoes a path you already named. Flagged memories stay hidden until extraction rewrites a repo fact or 14 days pass (global and built-in memories require manual correction); optional <code>demote = true</code> suppresses memories delivered 5+ times and never used.</span></li>
     </ol>
     <p class="section-foot">Full recall specification: <a href="docs/recall.html">recalled memories</a> · <a href="docs/configuration.html#picks">picks &amp; demotion</a>.</p>
   </div></section>
@@ -796,7 +796,7 @@ Keep each commit to one logical change with a concise subject line. Do not bundl
     <div class="privacy-notes">
       <div class="privacy-note">
         <h3>Local storage does not mean fully offline</h3>
-        <p>Handoff capture and gate recall are 100% local. Extraction and picks are on by default and send condensed session text to Anthropic through your own <code>claude</code> CLI. Set <code>extract = false</code> and <code>pick = false</code> for local-only mode.</p>
+        <p>Handoff capture and gate recall are 100% local. Extraction and picks are on by default and send condensed session text to Anthropic through your own <code>claude</code> CLI. Set <code>extract = false</code> and <code>pick = false</code> to stop background model calls, and add <code>"MONOT_UPDATE": "0"</code> in <code>~/.claude/settings.json</code> <code>env</code> to stop release update checks (which send no session text).</p>
       </div>
       <div class="privacy-note">
         <h3>No API key does not mean zero tokens</h3>
@@ -840,7 +840,7 @@ Keep each commit to one logical change with a concise subject line. Do not bundl
       </div>
       <div class="cell">
         <b>[REDACTED]</b>
-        <p>gitleaks v8.30.1 rules plus Monot's <code>NAME=value</code> &amp; URL password rules redact secrets before writing records or sending text. Pattern scanning is best-effort: secrets no rule matches are sent as-is.</p>
+        <p>gitleaks v8.30.1 rules plus Monot's <code>NAME=value</code> &amp; URL password rules redact session text, prompts, named docs, and handoffs. Scanning is best-effort and does not re-scan existing stored memory text sent for picks or dedupe.</p>
       </div>
       <div class="cell">
         <b>MONOT=0 claude</b>
@@ -938,7 +938,7 @@ Rejected Redis locks because requests can reach different regions. Use a databas
       <details class="faq-item">
         <summary>Can I edit, restore, or delete a memory?</summary>
         <div class="faq-ans">
-          <p>Yes. Every memory is a plain Markdown file under <code>~/.monot/</code> — edit or delete it directly in any editor, or ask Claude to call <code>forget</code>. Whenever extraction rewrites a fact, Monot saves the old version under <code>replaced/</code>, and <code>monot restore &lt;address&gt;</code> lets you list and restore any prior version.</p>
+          <p>Yes. Every memory is a plain Markdown file under <code>~/.monot/</code> — edit or delete it directly in any editor, or ask Claude to call <code>forget</code>. Whenever extraction rewrites a fact, Monot saves the old version under <code>replaced/</code>: list versions with <code>monot restore &lt;address&gt;</code> and put one back with <code>monot restore &lt;address&gt; --to &lt;n&gt;</code>.</p>
         </div>
       </details>
 
