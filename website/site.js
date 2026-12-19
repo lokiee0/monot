@@ -494,35 +494,4 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
 
     render();
   }
-
-  /* ---------------- GitHub stars (cached 1h, zero CLS) ---------------- */
-  const starSlots = document.querySelectorAll('[data-stars]');
-  if (!starSlots.length) return;
-  const showStars = (n) => {
-    const text = n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
-    for (const slot of starSlots) {
-      slot.textContent = '★ ' + text;
-      const sr = document.createElement('span');
-      sr.className = 'sr-only';
-      sr.textContent = ' stars';
-      slot.append(sr);
-    }
-  };
-  const KEY = 'monot-stars';
-  try {
-    const cached = JSON.parse(localStorage.getItem(KEY));
-    if (cached && typeof cached.n === 'number' && Date.now() - cached.at < 3600000) return showStars(cached.n);
-    if (cached && cached.n === null && Date.now() - cached.at < 900000) return;
-  } catch {}
-  fetch('https://api.github.com/repos/rajnandan1/monot')
-    .then((r) => (r.ok ? r.json() : Promise.reject()))
-    .then((repo) => {
-      const n = repo.stargazers_count;
-      if (typeof n !== 'number') return;
-      try { localStorage.setItem(KEY, JSON.stringify({ n, at: Date.now() })); } catch {}
-      showStars(n);
-    })
-    .catch(() => {
-      try { localStorage.setItem(KEY, JSON.stringify({ n: null, at: Date.now() })); } catch {}
-    });
 })();
