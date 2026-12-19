@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
+import contextlib
+import io
 import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -245,11 +248,69 @@ class PublicSetTest(unittest.TestCase):
                       requests[1])
         if not public.scratch_dir().startswith(public.REPO):
             self.assertFalse([x for x in requests if os.path.expanduser("~") in x or public.HOME in x],
-                             "a request holds no path of this machine's home")
+                             "a request holds no path of this machine's home when the scratch world is outside it")
         m = public.measure(sessions, r)
         self.assertEqual((m["pick", "injections"], m["pick", "false"], m["habit_lines"]), (1, 0, 3))
         self.assertEqual(m["not_delivered"], public.measure(sessions, gate)["not_delivered"],
                          "no label of the tiny set names the preference")
+
+    def test_the_scratch_world_is_in_a_folder_that_names_nobody(self):
+        runtime = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, runtime)
+        noise = os.path.join(runtime, "tmp", "x")
+        os.makedirs(noise)
+        with unittest.mock.patch.object(tempfile, "gettempdir", lambda: "/tmp"):
+            with unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR=runtime):
+                self.assertEqual(public.scratch_dir(), os.path.realpath(runtime), "/tmp/ is noise to the binary")
+            with unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR=noise):
+                self.assertNotEqual(public.scratch_dir(), os.path.realpath(noise), "and so is a folder below a tmp/")
+            with unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR=os.path.expanduser("~")):
+                self.assertNotEqual(public.scratch_dir(), os.path.realpath(os.path.expanduser("~")), "the home names its user")
+
+    def test_pick_jobs_count_each_job_that_did_not_end_cleanly(self):
+        job = lambda sid, **more: dict(dict(event="pick", session=sid, prompt_id="t0", memory=None, skip=None), **more)
+        events = [job("a"), job("b", skip="error", error="made-up failure in /made-up/place")]
+        waits = {("a", "t0"): events[0], ("b", "t0"): events[1], ("d", "t0"): None,
+                 ("c", "t0"): dict(event="pick", session="c", memory=None, skip="error", error="no pick line in 30 s")}
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            jobs = public.pick_jobs([], events, ["made-up", "made-up"], waits)
+        self.assertEqual((jobs["jobs"], jobs["chose_none"], jobs["errors"]), (2, 1, dict(failed=1, missing=1, timed_out=1)))
+        self.assertNotIn("/made-up/place", json.dumps(jobs), "the error text of a job stays out of the result")
+        self.assertEqual(said.getvalue().splitlines(), [
+            "pick job b t0 failed: made-up failure in /made-up/place", "pick job c t0 timed_out: no pick line in 30 s",
+            "pick job d t0 missing: no log line"])
+
+    @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
+    def test_a_failed_pick_job_fails_the_run(self):
+        root, fake, out = tiny_set(), tempfile.mkdtemp(), tempfile.mkdtemp()
+        for folder in (root, fake, out):
+            self.addCleanup(shutil.rmtree, folder)
+        with open(os.path.join(fake, "claude"), "w") as fh:
+            fh.write("#!%s\nimport json, sys\nif sys.argv[1] == 'auth':\n    sys.exit(0)\n"
+                     "if sys.stdin.read().rsplit('## Prompt\\n', 1)[-1].startswith('run the tests'):\n"
+                     "    sys.exit(1)\n"
+                     "print(json.dumps(dict(type='result', is_error=False, result='{\"ids\":[]}', structured_output=dict(ids=[]), "
+                     "usage=dict(input_tokens=900, output_tokens=12))))\n" % sys.executable)
+        os.chmod(os.path.join(fake, "claude"), 0o755)
+        self.addCleanup(setattr, harness, "PICK_WAIT", harness.PICK_WAIT)
+        harness.PICK_WAIT = 30
+        printed, said, numbers = io.StringIO(), io.StringIO(), os.path.join(out, "numbers.json")
+        with unittest.mock.patch.dict(os.environ, PATH=fake + ":/usr/bin:/bin"), contextlib.redirect_stdout(printed), \
+                contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as stop:
+            public.main(["--binary", BINARY, "--json", numbers], root)
+        self.assertEqual(str(stop.exception), "1 pick job(s) did not end cleanly; wrote no file to " + numbers,
+                         "a text makes the exit code 1")
+        self.assertFalse(os.path.exists(numbers))
+        self.assertEqual(printed.getvalue().splitlines()[0],
+                         "FAILED RUN: 1 pick job did not end cleanly (failed 1), so the default install's numbers are not a result.")
+        self.assertIn("3 chose no memory, dropped: none; errors: failed 1.", printed.getvalue())
+        self.assertEqual(said.getvalue(), "pick job one t1 failed: claude exit 1\n")
+        self.assertNotIn("claude exit 1", printed.getvalue(), "the error text of a job goes to stderr only")
+
+    def test_the_published_table_is_the_table_of_the_published_numbers(self):
+        with open(os.path.join(public.SET, "result.json")) as numbers, open(os.path.join(public.SET, "RESULTS.md")) as table:
+            self.assertEqual(public.table(json.load(numbers)) + "\n", table.read())
 
     @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
     def test_picks_without_a_login_stop_the_run_and_name_the_flag(self):

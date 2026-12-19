@@ -887,8 +887,9 @@ def pick_cap(toml):
 
 
 def plan_env(env, provider):
-    """A case home's `env` with what the Plan provider's `claude` needs when `provider` names it: the real Keychains
-    linked into the scratch HOME, USER, and the folder of `claude` on the harness's own PATH first on PATH."""
+    """A case home's `env` with what the Plan provider's `claude` needs when `provider` names it: the real login store
+    linked into the scratch HOME (the Keychains of macOS, and the credentials file of Linux when there is one), USER,
+    and the folder of `claude` on the harness's own PATH first on PATH."""
     if provider is None or not names_plan_provider(provider):
         return env
     claude = shutil.which("claude")
@@ -898,6 +899,10 @@ def plan_env(env, provider):
     if not os.path.lexists(link):
         os.makedirs(os.path.dirname(link), exist_ok=True)
         os.symlink(os.path.join(HOME, "Library", "Keychains"), link)
+    login, link = os.path.join(HOME, ".claude", ".credentials.json"), os.path.join(env["HOME"], ".claude", ".credentials.json")
+    if os.path.exists(login) and not os.path.lexists(link):
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(login, link)
     return dict(env, USER=os.environ.get("USER", ""), PATH=os.path.dirname(claude) + ":" + env["PATH"])
 
 

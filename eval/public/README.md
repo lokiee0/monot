@@ -4,7 +4,7 @@ Made-up Claude Code sessions, memories and labels that anyone can replay through
 
 ## Run it
 
-You need Python 3, a `monot` binary that you built or installed, and Claude Code logged in.
+You need Python 3, a `monot` binary that you built or installed, and Claude Code logged in. Run the commands from the repo root.
 
 ```
 python3 eval/public.py --binary "$(command -v monot)"
@@ -12,7 +12,9 @@ python3 eval/public.py --binary "$(command -v monot)"
 
 `--binary` takes any `monot`; without it the runner uses `target/release/monot`, which `cargo build --release --locked` makes. `--json out.json` also writes the numbers as one JSON object.
 
-This run replays the set the way a default install behaves, with picks on. A pick is the one memory, or none, that a model chooses for a prompt in a background job. So the run calls the model once per case through the `claude` on your `PATH`: 59 calls, about 2,200 input tokens and 170 output tokens each, in about 3 minutes. The run uses the model that a new install uses and prints its name. Without a logged-in `claude` the runner stops and names `--no-picks`; it never falls back by itself. A run with picks is tested on macOS, where the login is in the Keychain.
+This run replays the set the way a default install behaves, with picks on. A pick is the one memory, or none, that a model chooses for a prompt in a background job. So the run calls the model once per case through the `claude` on your `PATH`: 59 calls, in the published run about 2,170 input tokens and 163 output tokens each, in about 3 minutes. The run uses the model that a new install uses and prints its name. Without a logged-in `claude` the runner stops and names `--no-picks`; it never falls back by itself.
+
+When a pick job fails, times out or is missing, the numbers are not a result. The first line of the output then says how many jobs did not end cleanly, the exit code is 1, and `--json` writes no file. The error text of each such job goes to stderr.
 
 ```
 python3 eval/public.py --binary "$(command -v monot)" --no-picks
@@ -20,7 +22,13 @@ python3 eval/public.py --binary "$(command -v monot)" --no-picks
 
 `--no-picks` replays the gate alone. It needs only Python 3 and the binary. It makes no model call and no network call, and it does not need `claude`.
 
-The replay builds a scratch home in the temp folder, or under `target/` when the temp folder is under `/tmp/`, and removes it at the end. The binary runs with `HOME` and `MONOT_HOME` in that scratch home and with its update check off, so your own memories stay out of the run and the run leaves nothing in them. For a run with picks the scratch home also gets a link to your Keychain folder, which `claude` needs for its login. A pick request holds the names and descriptions of the set's memories, the session so far and the prompt, and in the session's tool calls the path of that scratch home.
+The replay builds a scratch home and removes it at the end. The binary runs with `HOME` and `MONOT_HOME` in that scratch home and with its update check off, so your own memories stay out of the run and the run leaves nothing in them.
+
+For a run with picks the scratch home also gets a link to the login of `claude`: the Keychain folder on macOS, and `~/.claude/.credentials.json` on Linux. Through the link `claude` uses your real login as in a normal session, so it can renew the login there.
+
+The scratch home goes into the first of these folders that is outside your home and that the binary can work in: the temp folder, `$XDG_RUNTIME_DIR`, `/dev/shm`. The binary drops every path that holds `/tmp/`, so the temp folder of most Linux machines is out. When none of the three fits, the scratch home goes under `target/` of the checkout.
+
+A pick request holds the names and descriptions of the set's memories, the session so far and the prompt, and in the session's tool calls the path of the scratch home. Under `target/` that path holds the path of your checkout, so the request then names whatever that path names, such as your user name.
 
 ## Published results
 
@@ -31,8 +39,10 @@ What to expect from your run: the gate-alone counts equal the published ones, be
 To publish, the maintainer runs the set with the released binary and commits both files:
 
 ```
-python3 eval/public.py --binary "$(command -v monot)" --json eval/public/result.json > eval/public/RESULTS.md
+python3 eval/public.py --binary "$(command -v monot)" --json eval/public/result.json > RESULTS.new && mv RESULTS.new eval/public/RESULTS.md
 ```
+
+A run that stops early or has a pick job that did not end cleanly changes neither file.
 
 No CI job runs the set. `cd eval && python3 -m unittest test_public` checks the set and the runner on your machine, with no model call.
 

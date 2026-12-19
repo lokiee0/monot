@@ -7,7 +7,9 @@ the picks and the habit list.
 Prints precision, false injections, carry-over and the recall hook's latency as a Markdown table, each with its count,
 for the gate alone and for the default install; --json also writes them as one JSON object. A pick needs a model, so
 the run calls the `claude` of this machine through the Plan provider. --no-picks replays the gate alone, with no model
-call and no network. eval/public/README.md says what the set holds and gives each number's numerator and denominator.
+call and no network. When a pick job fails, times out or is missing, the first line says how many, the exit code is 1
+and --json writes no file. eval/public/README.md says what the set holds and gives each number's numerator and
+denominator.
 """
 import argparse
 import glob
@@ -61,14 +63,22 @@ def scope_of(address):
 
 
 def scratch_dir():
-    """The folder for the scratch world: this machine's temp folder, or target/ of this checkout when the binary drops
-    the temp folder's paths as noise, as it does under /tmp/ (turn::norm_path); a world there would lose the absolute
-    paths of its transcripts. A pick request holds the world's path, in the tool calls of the session, so the temp
-    folder comes first: its path names nobody."""
-    for tmp in (os.path.realpath(tempfile.gettempdir()), os.path.join(REPO, "target")):
-        if harness.norm_path(os.path.join(tmp, "a.py"), "") is not None:
-            os.makedirs(tmp, exist_ok=True)
+    """The folder for the scratch world: the first folder outside the home that the binary can work in, else target/
+    of this checkout. A pick request holds the world's path, in the tool calls of the session, and a folder outside
+    the home names nobody. The binary drops every path that holds /tmp/ as noise (turn::norm_path), so a world there
+    would lose the absolute paths of its transcripts; the world also needs a folder where a script can run, for the
+    `claude` of `plan_home`."""
+    home = os.path.expanduser("~") + "/"
+    fits = lambda tmp: (harness.norm_path(os.path.join(tmp, "a.py"), "") is not None and os.access(tmp, os.W_OK)
+                        and not os.statvfs(tmp).f_flag & getattr(os, "ST_NOEXEC", 0))
+    for tmp in (tempfile.gettempdir(), os.environ.get("XDG_RUNTIME_DIR"), "/dev/shm"):
+        tmp = os.path.realpath(tmp) if tmp else ""
+        if os.path.isdir(tmp) and not (tmp + "/").startswith(home) and fits(tmp):
             return tmp
+    tmp = os.path.join(REPO, "target")
+    os.makedirs(tmp, exist_ok=True)
+    if fits(tmp):
+        return tmp
     sys.exit("the binary reads %s as noise, so the replay cannot run there: move the checkout" % tmp)
 
 
@@ -121,13 +131,6 @@ def plan_home(binary, env, real_home):
     return calls
 
 
-def job_started(log, start, sid):
-    """Whether the prompt hook whose log lines begin at `start` started a pick job: it does so for every prompt that
-    it searches for, a short one too (pick::start)."""
-    lines = [e for e in harness.read(log)[start:] if e.get("session") == sid] if os.path.exists(log) else []
-    return any(e.get("event") == "recall" for e in lines) and not any(e.get("reason") == "empty-args" for e in lines)
-
-
 def replay(binary, memories, sessions, root=SET, picks=False):
     """Every session through `harness.replay`, in time order, in one scratch home with no update check and no
     extraction. A memory is in the home from its `source` date on, and one without a date from the start, at the
@@ -136,8 +139,9 @@ def replay(binary, memories, sessions, root=SET, picks=False):
 
     Without `picks` the home has picks off, and the replay is the gate alone. With `picks` the home is a default
     install (`plan_home`), and the replay also runs the other hooks that put a memory into a session: `habits` at each
-    session start, and `deliver` once in each turn that has a tool call, after the turn's pick job has ended. A turn
-    with no tool call gets no `deliver`, so its pick is dropped, as in a live session.
+    session start, and `deliver` once in each turn that has a tool call, after the turn's pick job has ended. The
+    prompt hook starts a pick job for every prompt that it searches for, a short one too (pick::start). A turn with no
+    tool call gets no `deliver`, so its pick is dropped, as in a live session.
 
     Returns `got`, the set addresses that reached Claude on each prompt by (session, turn) and by origin (gate, pick);
     `habits`, the habit list of each session; the handoff record `pushes` that `harness.replay` read; `pushed`, the
@@ -145,7 +149,7 @@ def replay(binary, memories, sessions, root=SET, picks=False):
     pick jobs did (`pick_jobs`)."""
     dated = {a: harness.fact_date(p) for a, p in memories.items()}
     real_home = harness.HOME
-    marks, back, planted, habits, notes = {}, {}, set(), {}, []
+    marks, back, planted, habits, notes, waits = {}, {}, set(), {}, [], {}
 
     def before(env, folder, at, kind, s, i):
         orhome, sid = env["MONOT_HOME"], s["sid"]
@@ -177,10 +181,14 @@ def replay(binary, memories, sessions, root=SET, picks=False):
             habits[sid] = [back[a] for a in re.findall(r"^- (\S+): ", listed, re.M)]
         if kind == 1:
             marks[sid, i] = lines_in(log)
-        if kind == 2 and picks and job_started(log, marks[sid, i], sid):
-            harness.wait_pick(log, sid, "t%d" % i)
-            if s["turns"][i].get("tool_at"):
-                hook(binary, env, folder, sid, "deliver", hook_event_name="PostToolUse", prompt_id="t%d" % i)
+        if kind == 2 and picks:
+            said = [e for e in harness.read(log)[marks[sid, i]:] if e.get("session") == sid] if os.path.exists(log) else []
+            if any(e.get("event") == "recall" for e in said) and not any(e.get("reason") == "empty-args" for e in said):
+                waits[sid, "t%d" % i] = harness.wait_pick(log, sid, "t%d" % i)
+                if s["turns"][i].get("tool_at"):
+                    hook(binary, env, folder, sid, "deliver", hook_event_name="PostToolUse", prompt_id="t%d" % i)
+            elif not said and s["turns"][i]["real"]:
+                waits[sid, "t%d" % i] = None
         if notes and os.path.exists(notes[0]):
             with open(notes[0]) as fh:
                 notes[1:] = fh.read().split()
@@ -202,26 +210,37 @@ def replay(binary, memories, sessions, root=SET, picks=False):
             got[e["session"], int(e["prompt_id"][1:])]["pick"].append(back[e["memory"]])
     return dict(got=got, habits=habits, pushes=pushes, pushed={e.get("session") for e in events if e.get("event") == "pushed"},
                 timings=timings, errors=[e.get("error", "") for e in events if e.get("event") == "error"],
-                jobs=pick_jobs(sessions, events, notes[1:]) if picks else None)
+                jobs=pick_jobs(sessions, events, notes[1:], waits) if picks else None)
 
 
-def pick_jobs(sessions, events, models):
+def pick_jobs(sessions, events, models, waits):
     """What the pick jobs of a replay did, from the binary's log: how many ran, the `models` that the Plan provider was
     asked for (one per call of `claude`), the tokens, and where each job ended. A job ends with no memory chosen, with
-    an error, with its memory delivered, or with its memory dropped: by the job (`own`, `rot`, `echo` and the like),
-    by the tool hook because the session ledger holds it (`ledger`), or because its turn has no tool call."""
+    its memory delivered, or with its memory dropped: by the job (`own`, `rot`, `echo` and the like), by the tool hook
+    because the session ledger holds it (`ledger`), or because its turn has no tool call.
+
+    `waits` holds what the replay got when it waited for the job of each case, and `errors` counts the jobs that did
+    not end cleanly, by kind: `failed` when the job logged an error, `timed_out` when it logged nothing in
+    `harness.PICK_WAIT` seconds, and `missing` when the prompt hook logged nothing, so no job began. A job's error
+    text can hold a path, so it goes to stderr and not into the result."""
     jobs = [e for e in events if e.get("event") == "pick"]
     with_tool = {(s["sid"], "t%d" % i) for s in sessions for i, t in enumerate(s["turns"]) if t.get("tool_at")}
     ready = [j for j in jobs if j.get("memory") and not j.get("skip")]
     dropped = Counter(j["skip"] for j in jobs if j.get("skip") not in (None, "error"))
     dropped.update(e.get("reason") for e in events if e.get("event") == "pick_drop")
     dropped["no_tool_call"] += sum((j["session"], j["prompt_id"]) not in with_tool for j in ready)
+    errors = Counter()
+    for (sid, prompt), line in sorted(waits.items()):
+        kind = ("missing" if line is None else "timed_out" if "prompt_id" not in line
+                else "failed" if line.get("skip") == "error" else None)
+        if kind:
+            errors[kind] += 1
+            print("pick job %s %s %s: %s" % (sid, prompt, kind, (line or {}).get("error", "no log line")), file=sys.stderr)
     return dict(jobs=len(jobs), model_calls=len(models), model=", ".join(sorted(set(models))),
                 tokens_in=sum(j.get("tokens_in", 0) for j in jobs), tokens_out=sum(j.get("tokens_out", 0) for j in jobs),
                 delivered=sum(e.get("event") == "deliver" for e in events),
                 chose_none=sum(not j.get("memory") and not j.get("skip") for j in jobs),
-                dropped={k: n for k, n in sorted(dropped.items()) if n},
-                errors=dict(Counter(j.get("error", "")[:80] for j in jobs if j.get("skip") == "error")))
+                dropped={k: n for k, n in sorted(dropped.items()) if n}, errors=dict(sorted(errors.items())))
 
 
 def measure(sessions, r):
@@ -307,8 +326,13 @@ def numbers(version, memories, sessions, gate, default=None, seconds=None):
         default_install=view(measure(sessions, default), default) if default else None)
 
 
+def unclean(n):
+    """How many pick jobs of the run did not end cleanly."""
+    return sum(n["picks"].get("errors", {}).values())
+
+
 def table(n):
-    """The numbers as a Markdown table, for a terminal and for a GitHub step summary."""
+    """The numbers as a Markdown table. When a pick job did not end cleanly, the first line says how many."""
     share = lambda x: "%.0f%%, " % (100.0 * x["numerator"] / x["denominator"]) if x["denominator"] else ""
     count = lambda x: "%s%d of %d" % (share(x), x["numerator"], x["denominator"])
     split = lambda x, routes: " (%s)" % ", ".join(
@@ -348,7 +372,9 @@ def table(n):
         "dropped: %s; errors: %s. A model chooses the picks, so the default install's counts can differ between two runs."
         % (p["model"] or "no model", p["seconds"], p["jobs"], p["model_calls"], p["tokens_in"], p["tokens_out"], p["delivered"],
            p["chose_none"], listed(p["dropped"]), listed(p["errors"])))
-    return "\n".join([
+    bad = ["FAILED RUN: %d pick job%s did not end cleanly (%s), so the default install's numbers are not a result."
+           % (unclean(n), "" if unclean(n) == 1 else "s", listed(p["errors"])), ""] if unclean(n) else []
+    return "\n".join(bad + [
         "Monot %s on the public eval set, run on %s (UTC) on %s, %s."
         % (n["version"], n["date"], n["platform"], "picks by %s" % p["model"] if p["ran"] else "no picks"),
         "", "The set: %d repos, %d sessions, %d memories, %d cases, %d handoff pairs."
@@ -357,7 +383,7 @@ def table(n):
         + ["| %s | %s | %s | %s |" % (k, gate[k], default[k], what[k]) for k in gate] + ["", picks])
 
 
-def main(argv=None):
+def main(argv=None, root=SET):
     p = argparse.ArgumentParser(description="Replays the public eval set through the monot binary.")
     p.add_argument("--binary", default=harness.BINARY, help="the monot binary (default: target/release/monot)")
     p.add_argument("--json", metavar="OUT", help="also write the numbers to OUT as one JSON object")
@@ -367,13 +393,15 @@ def main(argv=None):
     if not os.path.isfile(binary):
         sys.exit('no binary at %s; run cargo build --release --locked, or pass an installed one: --binary "$(command -v monot)"' % binary)
     version = subprocess.run([binary, "version"], capture_output=True, text=True).stdout.strip()
-    memories, sessions = load()
+    memories, sessions = load(root)
     default, began = None, time.time()
     if not args.no_picks:
-        default = replay(binary, memories, sessions, picks=True)
+        default = replay(binary, memories, sessions, root, picks=True)
     seconds = round(time.time() - began)
-    n = numbers(version, memories, sessions, replay(binary, memories, sessions), default, seconds)
+    n = numbers(version, memories, sessions, replay(binary, memories, sessions, root), default, seconds)
     print(table(n))
+    if unclean(n):
+        sys.exit("%d pick job(s) did not end cleanly%s" % (unclean(n), "; wrote no file to %s" % args.json if args.json else ""))
     if args.json:
         with open(args.json, "w") as fh:
             json.dump(n, fh, indent=2)

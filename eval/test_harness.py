@@ -592,6 +592,27 @@ class HarnessTest(unittest.TestCase):
                       "[assistant] The null check runs late.\n\n## Prompt\n" + prompt, sent[0])
         self.assertNotIn("It reads the rows first", sent[0], "the transcript stops before the case's prompt")
 
+    def test_the_plan_provider_gets_the_login_file_of_linux(self):
+        real, scratch, fake = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
+        for folder in (real, scratch, fake):
+            self.addCleanup(shutil.rmtree, folder)
+        with open(os.path.join(fake, "claude"), "w") as fh:
+            fh.write('#!/bin/sh\ncat "$HOME/.claude/.credentials.json"\n')
+        os.chmod(os.path.join(fake, "claude"), 0o755)
+        env = dict(HOME=scratch, PATH="/usr/bin:/bin")
+        with unittest.mock.patch.object(harness, "HOME", real), unittest.mock.patch.dict(os.environ, PATH=fake + ":/usr/bin:/bin"):
+            harness.plan_env(env, "")
+            self.assertFalse(os.path.lexists(os.path.join(scratch, ".claude")), "no link without the real file")
+            os.makedirs(os.path.join(real, ".claude"))
+            with open(os.path.join(real, ".claude", ".credentials.json"), "w") as fh:
+                fh.write("made-up login")
+            planned = harness.plan_env(env, "")
+            harness.plan_env(env, "")
+        self.assertEqual(os.readlink(os.path.join(scratch, ".claude", ".credentials.json")),
+                         os.path.join(real, ".claude", ".credentials.json"))
+        self.assertEqual(subprocess.run(["claude"], env=planned, capture_output=True, text=True).stdout, "made-up login",
+                         "the made-up claude reads the real login through the link")
+
     def test_a_plan_provider_case_home(self):
         orhome, fake, empty, out = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
         eval_dir = unittest.mock.patch.object(harness, "EVAL", os.path.join(orhome, "eval"))
