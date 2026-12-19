@@ -55,7 +55,7 @@ jq -Rsj --slurpfile r "$result" '
           elif $form == "of" and (.numerator | type) == "number" and (.denominator | type) == "number" then "\(.numerator) of \(.denominator)"
           elif $form == null and (type == "number" or type == "string") then tostring
           else null end) catch null) as $text
-    | if $text != null and ($text | test("^[0-9A-Za-z .%]+$")) then $text
+    | if $text != null and ($text | test("^[0-9A-Za-z .%()+-]+$")) then $text
       else error("fill-site: no usable value for data-eval=\($spec)") end;
   "data-eval=\"(?<spec>[^\"]*)\">[^<]*</" as $element
   | ([scan("data-eval=")] | length) as $n

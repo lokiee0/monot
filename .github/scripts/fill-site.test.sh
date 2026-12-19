@@ -40,7 +40,7 @@ if sh "$here/fill-site.sh" "$tmp/bare" 5 1.0.0 "$result" 2>/dev/null; then echo 
 echo "ok: missing span and missing softwareVersion both exit non-zero"
 
 cat >"$tmp/made-up.json" <<'EOF'
-{"version": "7.7.7", "set": {"sessions": 101, "cases": 202},
+{"version": "7.7.7", "set": {"sessions": 101, "cases": 202, "memories": 303},
  "default_install": {
   "precision": {"numerator": 1, "denominator": 8},
   "false_injections": {"numerator": 7, "denominator": 8},
@@ -57,10 +57,18 @@ default_install.false_injections:pct 88%
 default_install.precision:of 1 of 8
 default_install.precision:pct 12%
 set.cases 202
+set.memories 303
 set.sessions 101
 version 7.7.7'
 [ "$got" = "$want" ] || { printf 'FAIL: made-up result.json filled:\n%s\n' "$got" >&2; exit 1; }
 echo "ok: a made-up result.json fills every data-eval element, half cases round to even"
+
+jq '.version = "0.25.0 (source build)"' "$tmp/made-up.json" >"$tmp/source.json"
+rm -rf "$tmp/site"
+cp -R "$root/website" "$tmp/site"
+sh "$here/fill-site.sh" "$tmp/site" 5 9.8.7 "$tmp/source.json"
+grep -qF 'data-eval="version">0.25.0 (source build)<' "$tmp/site/index.html" || { echo "FAIL: source build version not filled" >&2; exit 1; }
+echo "ok: a source build version fills"
 
 fails() {
   if sh "$here/fill-site.sh" "$2" 5 1.0.0 "$3" 2>"$tmp/err"; then echo "FAIL: $1 did not fail" >&2; exit 1; fi
@@ -75,6 +83,8 @@ for gone in version default_install.carry_over default_install.precision.numerat
   jq "del(.$gone)" "$tmp/made-up.json" >"$tmp/short.json"
   fails "a result file without $gone" "$tmp/site" "$tmp/short.json" 'no usable value'
 done
+jq '.version = "0.25.0<b>"' "$tmp/made-up.json" >"$tmp/markup.json"
+fails 'a value that holds <' "$tmp/site" "$tmp/markup.json" 'no usable value'
 rm -rf "$tmp/site"
 cp -R "$root/website" "$tmp/site"
 sed 's/ data-eval="[^"]*"//g' "$root/website/index.html" >"$tmp/site/index.html"
