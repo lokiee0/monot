@@ -95,7 +95,7 @@ class Windows(unittest.TestCase):
     def test_signals_find_a_tied_correction_a_tied_failure_and_a_rewrite(self):
         idents = ["cache-flag", "--no-cache"]
         s = session("s1", [turn(T0, "build it", reply="I will pass --no-cache as the memory says"),
-                           turn(T0 + H, "no, that flag was removed"),
+                           turn(T0 + H, "no, that flag was removed", reply="Removed it from the build"),
                            turn(T0 + 2 * H, "this is wrong in a different place")])
         nxt = session("s2", [turn(T0 + 5 * H, "deploy")])
         errors = {"s1": [], "s2": [(T0 + 5 * H + 1000, "Bash", '{"command": "make --no-cache"}', "Exit code 2 unknown flag")]}
