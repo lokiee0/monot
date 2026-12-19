@@ -5,9 +5,11 @@ import re
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 
 import harness
 import public
+import test_harness
 
 BINARY = os.environ.get("MONOT_BINARY") or harness.BINARY
 CWD = public.HOME + "/code/app"
@@ -24,8 +26,16 @@ def said(ts, text, branch, mid):
                 message=dict(id=mid, role="assistant", content=[dict(type="text", text=text)]))
 
 
+def read(ts, path, branch, mid):
+    return [dict(type="assistant", timestamp=ts, gitBranch=branch, message=dict(id=mid, role="assistant", content=[
+                dict(type="tool_use", id="tool-" + mid, name="Read", input=dict(file_path=path))])),
+            dict(type="user", timestamp=ts, cwd=CWD, gitBranch=branch, message=dict(role="user", content=[
+                dict(type="tool_result", tool_use_id="tool-" + mid, content="ok")]))]
+
+
 ONE = [
     user("2026-01-05T10:00:00Z", "Build ABC-12 so exports stop failing on empty rows", "feat-a", "p1"),
+    *read("2026-01-05T10:00:30Z", CWD + "/src/export.py", "feat-a", "m0"),
     said("2026-01-05T10:01:00Z", "Plan: edit src/export.py first.", "feat-a", "m1"),
     user("2026-01-05T10:10:00Z", "run the tests and open the PR please", "feat-a", "p2"),
     said("2026-01-05T10:11:00Z", "Opened PR #345 at commit abc1234def; touched %s/src/export.py. Next: ABC-12 review." % CWD,
@@ -91,14 +101,16 @@ def words(text):
 
 
 def silent(sessions):
-    return {(s["sid"], i): [] for s in sessions for i in range(len(s["turns"]))}
+    """A replay in which nothing reached any session."""
+    return dict(got={(s["sid"], i): dict(gate=[], pick=[]) for s in sessions for i in range(len(s["turns"]))},
+                habits={}, pushes={}, pushed=set(), timings=[], errors=[], jobs=None)
 
 
 class PublicSetTest(unittest.TestCase):
     def test_the_set_holds_the_minimums_and_every_label_fits(self):
         memories, sessions = public.load()
         by_sid = {s["sid"]: s for s in sessions}
-        m = public.measure(sessions, silent(sessions), {}, set())
+        m = public.measure(sessions, silent(sessions))
         self.assertGreaterEqual(len({s["repo"] for s in sessions}), 3)
         for key, least in (("prompts", 40), ("nothing", 12), ("near_miss_prompts", 10), ("pairs", 8), ("other_task", 2)):
             self.assertGreaterEqual(m[key], least, key)
@@ -139,25 +151,46 @@ class PublicSetTest(unittest.TestCase):
         memories, sessions = public.load(root)
         self.assertEqual([s["sid"] for s in sessions], ["one", "two", "other"])
         self.assertEqual(len(memories), 15)
-        got = dict(silent(sessions))
-        got["one", 0] = ["app/export-null-rows", "app/export-old-home", "app/filler-1"]
-        got["other", 0] = ["global/small-prs", "app/filler-2"]
+        r = silent(sessions)
+        r["got"]["one", 0] = dict(gate=["app/export-null-rows", "app/export-old-home"], pick=["app/filler-1"])
+        r["got"]["other", 0] = dict(gate=["app/filler-2"], pick=["app/filler-3"])
+        r["habits"] = dict(one=["global/small-prs"], two=["app/export-review-state"])
         record = dict(prompt=2, text="## Identifiers\ntickets: ABC-12\nprs: #345\ncommits: abc1234def\npaths: src/export.py\n")
         late = dict(prompt=4, text="paths: src/never-named.py\n")
-        m = public.measure(sessions, got, dict(two=[record, late]), {"two", "other"})
-        self.assertEqual((m["useful_injections"], m["injections"]), (1, 5), "precision")
-        self.assertEqual((m["false"], m["false_cases"], m["nothing"]), (2, 1, 1), "each injection on a case with no useful memory")
-        self.assertEqual((m["misses"], m["useful"]), (2, 3), "a useful memory that the session already got is not due again")
-        self.assertEqual((m["near_miss_injections"], m["near_misses"], m["near_miss_prompts"]), (1, 1, 1))
+        r.update(pushes=dict(two=[record, late]), pushed={"two", "other"}, timings=[5.0, 7.0, 9.0, 30.0])
+        m = public.measure(sessions, r)
+        self.assertEqual((m["gate", "useful"], m["gate", "injections"], m["pick", "useful"], m["pick", "injections"]), (1, 3, 0, 2))
+        self.assertEqual((m["gate", "false"], m["pick", "false"], m["false_cases"], m["nothing"]), (1, 1, 1, 1),
+                         "each memory that reaches a case with no useful memory")
+        self.assertEqual((m["gate", "near_miss"], m["pick", "near_miss"], m["near_misses"], m["near_miss_prompts"]), (1, 0, 1, 1))
+        self.assertEqual((m["not_delivered"], m["useful"]), (1, 4),
+                         "the gate on an earlier case and the habit list deliver; only export-owner reaches no session")
+        self.assertEqual(m["habit_lines"], 2)
         self.assertEqual((m["carried"], m["identifiers"]), (4, 5), "a push after the third real prompt carries nothing")
         self.assertEqual((m["other_task_pushed"], m["other_task"], m["pairs"]), (1, 1, 2))
         self.assertEqual(m["prompts"], 4, "the task notification is no real prompt and needs no label")
-        n = public.numbers("0.0.0", memories, sessions, m, [5.0, 7.0, 9.0, 30.0], [])
-        self.assertEqual(n["precision"], dict(numerator=1, denominator=5))
-        self.assertEqual(n["false_injections"], dict(numerator=2, denominator=5))
-        self.assertEqual(n["nothing_cases_injected"], dict(numerator=1, denominator=1))
-        self.assertEqual(n["latency"], dict(p50_ms=9.0, p95_ms=30.0, prompts=4))
-        self.assertIn("| Precision | 20% | 1 of 5 injections", public.table(n))
+        n = public.numbers("0.0.0", memories, sessions, r)
+        v = n["gate_alone"]
+        self.assertEqual(v["precision"], dict(numerator=1, denominator=5, gate=dict(numerator=1, denominator=3),
+                                              pick=dict(numerator=0, denominator=2)))
+        self.assertEqual(v["false_injections"], dict(numerator=2, denominator=5, gate=1, pick=1))
+        self.assertEqual(v["nothing_cases_injected"], dict(numerator=1, denominator=1))
+        self.assertEqual(v["useful_not_delivered"], dict(numerator=1, denominator=4))
+        self.assertEqual(v["deliveries"], dict(gate=3, pick=2, habit_list=2))
+        self.assertEqual(v["latency"], dict(p50_ms=9.0, p95_ms=30.0, prompts=4))
+        self.assertEqual((n["picks"], n["default_install"]), (dict(ran=False), None))
+        self.assertRegex(n["date"], r"^\d{4}-\d\d-\d\d$")
+        self.assertIn("run on %s (UTC) on %s, no picks." % (n["date"], n["platform"]), public.table(n))
+        self.assertIn("| Precision | 20%, 1 of 5 | not run |", public.table(n))
+        self.assertIn("Picks did not run (--no-picks)", public.table(n))
+        jobs = dict(jobs=4, model_calls=4, model="made-up", tokens_in=3600, tokens_out=48, delivered=2, chose_none=1,
+                    dropped=dict(no_tool_call=1), errors={})
+        n = public.numbers("0.0.0", memories, sessions, silent(sessions), dict(r, jobs=jobs), 12)
+        self.assertEqual(n["picks"], dict(jobs, ran=True, seconds=12))
+        self.assertIn("| Precision | 0 of 0 | 20%, 1 of 5 (gate 1 of 3, pick 0 of 2) |", public.table(n))
+        self.assertIn("picks by made-up.", public.table(n))
+        self.assertIn("Picks ran through made-up in 12 s: 4 jobs, 4 model calls", public.table(n))
+        self.assertIn("can differ between two runs", public.table(n))
 
     def test_a_label_for_a_memory_the_set_lacks_stops_the_run(self):
         root = tiny_set()
@@ -173,32 +206,79 @@ class PublicSetTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root)
         memories, sessions = public.load(root)
         world = harness.HOME, tempfile.tempdir
-        got, pushes, pushed, timings, errors = public.replay(BINARY, memories, sessions, root)
+        r = public.replay(BINARY, memories, sessions, root)
         self.assertEqual((harness.HOME, tempfile.tempdir), world, "the replay puts both back")
-        self.assertEqual(pushed, {"two"})
-        self.assertEqual(errors, [])
-        self.assertEqual(sorted(got["one", 0]), ["app/export-null-rows", "builtin/app/export-owner"],
+        self.assertEqual((r["pushed"], r["errors"], r["habits"], r["jobs"]), ({"two"}, [], {}, None))
+        self.assertEqual(sorted(r["got"]["one", 0]["gate"]), ["app/export-null-rows", "builtin/app/export-owner"],
                          "not the fact dated after the prompt, and not the pointer to a file the tree lacks")
-        self.assertEqual(sorted(got["two", 0]), ["app/export-null-rows", "app/export-review-state", "builtin/app/export-owner"],
+        self.assertEqual(sorted(r["got"]["two", 0]["gate"]), ["app/export-null-rows", "app/export-review-state", "builtin/app/export-owner"],
                          "the dated fact is there from its date on, and a new session has an empty ledger")
-        self.assertEqual(got["two", 1], [], "a task notification gets no recall")
-        self.assertEqual(len(timings), 4)
-        m = public.measure(sessions, got, pushes, pushed)
+        self.assertEqual(r["got"]["two", 1], dict(gate=[], pick=[]), "a task notification gets no recall")
+        self.assertEqual(len(r["timings"]), 4)
+        m = public.measure(sessions, r)
         self.assertEqual((m["carried"], m["identifiers"]), (4, 5), "the absolute path of the transcript is carried")
-        self.assertEqual((m["other_task_pushed"], m["other_task"]), (0, 1))
+        self.assertEqual((m["other_task_pushed"], m["other_task"], m["pick", "injections"]), (0, 1, 0))
 
     @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
-    def test_two_runs_of_the_set_give_the_same_counts(self):
+    def test_a_tiny_set_as_a_default_install_with_a_made_up_model(self):
+        root = tiny_set()
+        self.addCleanup(shutil.rmtree, root)
+        memories, sessions = public.load(root)
+        asked = lambda text: text.rsplit("## Prompt\n", 1)[-1]
+        _, sent = test_harness.HarnessTest.provider(
+            self, lambda text: "filler-3" if asked(text).startswith("run the tests") else "small-prs")
+        gate, r = public.replay(BINARY, memories, sessions, root), public.replay(BINARY, memories, sessions, root, picks=True)
+        self.assertEqual(r["errors"], [])
+        self.assertEqual({k: x["gate"] for k, x in r["got"].items()}, {k: x["gate"] for k, x in gate["got"].items()},
+                         "no pick of this set changes what the gate injects")
+        self.assertEqual(r["habits"], dict(one=["global/small-prs"], two=["global/small-prs"], other=["global/small-prs"]),
+                         "the habit list holds the preference at every session start")
+        self.assertEqual({k: x["pick"] for k, x in r["got"].items() if x["pick"]}, {("one", 0): ["global/small-prs"]},
+                         "the pick reaches the one turn that has a tool call")
+        self.assertEqual(r["jobs"], dict(jobs=4, model_calls=4, model=r["jobs"]["model"], tokens_in=3600, tokens_out=48,
+                                         delivered=1, chose_none=0, dropped=dict(no_tool_call=3), errors={}),
+                         "a job for each real prompt, none for the task notification")
+        self.assertTrue(r["jobs"]["model"], "the model that the binary asked the Plan provider for")
+        requests = [x for x in sent if x]
+        self.assertEqual(len(requests), 4)
+        self.assertIn("## Session so far, newest turn first\n[user] Build ABC-12 so exports stop failing on empty rows\n[tool] Read ",
+                      requests[1])
+        if not public.scratch_dir().startswith(public.REPO):
+            self.assertFalse([x for x in requests if os.path.expanduser("~") in x or public.HOME in x],
+                             "a request holds no path of this machine's home")
+        m = public.measure(sessions, r)
+        self.assertEqual((m["pick", "injections"], m["pick", "false"], m["habit_lines"]), (1, 0, 3))
+        self.assertEqual(m["not_delivered"], public.measure(sessions, gate)["not_delivered"],
+                         "no label of the tiny set names the preference")
+
+    @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
+    def test_picks_without_a_login_stop_the_run_and_name_the_flag(self):
+        root = tiny_set()
+        self.addCleanup(shutil.rmtree, root)
+        memories, sessions = public.load(root)
+        for claude in (None, "#!/bin/sh\nexit 1\n"):
+            folder = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, folder)
+            if claude:
+                with open(os.path.join(folder, "claude"), "w") as fh:
+                    fh.write(claude)
+                os.chmod(os.path.join(folder, "claude"), 0o755)
+            with unittest.mock.patch.dict(os.environ, PATH=folder + ":/usr/bin:/bin"), self.assertRaises(SystemExit) as stop:
+                public.replay(BINARY, memories, sessions, root, picks=True)
+            self.assertIn("--no-picks", str(stop.exception))
+            self.assertIn("logged in", str(stop.exception))
+
+    @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
+    def test_two_runs_of_the_gate_alone_give_the_same_counts(self):
         memories, sessions = public.load()
         runs = []
         for _ in range(2):
-            got, pushes, pushed, timings, errors = public.replay(BINARY, memories, sessions)
-            n = public.numbers("", memories, sessions, public.measure(sessions, got, pushes, pushed), timings, errors)
-            self.assertEqual(n["latency"].pop("prompts"), n["set"]["cases"])
-            del n["latency"]
+            n = public.numbers("", memories, sessions, public.replay(BINARY, memories, sessions))
+            self.assertEqual(n["gate_alone"]["latency"].pop("prompts"), n["set"]["cases"])
+            del n["gate_alone"]["latency"], n["date"]
             runs.append(n)
         self.assertEqual(runs[0], runs[1])
-        self.assertEqual(runs[0]["binary_errors"], 0)
+        self.assertEqual(runs[0]["gate_alone"]["binary_errors"], 0)
 
 
 if __name__ == "__main__":

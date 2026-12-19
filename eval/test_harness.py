@@ -474,7 +474,11 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual("expires:" in fh.read(), kept)
 
     def checkout_with_memories(self):
-        """A repo folder with `src/export.py`, and its built-in memory: one export fact and 40 fillers."""
+        """A repo folder with `src/export.py`, and its built-in memory: one export fact and 40 fillers. Monot's home is
+        an empty folder, so no global memory of this machine joins them."""
+        home = unittest.mock.patch.dict(os.environ, MONOT_HOME=tempfile.mkdtemp())
+        home.start()
+        self.addCleanup(home.stop)
         tmp = tempfile.mkdtemp(dir="/var/tmp")
         os.makedirs(os.path.join(tmp, ".git"))
         with open(os.path.join(tmp, ".git", "config"), "w") as fh:

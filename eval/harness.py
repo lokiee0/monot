@@ -920,12 +920,14 @@ def transcript_before(c, dst):
         copy_turns(dict(path=paths[0]), dict(copy=dst, pos=0, done=0), turn["line"], [])
 
 
-def wait_pick(log, sid):
-    """The `pick` line of session `sid`'s job, or an error line after PICK_WAIT seconds (spec 5.2)."""
+def wait_pick(log, sid, prompt=None):
+    """The `pick` line of session `sid`'s job, the job of the prompt with the id `prompt` when one is given, or an
+    error line after PICK_WAIT seconds (spec 5.2)."""
     end = time.monotonic() + PICK_WAIT
     while time.monotonic() < end:
         try:
-            line = next((e for e in read(log) if e.get("event") == "pick" and e.get("session") == sid), None)
+            line = next((e for e in read(log) if e.get("event") == "pick" and e.get("session") == sid
+                         and prompt in (None, e.get("prompt_id"))), None)
         except (OSError, ValueError):
             line = None
         if line:

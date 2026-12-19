@@ -306,7 +306,7 @@ The cases and handoff pairs, with their labels, used to measure precision, misse
 _Avoid_: test set, benchmark, fixtures
 
 **Public eval set**:
-The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` with no model call. Its labels are decided from each scenario before a replay, and it does not measure extraction or picks.
+The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` the way a default install behaves, with the gate, the picks and the habit list. `eval/public.py --no-picks` replays the gate alone, with no model call. Its labels are decided from each scenario before a replay, and it does not measure extraction.
 _Avoid_: public benchmark, demo set, sample data
 
 **Case**:
