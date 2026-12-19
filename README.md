@@ -8,9 +8,9 @@
 
 About the name: from Assamese *mon* (মন, mind) + locative *-ot* — *monot* (মনত) means "in mind", the root of everyday phrases for remembering (*monot rakha*).
 
-Monot is a branch-aware memory plugin for Claude Code, shipped as one Rust binary (`monot`). It remembers what you were building, what you tried, and where you left off so you can start a fresh Claude Code session with the context of your Git branch already there. A task is one feature branch of one repo; `main` and `master` are never tasks.
+Monot is a branch-aware memory plugin for Claude Code, shipped as one Rust binary (`monot`). It remembers what you were building, what you tried, and where you left off so you can start a fresh Claude Code session and get the context of your Git branch back with your prompt. A task is one feature branch of one repo; `main` and `master` are never tasks.
 
-Without Monot, opening a fresh context window means re-typing the ticket, PR number, commands, and debugging lessons — while `claude --resume` drags along the entire old conversation and noisy tool output. Monot works alongside `CLAUDE.md` and Claude Code's built-in auto memory (indexing built-in topic files read-only).
+Without Monot, opening a fresh context window means re-typing the ticket, PR number, commands, and debugging lessons. `claude --resume` helps when you want to continue an old conversation: it restores that session's history, or its compacted summary and the messages after it. Monot helps when you want a fresh one. It works alongside `CLAUDE.md` and Claude Code's built-in auto memory (indexing built-in topic files read-only).
 
 Everything Monot writes lives as plain Markdown files under `~/.monot/`, or under the folder named by `MONOT_HOME`. The paths below assume `~/.monot/`.
 
@@ -41,7 +41,7 @@ open the PR and wait for CI
 Opened #48. CI passes except the Windows job, which times out in `cargo test export`. Next: find out why Windows is slow.
 
 Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
-- gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test that runs longer than 60 s.
+- gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test after 60 s, so the export test can time out on large files.
 ```
 
 The first part is the handoff record for the branch. The last line is one recalled memory. Claude now starts with the PR number, the failing command and a likely cause. You did not type any of it again.

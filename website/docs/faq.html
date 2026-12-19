@@ -44,6 +44,7 @@
   <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
   <nav class="nav-links" aria-label="main">
     <a href="../index.html#how-it-works">how it works</a>
+    <a href="../index.html#evals">benchmarks</a>
     <a href="../docs/index.html" aria-current="page">docs</a>
     <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
   </nav>
@@ -52,6 +53,7 @@
     <nav class="nav-drawer" aria-label="mobile navigation">
       <a href="../index.html">home</a>
       <a href="../index.html#how-it-works">how it works</a>
+      <a href="../index.html#evals">benchmarks</a>
       <a href="../docs/index.html">docs</a>
       <a href="https://github.com/rajnandan1/monot">github ↗</a>
     </nav>
@@ -82,7 +84,7 @@
     <article>
       <p class="eyebrow"># guides</p>
       <h1 id="faq">Frequently asked questions</h1>
-      <p class="doc-lede">Every answer below is verified against Monot v0.25.0. Nothing promises unbuilt features.</p>
+      <p class="doc-lede">Every answer below is verified against Monot v0.25.0.</p>
 
       <h2 id="claude-code-native">Claude Code &amp; native memory</h2>
 
@@ -90,7 +92,7 @@
       <p>Claude Code's auto memory keeps one folder per repo and loads the first 200 lines (or 25 KB) of <code>MEMORY.md</code> at startup. Monot works alongside it (and reads its topic files read-only), adding automatic per-branch handoff records, post-session fact extraction, prompt-gated recall, and automatic rot/expiry checks. See <a href="claude-code-memory-comparison.html">Auto memory vs Monot</a>.</p>
 
       <h3 id="why-not-resume">Why can't I just use <code>claude --resume</code>?</h3>
-      <p><code>claude --resume</code> loads the prior conversation transcript (or compaction summary) along with old tool output and dead ends. Monot lets you open a clean session with an empty context window while injecting only the branch handoff record and the few facts matching your prompt.</p>
+      <p>You can, when you want to continue that conversation. <code>claude --resume</code> restores the session's history, or its compacted summary and the messages after it. Monot is for a fresh conversation: it starts with an empty context window and adds only the branch's handoff record and the few facts that match your prompt. See <a href="claude-code-memory-comparison.html#resume-vs-fresh">Resuming vs starting fresh</a>.</p>
 
       <h3 id="works-with-claude-md">Does Monot work with <code>CLAUDE.md</code>?</h3>
       <p>Yes. Keep team rules and build instructions in <code>CLAUDE.md</code> or <code>AGENTS.md</code>. Monot never writes to <code>CLAUDE.md</code> automatically; instead, extraction writes proposed standing rules to a suggestions list you review with <code>monot suggestions</code>.</p>
@@ -144,6 +146,9 @@
 
       <h3 id="platforms">Does it support Linux, macOS, and Windows?</h3>
       <p>Prebuilt release binaries support <strong>macOS on Apple silicon</strong> (<code>Darwin arm64</code>) and <strong>Linux on x86_64 and arm64</strong>. Intel macOS can build from source with Rust. Native Windows is not supported (the binary uses Unix process controls), though Linux under WSL works.</p>
+
+      <h3 id="is-it-working">How do I know Monot is working?</h3>
+      <p>Run <code>monot doctor</code> in a Git repository. It checks the binary, the plugin, the settings, the login and the repository, and ends each <code>fail</code> line with the fix. Then open <code>monot dashboard</code> to watch what reaches Claude. A new install is quiet at first: the first handoff record needs one finished turn on a feature branch, and recall starts once the index holds 10 memories, Claude Code's own topic files included.</p>
 
       <h3 id="other-agents">Does it support Codex, Cursor, or other coding agents?</h3>
       <p>No. Monot is built specifically around Claude Code's hook lifecycle, plugin manifest, and <code>claude</code> CLI.</p>

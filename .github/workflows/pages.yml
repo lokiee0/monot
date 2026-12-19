@@ -1,4 +1,4 @@
-# A push to main, a daily run or a manual run fills in the star count, version and published eval numbers and deploys website/ to GitHub Pages; a pull request only checks the fill.
+# A push to main, a daily run or a manual run fills in the version, the published eval numbers and, when SHOW_STARS is true, the star count and deploys website/ to GitHub Pages; a pull request only checks the fill.
 name: pages
 
 on:
@@ -13,6 +13,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  SHOW_STARS: 'false'
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pages-check-{0}', github.ref) || 'pages' }}
@@ -30,7 +33,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if stars=$(gh api "repos/$GITHUB_REPOSITORY" --jq .stargazers_count 2>&1); then
+          stars=
+          if [ "$SHOW_STARS" != true ]; then
+            echo "The star count is off."
+          elif stars=$(gh api "repos/$GITHUB_REPOSITORY" --jq .stargazers_count 2>&1); then
             case $stars in ''|*[!0-9]*) echo "::warning::GitHub returned no star count: $stars"; stars= ;; esac
           else
             echo "::warning::Could not read the star count: $(printf %s "$stars" | tr '\n' ' ')"
