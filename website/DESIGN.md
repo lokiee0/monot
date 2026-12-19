@@ -36,8 +36,8 @@ typography:
     fontWeight: 500
     lineHeight: 1.65
   body-docs:
-    fontFamily: "Azeret Mono"
-    fontSize: 14px
+    fontFamily: "Inter"
+    fontSize: 15px
     fontWeight: 400
     lineHeight: 1.75
   label-md:
@@ -101,7 +101,7 @@ Contrast: fg on bg is about 15.6:1 and on bg-2 about 13.5:1; fg-muted 8.9:1 and 
   - `"Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` (400, 500, 600) for longer body paragraphs, ledes, use-case cards, comparison cells, FAQ answers, and documentation prose (15px / 1.65–1.75) for comfortable reading.
   - Assamese script (`মনত`) uses `"Noto Sans Bengali", "Kohinoor Bangla", "Bangla Sangam MN", sans-serif`.
 - Every page loads gtag.js (Google Analytics, measurement ID G-XY8P7ZVPV5) from www.googletagmanager.com.
-- Display headline uses `clamp(34px, 4.2vw, 52px)` (46px cap in desktop two-column hero). Section headlines use `clamp(24px, 2.8vw, 34px)`.
+- Display headline uses `clamp(34px, 4.2vw, 52px)` (and `clamp(38px, 3.4vw, 45px)` in the two-column desktop hero from `1080px` upward). Section headlines use `clamp(24px, 2.8vw, 34px)`.
 - Labels, buttons, nav and eyebrows are lowercase at 12px. Eyebrows read `# section name` in orange.
 
 ## Layout

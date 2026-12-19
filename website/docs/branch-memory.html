@@ -110,7 +110,7 @@
       </ul>
 
       <h2 id="hand-edits">Adding your own notes to a handoff</h2>
-      <p>Handoff files are plain Markdown. You can open any file under <code>handoffs/</code> and add your own <code>## </code> section (for example, <code>## Decisions</code> or <code>## Open questions</code>). Monot preserves any custom <code>## </code> sections word for word whenever it updates the file.</p>
+      <p>Handoff files are plain Markdown. You can open any file under <code>handoffs/</code> and add short custom <code>## </code> sections (for example, <code>## Decisions</code> or <code>## Open questions</code>). Monot keeps custom sections across updates while the combined handoff body stays within its 2,080-character (~800-token) storage limit; if the combined body exceeds 2,080 characters, the next capture truncates the tail of the stored file, so keep longer notes elsewhere.</p>
       <p>For the exact five injection routes and cross-repository sibling rules, see <a href="handoff-records.html">Handoff records</a>.</p>
     </article>
 

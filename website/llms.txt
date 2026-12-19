@@ -61,7 +61,7 @@ find ~/.monot/repos -path '*/handoffs/*.md'
   - **Picks** (on by default): sends prompt, condensed turns, up to 50 memory descriptions, and (for ≤ 10-word prompts naming a local text doc) up to 8,000 chars of that doc via `claude -p`. Disable with `pick = false` in `~/.monot/extract.toml`.
   - **Update check** (release binaries only): checks `github.com` at most once per 24 h; sends no user text. Disable with `MONOT_UPDATE=0` in `~/.claude/settings.json` `env`.
 - Extraction and picks use your existing `claude` CLI login (no separate API key). Calls count toward Claude Pro/Max/Ultra usage limits, or bill as API usage on an Anthropic Console login. Inspect with `monot stats`.
-- Secrets matching gitleaks v8.30.1 rules plus Monot's `NAME=value` and URL password rules are replaced with `[REDACTED:<rule-id>]` before writing handoffs or sending text; pattern scanning is best-effort.
+- Secrets matching gitleaks v8.30.1 rules plus Monot's `NAME=value` and URL password rules are replaced with `[REDACTED:<rule-id>]` in handoffs, session transcripts, prompts, named docs, and `history` output; pattern scanning is best-effort and does not re-scan existing stored memory text sent for picks or deduplication.
 - Disable hooks for one session: `MONOT=0 claude`. Uninstall: `claude plugin uninstall monot@monot && rm ~/.local/bin/monot` (keeps `~/.monot/` unless deleted separately).
 
 ## Documentation index

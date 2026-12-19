@@ -121,7 +121,7 @@
       <p>Under <code>~/.monot/</code> (or the folder named by <code>MONOT_HOME</code>): plain Markdown files for facts and handoffs, two rebuildable SQLite caches (<code>index.db</code> and <code>history.db</code>), <code>extract.toml</code>, and local JSONL logs.</p>
 
       <h3 id="does-code-leave">Does my code leave my machine?</h3>
-      <p>Local handoff capture and prompt-time gate recall never touch the network. By default, extraction and picks send condensed session text (prompts, Claude text, one-line tool summaries — never tool output) and candidate memory descriptions to Anthropic through your local <code>claude</code> CLI after gitleaks secret redaction. Release binaries also check GitHub once per 24 hours for new releases (sending no user text). See <a href="privacy-and-tokens.html">Privacy &amp; tokens</a>.</p>
+      <p>Local handoff capture and prompt-time gate recall never touch the network. By default, extraction and picks send condensed session text (prompts, Claude text, one-line tool summaries — never tool output; redacted with gitleaks rules) plus existing candidate memory text (memory names/descriptions for picks and descriptions/bodies for deduplication, which are sent without re-scanning) to Anthropic through your local <code>claude</code> CLI. Release binaries also check GitHub once per 24 hours for new releases (sending no user text). See <a href="privacy-and-tokens.html">Privacy &amp; tokens</a>.</p>
 
       <h3 id="additional-tokens">Does Monot use additional tokens?</h3>
       <p>Yes, in two ways: small context injections on matching prompts (capped at ~400 tokens for gate recall, ~800 tokens once per window for a handoff record), and background model calls for extraction and picks when enabled. Run <code>monot stats</code> to inspect both counts.</p>
@@ -135,7 +135,7 @@
       <h2 id="managing-memories">Managing &amp; pruning memories</h2>
 
       <h3 id="edit-or-delete">Can I edit or delete a memory?</h3>
-      <p>Yes. Every Monot memory is a plain Markdown file you can edit or delete directly. You can also ask Claude to delete one with <code>forget</code>, hide a stale one with <code>flag</code>, or roll back a rewritten fact with <code>monot restore &lt;address&gt;</code>.</p>
+      <p>Yes. Every Monot memory is a plain Markdown file you can edit or delete directly. You can also ask Claude to delete one with <code>forget</code>, hide a stale one with <code>flag</code> (for up to 14 days, or until extraction rewrites a repo fact), or list saved prior copies with <code>monot restore &lt;address&gt;</code> and put one back with <code>monot restore &lt;address&gt; --to &lt;n&gt;</code>.</p>
 
       <h3 id="prevent-outdated">What prevents outdated memories from being recalled?</h3>
       <p>Five mechanisms: <code>state</code> facts expire after 14 days; <code>pointer</code> facts are checked against disk and dropped if their file or code symbol disappears; idle handoffs retire after 7 days; extraction reconciles older memories when new facts contradict them; and <code>flag</code> suppresses a wrong memory immediately (optional <code>demote = true</code> also hides memories delivered 5+ times without ever being used).</p>
