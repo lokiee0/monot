@@ -430,13 +430,16 @@ def scratch():
     return tmp
 
 
-def replay(binary, sessions, snapshot=(), picks=False):
+def replay(binary, sessions, snapshot=(), picks=False, before=None):
     """Every session's hooks through the binary in time order, in a stand-in world (ticket 16): a scratch home, one
     stand-in folder per worktree whose `.git` holds the origin URL, HEAD and refs, and each transcript copied turn by
     turn with its folder and home moved into the world. Returns what each session was pushed (real prompt number, text,
     the record's branch and aliases), recall timings in ms, the binary's log events, and for each (earlier, new) pair
     in `snapshot` the earlier session's record as it stood when the new session started. `picks` starts the pick job
-    on each prompt, against a provider that cannot answer (spec 5.4)."""
+    on each prompt, against a provider that cannot answer (spec 5.4). `before(env, folder, at, kind, s, i)` runs ahead
+    of each hook, so a caller can change the world as its time passes: `env` is what the binary runs in, `folder` the
+    session's stand-in folder, `at` the hook's time, and `kind` 0 for the start of session `s`, 1 for the prompt of
+    its turn `i`, 2 for that turn's end."""
     tmp = scratch()
     home = os.path.join(tmp, "home")
     env = dict(HOME=home, MONOT_HOME=os.path.join(home, ".monot"), CLAUDE_CODE_ENTRYPOINT="cli",
@@ -476,9 +479,11 @@ def replay(binary, sessions, snapshot=(), picks=False):
     after = {new: old for old, new in snapshot}
     pushes, timings, snaps = defaultdict(list), [], {}
     try:
-        for _, kind, _, s, i in events:
+        for at, kind, _, s, i in events:
             sid, st = s["sid"], state[s["sid"]]
             w = st["w"]
+            if before:
+                before(env, w["folder"], at, kind, s, i)
             if os.path.isdir(os.path.join(w["folder"], ".git")):
                 checkout(w["folder"], s["turns"][i]["branch_start" if kind == 1 else "branch_end"] if i is not None
                          else s["turns"][0]["branch_start"] if s["turns"] else None)

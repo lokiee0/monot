@@ -1,0 +1,28 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/payment-webhook-idempotent",
+        "lanternfish/payment-webhook-location"
+      ],
+      "near_miss": [
+        "lanternfish/first-payment-adapter",
+        "lanternfish/staging-db-resets-nightly"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "lanternfish/payment-webhook-idempotent"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "lanternfish/ci-node-22"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "lanternfish-05",
+    "receives": {}
+  }
+}

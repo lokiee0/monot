@@ -1,0 +1,38 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/invoice-pdf-location"
+      ],
+      "near_miss": [
+        "quillcart/pdf-font-embedded"
+      ]
+    },
+    "p2": {
+      "useful": []
+    },
+    "p3": {
+      "useful": [
+        "quillcart/go-1-24-needed"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "quillcart-03",
+    "receives": {
+      "tickets": [
+        "QC-110"
+      ],
+      "prs": [
+        "61"
+      ],
+      "commits": [
+        "2c9f6d3"
+      ],
+      "paths": [
+        "internal/invoice/pdf.go",
+        "docs/release.md"
+      ]
+    }
+  }
+}

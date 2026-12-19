@@ -1,0 +1,26 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/slots-computed-in-utc"
+      ],
+      "near_miss": [
+        "lanternfish/ics-uid-is-booking-id"
+      ]
+    },
+    "p2": {
+      "useful": []
+    },
+    "p3": {
+      "useful": [
+        "lanternfish/e2e-needs-seeded-db"
+      ]
+    },
+    "p4": {
+      "useful": [
+        "global/plain-pr-text",
+        "global/gh-two-accounts"
+      ]
+    }
+  }
+}

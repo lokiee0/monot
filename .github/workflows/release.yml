@@ -85,6 +85,12 @@ jobs:
       - name: Check that the binary prints the version
         run: test "$(target/${{ matrix.target }}/release/monot version)" = "$VERSION"
 
+      - name: Replay the public eval set
+        run: |
+          python3 eval/public.py --binary "target/${{ matrix.target }}/release/monot" --json "$RUNNER_TEMP/eval-public.json" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/eval-public.json"
+          if [ "${{ matrix.target }}" = x86_64-unknown-linux-musl ]; then cp "$RUNNER_TEMP/eval-public.json" eval-public.json; fi
+
       - name: Write the hash file
         run: |
           cp "target/${{ matrix.target }}/release/monot" "$ASSET"
@@ -93,7 +99,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ASSET }}
-          path: ${{ env.ASSET }}*
+          path: |
+            ${{ env.ASSET }}*
+            eval-public.json
           if-no-files-found: error
 
   publish:
