@@ -66,7 +66,16 @@
     <article>
       <p class="eyebrow"># more</p>
       <h1 id="reference">Reference</h1>
-      <p class="doc-lede">This page covers the statusline, the files, turning Monot off or removing it, and working on it.</p>
+      <p class="doc-lede">This page covers the doctor command, the statusline, the files, turning Monot off or removing it, and working on it.</p>
+<h2 id="doctor">Check the install</h2>
+<p>Run <code>monot doctor</code> in a repo. It prints one line per check: <code>ok</code>, <code>fail</code>, or <code>skip</code> (the check could not run). Each <code>fail</code> line ends with the fix.</p>
+<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy doctor command"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>monot doctor
+<span class="c"># example output</span>
+ok   binary   monot &lt;version&gt; at ~/.local/bin/monot
+ok   plugin   monot@monot &lt;version&gt; is installed and enabled
+ok   settings provider claude-code, model claude-sonnet-5-5, extraction on, picks on
+ok   login    claude is logged in with claude.ai
+ok   repo     github.com/acme/exporter: branch abc-12-empty-rows has a handoff record; 14 memories</code></pre></div>
 <h2 id="statusline">Statusline</h2>
 <p>On each prompt, Monot writes one line to <code>~/.monot/status/&lt;session_id&gt;</code>, such as <code>recall 3 · 4 ms</code>: the memories and handoff records injected in this session so far, then the time Monot took on the last prompt.</p>
 <p>To show it, add these lines to your statusline script after <code>input=$(cat)</code>, then print <code>$monot</code>:</p>
