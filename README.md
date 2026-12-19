@@ -4,19 +4,21 @@
 
 # Monot
 
-About the name: monot is Assamese for 'remember'.
+**New session. Same train of thought.**
 
-Monot gives a new Claude Code session the state that the last session on the same task left. A task is one branch of one repo. `main` and `master` are never tasks.
+About the name: from Assamese *mon* (মন, mind) + locative *-ot* — *monot* (মনত) means "in mind", the root of everyday phrases for remembering (*monot rakha*).
 
-Without Monot, a new session starts blank. It does not know the ticket, the pull request (PR), the commands that worked, or what you asked last. So you type it all again in your first few prompts.
+Monot is a branch-aware memory plugin for Claude Code, shipped as one Rust binary (`monot`). It remembers what you were building, what you tried, and where you left off so you can start a fresh Claude Code session with the context of your Git branch already there. A task is one feature branch of one repo; `main` and `master` are never tasks.
 
-A folder of Markdown notes leaves two jobs to you: writing the notes, and telling Claude which note matters now. Monot does both jobs, and it keeps everything as plain Markdown files under `~/.monot/`, or under the folder that `MONOT_HOME` names if you set it. The paths below assume `~/.monot/`.
+Without Monot, opening a fresh context window means re-typing the ticket, PR number, commands, and debugging lessons — while `claude --resume` drags along the entire old conversation and noisy tool output. Monot works alongside `CLAUDE.md` and Claude Code's built-in auto memory (indexing built-in topic files read-only).
 
-- At the end of each turn (one prompt and Claude's answer to it), Monot updates the handoff record of the task. A handoff record holds the goal, the identifiers, the last ask and the last answer. Identifiers are exact names, such as tickets, PRs, commits, paths and commands. When a new session continues a task, Monot gives it the handoff record.
-- After a session ends, Monot writes the facts that a later session would still need, such as a decision or a surprising behavior. Each fact is a memory. This step is extraction.
-- On each prompt, Monot finds the few stored memories that match the prompt and adds them to what Claude reads.
+Everything Monot writes lives as plain Markdown files under `~/.monot/`, or under the folder named by `MONOT_HOME`. The paths below assume `~/.monot/`.
 
-The full docs are at https://monot.dev/docs/.
+- **Per-branch handoff records**: At the end of each turn (`Stop` hook, no LLM), Monot updates the handoff record of the active branch with the goal, identifiers (tickets, PRs, commits, paths, commands), last ask, and last answer. When a new session continues the task, Monot supplies that handoff record.
+- **Post-session extraction**: After a session ends (or goes quiet for 30 minutes), a background worker extracts lasting facts (`decision`, `preference`, `pointer`, `state`, `gotcha`), deduplicates repeats, and reconciles outdated memories.
+- **Selective prompt recall**: On each prompt (`UserPromptSubmit`), Monot searches its local SQLite cache in milliseconds and adds up to 3 matching memories (~400 tokens) — plus up to 1 optional background model pick on Claude's next tool call. Outdated `state` facts expire after 14 days, and `pointer` facts drop automatically when their cited file or symbol disappears.
+
+Full documentation and guides live at https://monot.dev/docs/ (including [Auto memory vs Monot](https://monot.dev/docs/claude-code-memory-comparison.html), [Branches & fresh sessions](https://monot.dev/docs/branch-memory.html), [Privacy & tokens](https://monot.dev/docs/privacy-and-tokens.html), and [FAQ](https://monot.dev/docs/faq.html)).
 
 ## What Claude sees
 
@@ -46,7 +48,7 @@ The first part is the handoff record for the branch. The last line is one recall
 
 ## Install
 
-You need macOS on Apple silicon, or Linux on x86_64 or arm64. Monot is a Claude Code plugin and one small Rust binary, `monot`.
+Prebuilt release binaries support **macOS on Apple silicon** (`Darwin arm64`) and **Linux on x86_64 or arm64** (native Windows is not supported; Linux/WSL works). Monot is built specifically for **Claude Code** and ships as a plugin plus one Rust binary, `monot`.
 
 ```sh
 # Download the latest release of the monot binary into ~/.local/bin.
@@ -59,17 +61,18 @@ claude plugin marketplace add rajnandan1/monot
 claude plugin install monot@monot
 ```
 
-The first command checks the SHA-256 hash of the release and needs no Rust. `~/.local/bin` must be on your `PATH`. Start a new Claude Code session after the install, because the hooks load when a session starts. Extraction and picks are on by default, and they send session text to Anthropic: [What leaves your machine](#what-leaves-your-machine) says what they send and how to turn them off.
+The first command verifies the release's SHA-256 hash and needs no Rust. `~/.local/bin` must be on your `PATH`. Start a new Claude Code session after the install so hooks load. Extraction and picks are on by default and call Anthropic through your existing `claude` login (local storage is not offline processing, and no separate API key is not zero tokens): see [What leaves your machine](#what-leaves-your-machine) for exact disclosures and off switches.
 
-To check the install, open a session in a git repo, on any branch except `main` or `master`. Send one prompt and wait for the answer. Then run this command. It must list a handoff record for your branch.
+To verify the install, confirm `monot version`, then open a new Claude Code session in a Git repo on any branch except `main` or `master`, send one prompt, wait for the answer, and run:
 
 ```sh
+monot version
 find ~/.monot/repos -path '*/handoffs/*.md'
 ```
 
-To watch Monot work, run `monot dashboard` in your own terminal. It shows how many prompts got a memory, what reaches Claude as it happens, whether anything is stuck, and the last 30 days ([dashboard docs](https://monot.dev/docs/dashboard.html)).
+It should print a version number and list a handoff record for your branch. To watch Monot live, run `monot dashboard` in your own terminal ([dashboard docs](https://monot.dev/docs/dashboard.html)); to inspect added context tokens and Monot's own model tokens, run `monot stats`.
 
-Monot updates its binary and its plugin in the background, at most once in 24 hours. The [install docs](https://monot.dev/docs/install.html) explain updates and give a prompt that lets Claude Code do the install for you.
+Monot updates its binary and plugin in the background at most once every 24 hours. The [install docs](https://monot.dev/docs/install.html) cover updates, troubleshooting, and a pasteable prompt that lets Claude Code run the install for you.
 
 ### Build from source
 

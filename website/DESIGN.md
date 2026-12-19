@@ -36,8 +36,8 @@ typography:
     fontWeight: 500
     lineHeight: 1.65
   body-docs:
-    fontFamily: "Azeret Mono"
-    fontSize: 14px
+    fontFamily: "Inter"
+    fontSize: 15px
     fontWeight: 400
     lineHeight: 1.75
   label-md:
@@ -96,19 +96,21 @@ Contrast: fg on bg is about 15.6:1 and on bg-2 about 13.5:1; fg-muted 8.9:1 and 
 
 ## Typography
 
-- One family: `"Azeret Mono", ui-monospace, SFMono-Regular, Menlo, monospace`, loaded from Google Fonts at 400, 500 and 600. So every page view sends a request to fonts.googleapis.com.
+- Two families loaded in one Google Fonts stylesheet request (with metric-adjusted `@font-face` fallbacks to minimize CLS):
+  - `"Azeret Mono", "Azeret Mono Fallback", ui-monospace, SFMono-Regular, Menlo, monospace` (400, 500, 600) for display headlines, section headings, eyebrows, navigation, buttons, labels, code blocks, terminal demonstrations, file trees, and technical annotations.
+  - `"Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` (400, 500, 600) for longer body paragraphs, ledes, use-case cards, comparison cells, FAQ answers, and documentation prose (15px / 1.65–1.75) for comfortable reading.
+  - Assamese script (`মনত`) uses `"Noto Sans Bengali", "Kohinoor Bangla", "Bangla Sangam MN", sans-serif`.
 - Every page loads gtag.js (Google Analytics, measurement ID G-XY8P7ZVPV5) from www.googletagmanager.com.
-- Display 56px / 1.05 / -2px (40px under 900px, 32px under 760px; in the two-column hero at 1100px and wider, clamp(40px, 3.6vw, 44px) / -1.5px, so it stays three lines). Section headlines 34px / 1.25 / -1.5px. Both are weight 500 and sentence case. Headlines end with a full stop.
-- Landing body 13px / 1.65 at 500 in fg-muted; ledes 14px. Docs body 14px / 1.75 at 400 in fg, at most 46rem wide.
-- Labels, buttons, nav and eyebrows are lowercase at 12px. Eyebrows read `# section name` in orange. Nothing is set under 12px.
+- Display headline uses `clamp(34px, 4.2vw, 52px)` (and `clamp(38px, 3.4vw, 45px)` in the two-column desktop hero from `1080px` upward). Section headlines use `clamp(24px, 2.8vw, 34px)`.
+- Labels, buttons, nav and eyebrows are lowercase at 12px. Eyebrows read `# section name` in orange.
 
 ## Layout
 
 - Max width 1180px with 24px gutters (16px under 760px).
 - The landing page sits on graph paper: a 22px dot grid and fixed column rules at sixths of the max width. Docs pages are plain graphite-900, with no grid, for reading.
-- Landing order: hero (eyebrow, headline, one subhead and the highlighted no-API-key line on the left; install choices and a one-line note on the right at 1100px and wider, one column below 1100px; then figure 1 at full width with a one-sentence caption above it and the longer explanation and "read the docs" below it), "without monot" (figure 2), "how it works" (feature rail with figures 3 to 6), "what monot leaves out" (five numbered rules), "memory layers" (figure 7), "where your data goes" (six stat cells), the orange install band, footer. The first fold holds about 60 words outside the code block.
-- At 1100px and wider every section splits at the middle column rule: eyebrow and h2 on the left half, the lede on the right half (24px inside the rule, its cap height level with the h2's). Boxes (figures, the feature rail, the stat cells, the hero's install box) reach the outer column rules, and their inner dividers sit on rules: the rail and figure 2 split at the middle rule, the stat cells at the thirds.
-- Docs grid: 220px sidebar, the article, a 200px "on this page" list. The "on this page" list drops under 1100px. Under 760px the sidebar becomes a "docs menu" disclosure at the top of the article.
+- Landing sequence: navigation, hero + install widget, interactive product demonstration (3 scenarios, yesterday/today, Monot on/off, raw context inspection, replay/pause) + 42 s launch film with accessible transcript, real-world use cases, three memory scopes with editable Markdown previews, how Monot works (4-step lifecycle + architecture SVG + MCP/CLI disclosure), comparison with Claude Code (`CLAUDE.md`, auto memory, `claude --resume`, Monot), selective recall & forgetting trace, evaluations & live observability (`monot dashboard` + `eval/`), privacy/storage/usage costs + example memory file, FAQ disclosures, orange final install band, Assamese-origin footer.
+- Zero-CLS progressive enhancement: an inline `<script>document.documentElement.classList.add('js');</script>` in `<head>` hides secondary tab panels (`[data-tab-hidden]`) before first paint while leaving all panels visible when JavaScript is disabled.
+- Docs grid: 230px sidebar, the article, a 200px "on this page" list. The "on this page" list drops under 1100px. Under 760px the sidebar becomes a "docs menu" disclosure at the top of the article.
 
 ## Components
 

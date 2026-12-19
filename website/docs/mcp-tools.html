@@ -23,9 +23,13 @@
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;family=Inter:wght@400;500;600&amp;display=swap">
+<script>document.documentElement.classList.add('js');</script>
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Monot","item":"https://monot.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://monot.dev/docs/index.html"},{"@type":"ListItem","position":3,"name":"MCP tools","item":"https://monot.dev/docs/mcp-tools.html"}]}
+</script>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-XY8P7ZVPV5"></script>
 <script>
   window.dataLayer = window.dataLayer || [];
@@ -40,17 +44,25 @@
   <a class="brand" href="../index.html"><img src="../assets/monot-symbol.svg" alt="" width="26" height="26">monot</a>
   <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
   <nav class="nav-links" aria-label="main">
+    <a href="../index.html#how-it-works">how it works</a>
     <a href="../docs/index.html" aria-current="page">docs</a>
-    <a href="../index.html#how">how it works</a>
-    <a class="nav-sponsor" href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
     <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
   </nav>
-  <a class="btn btn-cta" href="../docs/install.html">install</a>
+  <details class="nav-mobile">
+    <summary aria-label="navigation menu">menu</summary>
+    <nav class="nav-drawer" aria-label="mobile navigation">
+      <a href="../index.html">home</a>
+      <a href="../index.html#how-it-works">how it works</a>
+      <a href="../docs/index.html">docs</a>
+      <a href="https://github.com/rajnandan1/monot">github ↗</a>
+    </nav>
+  </details>
+  <a class="btn btn-cta" href="install.html">install</a>
 </div></header>
 <div class="docs-grid">
-  <nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html" aria-current="page">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav>
+  <nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html" aria-current="page">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html">faq</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav>
   <main class="doc" id="main">
-    <details class="side-mobile"><summary>docs menu · mcp tools</summary><nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html" aria-current="page">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav></details>
+    <details class="side-mobile"><summary>docs menu · mcp tools</summary><nav class="side" aria-label="docs mobile"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html" aria-current="page">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html">faq</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav></details>
     <article>
       <p class="eyebrow"># how it works</p>
       <h1 id="mcp-tools">MCP tools</h1>
@@ -128,16 +140,26 @@ query: "flaky upload test"
   <aside class="toc" aria-label="on this page"><p>on this page</p><a href="#recall">recall</a><a href="#remember">remember</a><a href="#forget">forget</a><a href="#flag">flag</a><a href="#stats">stats</a><a href="#history">history</a><a href="#allow-the-tools">Allow the tools</a></aside>
 </div>
 <footer class="foot"><div class="wrap">
-  <div class="foot-name"><img src="../assets/monot-symbol.svg" alt="" width="22" height="22"><span>monot is Assamese for “remember”. MIT license.</span></div>
-  <nav aria-label="footer">
-    <a href="../docs/index.html">docs</a>
-    <a href="../docs/install.html">install</a>
-    <a href="../docs/reference.html">reference</a>
-    <a href="https://github.com/rajnandan1/monot">github</a>
-    <a href="https://github.com/rajnandan1/monot/releases">releases</a>
-    <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
-  </nav>
-  <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  <div class="foot-top">
+    <div class="foot-origin">
+      <div class="foot-word"><img src="../assets/monot-symbol.svg" alt="" width="24" height="24"><span class="assamese" lang="as">মনত</span><span class="foot-word-latin">Monot</span></div>
+      <p class="foot-etymology">From Assamese <em>mon</em> (<span class="assamese" lang="as" style="font-size:1em;color:inherit">মন</span>, mind) + locative <em>-ot</em>: “in mind” — used to say remember (<em>monot rakha</em>).</p>
+    </div>
+    <nav class="foot-nav" aria-label="footer">
+      <a href="index.html">docs</a>
+      <a href="install.html">install</a>
+      <a href="faq.html">faq</a>
+      <a href="reference.html">reference</a>
+      <a href="https://github.com/rajnandan1/monot">github</a>
+      <a href="https://github.com/rajnandan1/monot/releases">releases</a>
+      <a href="https://github.com/rajnandan1/monot/issues">report a bug</a>
+      <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
+    </nav>
+  </div>
+  <div class="foot-bottom">
+    <p class="foot-tm">MIT license · <a href="../llms.txt">llms.txt</a></p>
+    <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  </div>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>
