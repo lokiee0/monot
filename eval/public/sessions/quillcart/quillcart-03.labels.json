@@ -2,8 +2,7 @@
   "prompts": {
     "p1": {
       "useful": [
-        "quillcart/invoice-pdf-location",
-        "builtin/quillcart/owner-reads-on-phone"
+        "quillcart/invoice-pdf-location"
       ],
       "near_miss": [
         "quillcart/pdf-font-embedded"

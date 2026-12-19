@@ -9,6 +9,7 @@ import unittest
 import harness
 import public
 
+BINARY = os.environ.get("MONOT_BINARY") or harness.BINARY
 CWD = public.HOME + "/code/app"
 FACT = "---\nname: %s\ndescription: %s\nmetadata:\n  type: %s\nsource: %s\n---\n\n%s\n"
 
@@ -166,13 +167,13 @@ class PublicSetTest(unittest.TestCase):
             public.load(root)
         self.assertIn("app/export-null-rows", str(stop.exception))
 
-    @unittest.skipUnless(os.path.exists(harness.BINARY), "needs cargo build --release")
+    @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
     def test_a_tiny_set_through_the_binary(self):
         root = tiny_set()
         self.addCleanup(shutil.rmtree, root)
         memories, sessions = public.load(root)
         world = harness.HOME, tempfile.tempdir
-        got, pushes, pushed, timings, errors = public.replay(harness.BINARY, memories, sessions, root)
+        got, pushes, pushed, timings, errors = public.replay(BINARY, memories, sessions, root)
         self.assertEqual((harness.HOME, tempfile.tempdir), world, "the replay puts both back")
         self.assertEqual(pushed, {"two"})
         self.assertEqual(errors, [])
@@ -186,12 +187,12 @@ class PublicSetTest(unittest.TestCase):
         self.assertEqual((m["carried"], m["identifiers"]), (4, 5), "the absolute path of the transcript is carried")
         self.assertEqual((m["other_task_pushed"], m["other_task"]), (0, 1))
 
-    @unittest.skipUnless(os.path.exists(harness.BINARY), "needs cargo build --release")
+    @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
     def test_two_runs_of_the_set_give_the_same_counts(self):
         memories, sessions = public.load()
         runs = []
         for _ in range(2):
-            got, pushes, pushed, timings, errors = public.replay(harness.BINARY, memories, sessions)
+            got, pushes, pushed, timings, errors = public.replay(BINARY, memories, sessions)
             n = public.numbers("", memories, sessions, public.measure(sessions, got, pushes, pushed), timings, errors)
             self.assertEqual(n["latency"].pop("prompts"), n["set"]["cases"])
             del n["latency"]

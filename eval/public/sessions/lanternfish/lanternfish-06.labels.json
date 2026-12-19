@@ -11,9 +11,7 @@
       ]
     },
     "p2": {
-      "useful": [
-        "lanternfish/payment-webhook-idempotent"
-      ]
+      "useful": []
     },
     "p3": {
       "useful": [

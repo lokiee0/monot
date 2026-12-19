@@ -35,11 +35,11 @@ A case is one real prompt. Every real prompt of the set is a case, and the label
 }
 ```
 
-- `useful` names the memories that help with the prompt. An empty list means nothing should be injected.
+- `useful` names the memories that are useful for the prompt. A memory is useful when it states a fact, decision, pointer or gotcha that the task in the prompt needs and the prompt does not already contain. An empty list means nothing should be injected.
 - `near_miss` names memories of the same repo that share words with the prompt and are about another topic.
 - `handoff` makes the session the later one of a handoff pair. `receives` names the identifiers it should get from the earlier session. An empty `receives` means the later session is on another task, and nothing should carry over.
 
-Each label was decided from its scenario before the first replay. A label changes only when it was wrong about the scenario, never to move a number.
+Each label was decided from its scenario before the first replay. An independent blind review then changed five labels that did not follow the definition of useful above. A label changes only when it was wrong about the scenario, never to move a number.
 
 ## The numbers
 

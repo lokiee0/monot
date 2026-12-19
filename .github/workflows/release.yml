@@ -90,6 +90,7 @@ jobs:
           python3 eval/public.py --binary "target/${{ matrix.target }}/release/monot" --json "$RUNNER_TEMP/eval-public.json" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/eval-public.json"
           if [ "${{ matrix.target }}" = x86_64-unknown-linux-musl ]; then cp "$RUNNER_TEMP/eval-public.json" eval-public.json; fi
+          cd eval && MONOT_BINARY="$GITHUB_WORKSPACE/target/${{ matrix.target }}/release/monot" python3 -m unittest -v test_public
 
       - name: Write the hash file
         run: |

@@ -6,7 +6,9 @@
       ]
     },
     "p2": {
-      "useful": [],
+      "useful": [
+        "lanternfish/lan-90-ics-tzid"
+      ],
       "near_miss": [
         "lanternfish/calendar-week-starts-monday"
       ]
