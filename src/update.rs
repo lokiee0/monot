@@ -20,7 +20,8 @@ const ASSET: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
 } else {
     ""
 };
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const PLUGIN: &str = "monot@monot";
 const DAY: u64 = 24 * 60 * 60;
 const FAILURES_BEFORE_MESSAGE: u32 = 3;
 
@@ -248,7 +249,7 @@ fn plugin_due(session: &str, done: &str, on_disk: &str) -> bool {
 /// Runs `claude plugin update` and judges its reply with `plugin_outcome`.
 fn plugin_step(on_disk: &str) -> PluginAttempt {
     let (status, out) = match run_for(
-        Command::new("claude").args(["plugin", "update", "monot@monot", "--json"]),
+        Command::new("claude").args(["plugin", "update", PLUGIN, "--json"]),
         None,
         Duration::from_secs(60),
     ) {
