@@ -53,6 +53,7 @@ jq -Rsj --slurpfile r "$result" '
     | (try ($r[0] | getpath($path / ".")
         | if $form == "pct" then "\(100 * .numerator / .denominator | round_half_even)%"
           elif $form == "of" and (.numerator | type) == "number" and (.denominator | type) == "number" then "\(.numerator) of \(.denominator)"
+          elif $form == "k" then "\(. / 1000 | round_half_even)k"
           elif $form == null and (type == "number" or type == "string") then tostring
           else null end) catch null) as $text
     | if $text != null and ($text | test("^[0-9A-Za-z .%()+-]+$")) then $text

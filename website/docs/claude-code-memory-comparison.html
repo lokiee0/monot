@@ -44,6 +44,7 @@
   <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
   <nav class="nav-links" aria-label="main">
     <a href="../index.html#how-it-works">how it works</a>
+    <a href="../index.html#evals">benchmarks</a>
     <a href="../docs/index.html" aria-current="page">docs</a>
     <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
   </nav>
@@ -52,6 +53,7 @@
     <nav class="nav-drawer" aria-label="mobile navigation">
       <a href="../index.html">home</a>
       <a href="../index.html#how-it-works">how it works</a>
+      <a href="../index.html#evals">benchmarks</a>
       <a href="../docs/index.html">docs</a>
       <a href="https://github.com/rajnandan1/monot">github ↗</a>
     </nav>
@@ -89,12 +91,12 @@
       <ul>
         <li><strong>CLAUDE.md (and AGENTS.md / <code>.claude/rules/</code>)</strong>: instructions and team standards you write by hand. Loaded at session start (or when matching files are read/edited for path-scoped rules).</li>
         <li><strong>Claude Code auto memory</strong>: notes Claude writes for itself in <code>~/.claude/projects/&lt;project&gt;/memory/</code>. The first 200 lines or 25 KB of <code>MEMORY.md</code> load at session start; topic files are opened on demand by Claude.</li>
-        <li><strong>Session resume (<code>claude --resume</code> / <code>--continue</code>)</strong>: reloads a saved JSONL conversation transcript so you can continue the exact same thread.</li>
+        <li><strong>Session resume (<code>claude --resume</code> / <code>--continue</code>)</strong>: continues a saved conversation. Claude Code restores the messages, tool calls and results. If the session was compacted, it restores the last summary, the messages that the compaction kept, and everything after it.</li>
         <li><strong>Monot</strong>: keeps an automatic per-branch handoff record (updated after each turn without an LLM), extracts lasting facts after sessions end, and injects only matching memories into fresh sessions.</li>
       </ul>
 
       <h2 id="comparison-table">Side-by-side comparison</h2>
-      <div class="table">
+      <div class="table table-fit">
         <table>
           <thead>
             <tr><th>Dimension</th><th>CLAUDE.md</th><th>Auto memory</th><th>claude --resume</th><th>Monot</th></tr>
@@ -103,17 +105,28 @@
             <tr><td><strong>Primary job</strong></td><td>Standing instructions &amp; conventions</td><td>Corrections &amp; patterns Claude notices</td><td>Reopening an old chat thread</td><td>Branch handoffs + prompt-specific recall in clean sessions</td></tr>
             <tr><td><strong>Written by</strong></td><td>You (or <code>/init</code>)</td><td>Claude, during a session</td><td>Claude Code automatically logs turns</td><td><code>Stop</code> hook (handoffs) + post-session extraction + <code>remember</code></td></tr>
             <tr><td><strong>Scope</strong></td><td>Org, user, project, local, path rules</td><td>Per repository (shared across worktrees)</td><td>One conversation in one directory</td><td>Per-branch handoffs, per-repo facts, global habits</td></tr>
-            <tr><td><strong>Per-branch handoffs</strong></td><td>Manual</td><td>No</td><td>Picker can filter by branch (<code>Ctrl+B</code>), but restores whole chat</td><td>Yes — automatic per branch (skips <code>main</code> / <code>master</code>)</td></tr>
-            <tr><td><strong>Fresh context window</strong></td><td>Loads on start</td><td>First 200 lines / 25 KB of <code>MEMORY.md</code> on start</td><td>No — carries forward old turns/summary</td><td>Yes — starts clean and injects only relevant context</td></tr>
+            <tr><td><strong>Per-branch handoffs</strong></td><td>Manual</td><td>No</td><td>The session picker can filter by branch (<code>Ctrl+B</code>)</td><td>Yes, one record per branch, written automatically (none for <code>main</code> and <code>master</code>)</td></tr>
+            <tr><td><strong>Fresh context window</strong></td><td>Loads on start</td><td>First 200 lines / 25 KB of <code>MEMORY.md</code> on start</td><td>No. It continues the earlier history, or its compacted summary and later messages</td><td>Yes. Starts empty, then adds a record or a memory when a prompt calls for it</td></tr>
             <tr><td><strong>Per-prompt search</strong></td><td>Path-scoped rules on file read/edit</td><td>Claude decides whether to read topic files</td><td>None</td><td>Local SQLite search on every prompt (≤ 3 gate memories) + up to 1 optional pick</td></tr>
             <tr><td><strong>Stale data control</strong></td><td>Manual or <code>/doctor prompt-audit</code></td><td>Claude trims <code>MEMORY.md</code> near cap</td><td>30-day default transcript cleanup</td><td>14-day state expiry, file/symbol rot check, 7-day handoff retirement, <code>flag</code> + reconcile</td></tr>
+            <tr><td><strong>Facts saved after a session</strong></td><td>Manual</td><td>Claude takes notes during the session</td><td>None</td><td>Automatic, after the session ends or 30 quiet minutes, without repeats</td></tr>
+            <tr><td><strong>Open and edit</strong></td><td>Markdown in the repo or <code>~/.claude/</code></td><td>Markdown under <code>~/.claude/projects/</code></td><td>JSONL transcripts, an internal format</td><td>Markdown under <code>~/.monot/</code>, and <code>monot restore</code> for earlier versions</td></tr>
+            <tr><td><strong>Upkeep</strong></td><td>You prune it as the repo grows</td><td>Little. Review it with <code>/memory</code></td><td>You name and pick sessions</td><td>Little. <code>monot suggestions</code> proposes <code>CLAUDE.md</code> lines for you to approve</td></tr>
           </tbody>
         </table>
       </div>
 
       <h2 id="resume-vs-fresh">Resuming a thread vs starting fresh</h2>
-      <p><code>claude --resume</code> is great when you paused five minutes ago and still need every recent file read and tool output verbatim. Once a session grows long — or crosses into a second day — resuming drags along dead ends, outdated diffs, and large prompt-cache cost.</p>
-      <p>Starting a fresh session (or running <code>/clear</code>) resets the context window to clean, fast, focused turns. Monot bridges the gap: on your first prompt mentioning the ticket, path, or PR (or after one settled turn on the branch), Monot supplies the branch handoff record — goal, identifiers, commands, last ask, last answer — plus up to 3 relevant memories.</p>
+      <p><code>claude --resume</code> is the right tool when you want to continue an existing conversation. It brings back the session's history: the messages, tool calls and results. For a session that was compacted (Claude Code replaced the older part with a summary), it brings back that summary, the messages the compaction kept, and everything after it. The Claude Code <a href="https://code.claude.com/docs/en/sessions">sessions guide</a> has the details.</p>
+      <p>A resumed session also starts with that much context in use. If the next step needs little of the earlier conversation, a fresh session leaves more room.</p>
+      <p>A fresh session, or <code>/clear</code>, starts with an empty context window. Monot then adds the state of the task: on your first prompt mentioning the ticket, path, or PR (or after one settled turn on the branch), Monot supplies the branch handoff record — goal, identifiers, commands, last ask, last answer — plus up to 3 relevant memories.</p>
+
+      <h2 id="when-built-in-is-enough">When the built-in features are enough</h2>
+      <ul>
+        <li>You keep one conversation per task and continue it with <code>claude --resume</code>.</li>
+        <li>You mostly work on one branch at a time, and the rules of the project fit in <code>CLAUDE.md</code>.</li>
+        <li>You do not want extra model calls. Monot's extraction and picks use your Claude login, unless you <a href="configuration.html">turn them off</a>.</li>
+      </ul>
 
       <h2 id="working-together">How Monot works alongside built-in memory</h2>
       <ul>
@@ -134,6 +147,7 @@
     <a href="#different-jobs">Four tools, four jobs</a>
     <a href="#comparison-table">Side-by-side comparison</a>
     <a href="#resume-vs-fresh">Resuming vs starting fresh</a>
+    <a href="#when-built-in-is-enough">When built-in is enough</a>
     <a href="#working-together">Working together</a>
   </aside>
 </div>

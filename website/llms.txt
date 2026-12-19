@@ -73,9 +73,9 @@ monot doctor
 - [Recalled Memories](https://monot.dev/docs/recall.html): Gate constants, fact types, habit list, hot cache, demotion, and skip rules
 - [MCP Tools](https://monot.dev/docs/mcp-tools.html): `recall`, `remember`, `forget`, `flag`, `stats`, and `history`
 - [Extraction and Picks](https://monot.dev/docs/extraction-and-picks.html): Post-session extraction, deduplication, reconciliation, and global habits
-- [Auto Memory vs Monot](https://monot.dev/docs/claude-code-memory-comparison.html): Comparison with `CLAUDE.md`, Claude Code auto memory, and `claude --resume`
+- [Auto Memory vs Monot](https://monot.dev/docs/claude-code-memory-comparison.html): Comparison with `CLAUDE.md`, Claude Code auto memory, and `claude --resume`, and when the built-in features are enough
 - [Branches & Fresh Sessions](https://monot.dev/docs/branch-memory.html): Managing branches, worktrees, `/clear`, and `/compact`
 - [Privacy & Token Usage](https://monot.dev/docs/privacy-and-tokens.html): Storage, network calls, secret redaction, billing, and local-only mode
-- [FAQ](https://monot.dev/docs/faq.html): 20 direct technical questions and answers
+- [FAQ](https://monot.dev/docs/faq.html): Direct technical questions and answers
 - [Configuration](https://monot.dev/docs/configuration.html): `~/.monot/extract.toml` keys, extraction, dedupe, and picks
-- [Reference](https://monot.dev/docs/reference.html): Statusline integration, directory layout, environment variables, and removal
+- [Reference](https://monot.dev/docs/reference.html): Every command, statusline integration, directory layout, environment variables, and removal

@@ -113,6 +113,23 @@ Precision, false injections and near-miss injections are also split by origin: g
 - **Expiry and stale records.** Monot compares both with today's date, so a replay of dated sessions cannot show them.
 - **Live use.** The set is small and made up. Its numbers describe this set.
 
+## What could be measured next
+
+The set measures what reaches Claude, not what Claude does with it. Some of the next measurements need no model, and some need paid sessions:
+
+| Measurement | Today | What is missing |
+|---|---|---|
+| Hook p50 and p95 latency | Measured here for each run. `monot dashboard` and `monot stats` show it for your own sessions. | Nothing. |
+| Context overhead | `monot stats` prints the added tokens of your own sessions, estimated from characters. | This set does not print it. The replay already has each injected text, so it needs no model. |
+| Tokens of Monot's own model calls | Published here for picks. `monot stats` prints picks and extraction for your own sessions. | Extraction, which the runner turns off. |
+| Total tokens for a task, with and without Monot | No. | Whole sessions that Claude runs, with and without Monot. Costs tokens. |
+| Task completion rate | Not on this set. `eval/clbench.py` scores answers with and without Monot on a public benchmark. It runs whole sessions and costs tokens. | Tasks with a checkable result in this set's repos. |
+| Time to the first correct action, and prompts before productive work | No. | Whole sessions, and a label for the first correct action of each task. |
+| Repeated investigations | No. | Pairs of sessions in which the second needs a result that the first one found, and a check for the repeated search. |
+| A rejected approach suggested again | No. `eval/contradicted.py` looks at a related question, whether a delivered memory later turns out wrong. | Tasks whose obvious answer an earlier session rejected, run with and without Monot. |
+
+Carry-over is not task completion. It counts the identifiers that a later session received, whether or not Claude used them.
+
 ## Add a case
 
 Add a transcript and its label file under `sessions/<repo>/`. The runner finds cases by walking the folder, and `eval/test_public.py` checks that every real prompt has a label.

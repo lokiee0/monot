@@ -41,9 +41,12 @@ echo "ok: missing span and missing softwareVersion both exit non-zero"
 
 cat >"$tmp/made-up.json" <<'EOF'
 {"version": "7.7.7", "set": {"sessions": 101, "cases": 202, "memories": 303},
+ "picks": {"model_calls": 404, "tokens_in": 6500, "tokens_out": 7501},
  "default_install": {
   "precision": {"numerator": 1, "denominator": 8},
   "false_injections": {"numerator": 7, "denominator": 8},
+  "nothing_cases_injected": {"numerator": 3, "denominator": 9},
+  "useful_not_delivered": {"numerator": 2, "denominator": 11},
   "carry_over": {"numerator": 5, "denominator": 7}}}
 EOF
 rm -rf "$tmp/site"
@@ -54,8 +57,14 @@ want='default_install.carry_over:of 5 of 7
 default_install.carry_over:pct 71%
 default_install.false_injections:of 7 of 8
 default_install.false_injections:pct 88%
+default_install.nothing_cases_injected:of 3 of 9
+default_install.nothing_cases_injected:pct 33%
 default_install.precision:of 1 of 8
 default_install.precision:pct 12%
+default_install.useful_not_delivered:of 2 of 11
+picks.model_calls 404
+picks.tokens_in:k 6k
+picks.tokens_out:k 8k
 set.cases 202
 set.memories 303
 set.sessions 101
