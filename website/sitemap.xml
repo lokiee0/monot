@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://monot.dev/</loc></url>
+  <url><loc>https://monot.dev/docs/index.html</loc></url>
+  <url><loc>https://monot.dev/docs/install.html</loc></url>
+  <url><loc>https://monot.dev/docs/dashboard.html</loc></url>
+  <url><loc>https://monot.dev/docs/handoff-records.html</loc></url>
+  <url><loc>https://monot.dev/docs/recall.html</loc></url>
+  <url><loc>https://monot.dev/docs/mcp-tools.html</loc></url>
+  <url><loc>https://monot.dev/docs/extraction-and-picks.html</loc></url>
+  <url><loc>https://monot.dev/docs/claude-code-memory-comparison.html</loc></url>
+  <url><loc>https://monot.dev/docs/branch-memory.html</loc></url>
+  <url><loc>https://monot.dev/docs/privacy-and-tokens.html</loc></url>
+  <url><loc>https://monot.dev/docs/faq.html</loc></url>
+  <url><loc>https://monot.dev/docs/configuration.html</loc></url>
+  <url><loc>https://monot.dev/docs/reference.html</loc></url>
+  <url><loc>https://monot.dev/llms.txt</loc></url>
+</urlset>

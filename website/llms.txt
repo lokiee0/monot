@@ -1,0 +1,81 @@
+# Monot
+
+> Persistent, branch-aware memory plugin for Claude Code. One Rust binary (`monot`), local Markdown storage under `~/.monot/`, five Claude Code hooks, and six MCP tools. MIT licensed.
+
+Repository: https://github.com/rajnandan1/monot
+Releases: https://github.com/rajnandan1/monot/releases
+Website: https://monot.dev/
+
+## What Monot does
+
+Monot lets you start a fresh Claude Code session without reconstructing the previous session's context by hand:
+
+1. **Per-branch handoff records**: After each turn (`Stop` hook, no LLM), Monot writes `~/.monot/repos/<host>/<owner>/<repo>/handoffs/<branch>.md` holding Goal, Identifiers (tickets, PRs, commits, paths, commands), Last ask, and Last answer. `main` and `master` never get handoff records. Idle records retire after 7 days.
+2. **Post-session fact extraction**: After a session ends (or sits quiet for 30 minutes), a background worker extracts lasting facts (`decision`, `preference`, `pointer`, `state`, `gotcha`), deduplicates repeats, and reconciles outdated facts.
+3. **Selective prompt recall**: On `UserPromptSubmit`, Monot searches its local SQLite FTS5 cache (`~/.monot/index.db`) in milliseconds — no LLM on the prompt path — injecting at most 3 memories (~400 tokens / 1,040 chars) clearing score `1.50` or matching a shared ticket ID, 3–6 digit PR number, or path. Silence is the default below 10 memories or on prompts under 4 words without an identifier.
+4. **Optional background pick**: When `pick = true` (default, Claude Code 2.1.196+), a background model call can add at most 1 extra memory on Claude's next tool call (capped at `pick_cap = 50` per context window).
+5. **Standing habit list**: At `SessionStart`, `/clear`, and `/compact`, Monot lists global and repo `preference` facts.
+6. **Works alongside Claude Code's built-in memory**: Monot indexes `~/.claude/projects/<slug>/memory/` topic files read-only (skipping `MEMORY.md`) and never edits `CLAUDE.md` automatically (`monot suggestions` lets you apply or drop proposed rules).
+
+## Prerequisites and limitations
+
+- **Supported coding agent**: Claude Code only (does not support Codex, Cursor, or other coding agents).
+- **Prebuilt binaries**: macOS on Apple silicon (`Darwin arm64`) and Linux (`x86_64`, `aarch64`/`arm64`). Source builds require Rust (`cargo install --locked --git https://github.com/rajnandan1/monot --root ~/.local`). Native Windows is not supported (Linux/WSL works).
+- **Git**: Branch handoffs, repo-scoped facts, and automatic extraction require a Git repository. Outside Git, global memories (`~/.monot/global/`) and MCP tools still work.
+- **Picks**: Require Claude Code 2.1.196 or later.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
+claude plugin marketplace add rajnandan1/monot
+claude plugin install monot@monot
+```
+
+`~/.local/bin` must be on `PATH`. Start a new Claude Code session so hooks load.
+
+Verify after one prompt on a feature branch (not `main` or `master`):
+
+```sh
+monot version
+find ~/.monot/repos -path '*/handoffs/*.md'
+```
+
+## CLI commands
+
+- `monot version` — print binary version
+- `monot dashboard` — live terminal TUI (Overview 24 h, Live feed, Trends 30 d, health checks)
+- `monot stats [--memories] [FROM [TO]]` — daily counts, used signal, added tokens, and model tokens
+- `monot restore <address> [--to <n|time>]` — list and restore previous copies of rewritten memories
+- `monot suggestions [--apply <n> | --drop <n>]` — review proposed `CLAUDE.md` rules
+
+## MCP tools
+
+`recall`, `remember`, `forget`, `flag`, `stats`, `history`.
+
+## Privacy, network calls, and tokens
+
+- Everything stored by Monot lives under `~/.monot/` (or `MONOT_HOME`) as plain Markdown plus two rebuildable SQLite caches (`index.db`, `history.db`).
+- Three features go online, each independently switchable:
+  - **Extraction** (on by default): sends condensed finished sessions (no tool output) + candidate memories to Anthropic via local `claude -p`. Disable with `extract = false` in `~/.monot/extract.toml`.
+  - **Picks** (on by default): sends prompt, condensed turns, up to 50 memory descriptions, and (for ≤ 10-word prompts naming a local text doc) up to 8,000 chars of that doc via `claude -p`. Disable with `pick = false` in `~/.monot/extract.toml`.
+  - **Update check** (release binaries only): checks `github.com` at most once per 24 h; sends no user text. Disable with `MONOT_UPDATE=0` in `~/.claude/settings.json` `env`.
+- Extraction and picks use your existing `claude` CLI login (no separate API key). Calls count toward Claude Pro/Max/Ultra usage limits, or bill as API usage on an Anthropic Console login. Inspect with `monot stats`.
+- Secrets matching gitleaks v8.30.1 rules plus Monot's `NAME=value` and URL password rules are replaced with `[REDACTED:<rule-id>]` before writing handoffs or sending text; pattern scanning is best-effort.
+- Disable hooks for one session: `MONOT=0 claude`. Uninstall: `claude plugin uninstall monot@monot && rm ~/.local/bin/monot` (keeps `~/.monot/` unless deleted separately).
+
+## Documentation index
+
+- [Introduction](https://monot.dev/docs/index.html): Overview and what Claude sees
+- [Install & Verify](https://monot.dev/docs/install.html): Installation, verification, troubleshooting, updates, and uninstall
+- [Dashboard](https://monot.dev/docs/dashboard.html): Live TUI tabs, keys, and health checks
+- [Handoff Records](https://monot.dev/docs/handoff-records.html): Per-branch state, five injection routes, retirement, and worktrees
+- [Recalled Memories](https://monot.dev/docs/recall.html): Gate constants, fact types, habit list, hot cache, demotion, and skip rules
+- [MCP Tools](https://monot.dev/docs/mcp-tools.html): `recall`, `remember`, `forget`, `flag`, `stats`, and `history`
+- [Extraction and Picks](https://monot.dev/docs/extraction-and-picks.html): Post-session extraction, deduplication, reconciliation, and global habits
+- [Auto Memory vs Monot](https://monot.dev/docs/claude-code-memory-comparison.html): Comparison with `CLAUDE.md`, Claude Code auto memory, and `claude --resume`
+- [Branches & Fresh Sessions](https://monot.dev/docs/branch-memory.html): Managing branches, worktrees, `/clear`, and `/compact`
+- [Privacy & Token Usage](https://monot.dev/docs/privacy-and-tokens.html): Storage, network calls, secret redaction, billing, and local-only mode
+- [FAQ](https://monot.dev/docs/faq.html): 20 direct technical questions and answers
+- [Configuration](https://monot.dev/docs/configuration.html): `~/.monot/extract.toml` keys, extraction, dedupe, and picks
+- [Reference](https://monot.dev/docs/reference.html): Statusline integration, directory layout, environment variables, and removal

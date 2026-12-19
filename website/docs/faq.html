@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Frequently asked questions · Monot docs</title>
+<meta name="description" content="Direct answers to common questions about Monot: Claude Code memory, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
+<link rel="canonical" href="https://monot.dev/docs/faq.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Monot">
+<meta property="og:title" content="Frequently asked questions · Monot docs">
+<meta property="og:description" content="Direct answers to common questions about Monot: Claude Code memory, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
+<meta property="og:url" content="https://monot.dev/docs/faq.html">
+<meta property="og:image" content="https://monot.dev/assets/og/docs-index.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Frequently asked questions · Monot docs">
+<meta name="twitter:description" content="Direct answers to common questions about Monot: Claude Code memory, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
+<meta name="twitter:image" content="https://monot.dev/assets/og/docs-index.png">
+<meta name="theme-color" content="#1f1e1c">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;family=Inter:wght@400;500;600&amp;display=swap">
+<script>document.documentElement.classList.add('js');</script>
+<link rel="stylesheet" href="../style.css">
+<script src="../site.js" defer></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Monot","item":"https://monot.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://monot.dev/docs/index.html"},{"@type":"ListItem","position":3,"name":"FAQ","item":"https://monot.dev/docs/faq.html"}]}
+</script>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-XY8P7ZVPV5"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-XY8P7ZVPV5');
+</script>
+</head>
+<body class="docs">
+<a class="skip" href="#main">skip to content</a>
+<header class="nav"><div class="wrap">
+  <a class="brand" href="../index.html"><img src="../assets/monot-symbol.svg" alt="" width="26" height="26">monot</a>
+  <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
+  <nav class="nav-links" aria-label="main">
+    <a href="../index.html#how-it-works">how it works</a>
+    <a href="../docs/index.html" aria-current="page">docs</a>
+    <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
+  </nav>
+  <details class="nav-mobile">
+    <summary aria-label="navigation menu">menu</summary>
+    <nav class="nav-drawer" aria-label="mobile navigation">
+      <a href="../index.html">home</a>
+      <a href="../index.html#how-it-works">how it works</a>
+      <a href="../docs/index.html">docs</a>
+      <a href="https://github.com/rajnandan1/monot">github ↗</a>
+    </nav>
+  </details>
+  <a class="btn btn-cta" href="install.html">install</a>
+</div></header>
+
+<div class="docs-grid">
+  <nav class="side" aria-label="docs">
+    <div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div>
+    <div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div>
+    <div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html" aria-current="page">faq</a></div>
+    <div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div>
+    <div class="side-group"><p># more</p><a href="reference.html">reference</a></div>
+  </nav>
+
+  <main class="doc" id="main">
+    <details class="side-mobile"><summary>docs menu · faq</summary>
+      <nav class="side" aria-label="docs mobile">
+        <div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div>
+        <div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div>
+        <div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html" aria-current="page">faq</a></div>
+        <div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div>
+        <div class="side-group"><p># more</p><a href="reference.html">reference</a></div>
+      </nav>
+    </details>
+
+    <article>
+      <p class="eyebrow"># guides</p>
+      <h1 id="faq">Frequently asked questions</h1>
+      <p class="doc-lede">Every answer below is verified against Monot v0.25.0. Nothing promises unbuilt features.</p>
+
+      <h2 id="claude-code-native">Claude Code &amp; native memory</h2>
+
+      <h3 id="why-monot-if-auto-memory">Why do I need Monot if Claude Code already has memory?</h3>
+      <p>Claude Code's auto memory keeps one folder per repo and loads the first 200 lines (or 25 KB) of <code>MEMORY.md</code> at startup. Monot works alongside it (and reads its topic files read-only), adding automatic per-branch handoff records, post-session fact extraction, prompt-gated recall, and automatic rot/expiry checks. See <a href="claude-code-memory-comparison.html">Auto memory vs Monot</a>.</p>
+
+      <h3 id="why-not-resume">Why can't I just use <code>claude --resume</code>?</h3>
+      <p><code>claude --resume</code> loads the prior conversation transcript (or compaction summary) along with old tool output and dead ends. Monot lets you open a clean session with an empty context window while injecting only the branch handoff record and the few facts matching your prompt.</p>
+
+      <h3 id="works-with-claude-md">Does Monot work with <code>CLAUDE.md</code>?</h3>
+      <p>Yes. Keep team rules and build instructions in <code>CLAUDE.md</code> or <code>AGENTS.md</code>. Monot never writes to <code>CLAUDE.md</code> automatically; instead, extraction writes proposed standing rules to a suggestions list you review with <code>monot suggestions</code>.</p>
+
+      <h2 id="git-and-sessions">Git branches, worktrees, and repos</h2>
+
+      <h3 id="branches-and-worktrees">Does Monot work across Git branches and worktrees?</h3>
+      <p>Yes. Each feature branch gets its own handoff file under <code>handoffs/</code>, while repo memories are shared across every branch and worktree of that repository (keyed by normalized <code>origin</code> remote URL, or the main checkout path if there is no remote).</p>
+
+      <h3 id="main-and-master">What happens on <code>main</code> and <code>master</code>?</h3>
+      <p><code>main</code> and <code>master</code> are never tasks and never get handoff records. Detached HEADs get no handoff record either. Repo recall, habit lists, extraction, and MCP tools still work normally on trunk branches.</p>
+
+      <h3 id="switch-branches">What happens when I switch branches?</h3>
+      <p>Switching to a different feature branch starts or updates that branch's handoff record at the end of the next turn. Returning to an earlier branch restores its record once your prompt names one of its identifiers (ticket, PR, path, commit) or after one completed turn on it. Renaming a branch with <code>git branch -m</code> moves its handoff record automatically.</p>
+
+      <h3 id="new-context-window">What happens when I start a new context window?</h3>
+      <p>On a new session, <code>/clear</code>, or <code>/compact</code>, Monot clears its per-window session ledger (and on <code>/compact</code> resets the pick counter), reloads your standing habit list, and makes the branch handoff record eligible to inject again.</p>
+
+      <h3 id="across-repos">Does Monot work across repositories?</h3>
+      <p>Yes. Each repository has its own scoped folder under <code>~/.monot/repos/&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/</code>. Global preferences in <code>~/.monot/global/</code> apply in every repo. In addition, sibling repos sharing the same Git owner (e.g. <code>github.com/acme/web</code> and <code>github.com/acme/api</code>) can pass a handoff record when a prompt names a shared ticket or document — see <a href="handoff-records.html#when-monot-injects-a-record">routing rules</a>.</p>
+
+      <h3 id="without-git">Does it work without Git?</h3>
+      <p>Partially. Outside a Git repository, Monot still indexes and recalls <code>~/.monot/global/</code> memories, lists global habits at session start, and serves MCP tools (<code>remember</code> with <code>scope: "global"</code>, <code>recall</code>, <code>forget</code>, etc.). Branch handoff records, repo-scoped memories, and automatic post-session extraction require a Git repository.</p>
+
+      <h2 id="privacy-tokens-section">Storage, privacy, and tokens</h2>
+
+      <h3 id="where-stored">Where are my memories stored?</h3>
+      <p>Under <code>~/.monot/</code> (or the folder named by <code>MONOT_HOME</code>): plain Markdown files for facts and handoffs, two rebuildable SQLite caches (<code>index.db</code> and <code>history.db</code>), <code>extract.toml</code>, and local JSONL logs.</p>
+
+      <h3 id="does-code-leave">Does my code leave my machine?</h3>
+      <p>Local handoff capture and prompt-time gate recall never touch the network. By default, extraction and picks send condensed session text (prompts, Claude text, one-line tool summaries — never tool output) and candidate memory descriptions to Anthropic through your local <code>claude</code> CLI after gitleaks secret redaction. Release binaries also check GitHub once per 24 hours for new releases (sending no user text). See <a href="privacy-and-tokens.html">Privacy &amp; tokens</a>.</p>
+
+      <h3 id="additional-tokens">Does Monot use additional tokens?</h3>
+      <p>Yes, in two ways: small context injections on matching prompts (capped at ~400 tokens for gate recall, ~800 tokens once per window for a handoff record), and background model calls for extraction and picks when enabled. Run <code>monot stats</code> to inspect both counts.</p>
+
+      <h3 id="subscription-limits">Does it consume my Claude subscription limits?</h3>
+      <p>Yes. Because extraction and picks run through your local <code>claude</code> program, they count against your Claude Pro, Max, or Ultra plan usage limits. If your <code>claude</code> program is logged into an Anthropic Console account, those calls are billed as API usage.</p>
+
+      <h3 id="without-extraction">Can I use it without model-assisted extraction or picks?</h3>
+      <p>Yes. Set <code>extract = false</code> and <code>pick = false</code> in <code>~/.monot/extract.toml</code>. Handoff records, local gate recall, habit lists, and manual <code>remember</code> / <code>recall</code> MCP tools keep running completely locally with zero model calls.</p>
+
+      <h2 id="managing-memories">Managing &amp; pruning memories</h2>
+
+      <h3 id="edit-or-delete">Can I edit or delete a memory?</h3>
+      <p>Yes. Every Monot memory is a plain Markdown file you can edit or delete directly. You can also ask Claude to delete one with <code>forget</code>, hide a stale one with <code>flag</code>, or roll back a rewritten fact with <code>monot restore &lt;address&gt;</code>.</p>
+
+      <h3 id="prevent-outdated">What prevents outdated memories from being recalled?</h3>
+      <p>Five mechanisms: <code>state</code> facts expire after 14 days; <code>pointer</code> facts are checked against disk and dropped if their file or code symbol disappears; idle handoffs retire after 7 days; extraction reconciles older memories when new facts contradict them; and <code>flag</code> suppresses a wrong memory immediately (optional <code>demote = true</code> also hides memories delivered 5+ times without ever being used).</p>
+
+      <h2 id="platforms-and-setup">Platforms, compatibility, and removal</h2>
+
+      <h3 id="platforms">Does it support Linux, macOS, and Windows?</h3>
+      <p>Prebuilt release binaries support <strong>macOS on Apple silicon</strong> (<code>Darwin arm64</code>) and <strong>Linux on x86_64 and arm64</strong>. Intel macOS can build from source with Rust. Native Windows is not supported (the binary uses Unix process controls), though Linux under WSL works.</p>
+
+      <h3 id="other-agents">Does it support Codex, Cursor, or other coding agents?</h3>
+      <p>No. Monot is built specifically around Claude Code's hook lifecycle, plugin manifest, and <code>claude</code> CLI.</p>
+
+      <h3 id="disable-or-uninstall">How do I disable or uninstall it?</h3>
+      <p>Disable hooks for one session with <code>MONOT=0 claude</code>. To uninstall: run <code>claude plugin uninstall monot@monot</code> and <code>rm ~/.local/bin/monot</code>. Your Markdown memories stay under <code>~/.monot</code> unless you also remove that folder with <code>rm -rf "${MONOT_HOME:-$HOME/.monot}"</code>. Claude Code's built-in memory is never touched. See <a href="reference.html#disable-or-remove-monot">Reference</a>.</p>
+
+      <h3 id="free-open-source">Is Monot free and open source?</h3>
+      <p>Yes. Monot is free and open source under the <a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. You can support ongoing work via <a href="https://github.com/sponsors/rajnandan1">GitHub Sponsors</a>.</p>
+    </article>
+
+    <nav class="pager" aria-label="previous and next">
+      <a class="prev" href="privacy-and-tokens.html"><span>← previous</span>Privacy &amp; tokens</a>
+      <a class="next" href="configuration.html"><span>next →</span>Configuration</a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="on this page">
+    <p>on this page</p>
+    <a href="#claude-code-native">Claude Code &amp; native memory</a>
+    <a href="#git-and-sessions">Branches &amp; repos</a>
+    <a href="#privacy-tokens-section">Storage, privacy &amp; tokens</a>
+    <a href="#managing-memories">Managing memories</a>
+    <a href="#platforms-and-setup">Platforms &amp; removal</a>
+  </aside>
+</div>
+
+<footer class="foot"><div class="wrap">
+  <div class="foot-top">
+    <div class="foot-origin">
+      <div class="foot-word"><img src="../assets/monot-symbol.svg" alt="" width="24" height="24"><span class="assamese" lang="as">মনত</span><span class="foot-word-latin">Monot</span></div>
+      <p class="foot-etymology">From Assamese <em>mon</em> (<span class="assamese" lang="as" style="font-size:1em;color:inherit">মন</span>, mind) + locative <em>-ot</em>: “in mind” — used to say remember (<em>monot rakha</em>).</p>
+    </div>
+    <nav class="foot-nav" aria-label="footer">
+      <a href="index.html">docs</a>
+      <a href="install.html">install</a>
+      <a href="faq.html">faq</a>
+      <a href="reference.html">reference</a>
+      <a href="https://github.com/rajnandan1/monot">github</a>
+      <a href="https://github.com/rajnandan1/monot/releases">releases</a>
+      <a href="https://github.com/rajnandan1/monot/issues">report a bug</a>
+      <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
+    </nav>
+  </div>
+  <div class="foot-bottom">
+    <p class="foot-tm">MIT license · <a href="../llms.txt">llms.txt</a></p>
+    <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  </div>
+</div></footer>
+<div id="live" class="sr-only" aria-live="polite"></div>
+</body>
+</html>

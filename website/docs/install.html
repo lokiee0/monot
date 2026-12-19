@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Install · Monot docs</title>
-<meta name="description" content="You install the monot binary and the plugin with three commands, or you paste one prompt into Claude Code. This page also covers updates and source builds.">
+<meta name="description" content="Install the monot binary and Claude Code plugin with three commands or one prompt, verify your first handoff, troubleshoot, update, or uninstall.">
 <link rel="canonical" href="https://monot.dev/docs/install.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Monot">
 <meta property="og:title" content="Install · Monot docs">
-<meta property="og:description" content="You install the monot binary and the plugin with three commands, or you paste one prompt into Claude Code. This page also covers updates and source builds.">
+<meta property="og:description" content="Install the monot binary and Claude Code plugin with three commands or one prompt, verify your first handoff, troubleshoot, update, or uninstall.">
 <meta property="og:url" content="https://monot.dev/docs/install.html">
 <meta property="og:image" content="https://monot.dev/assets/og/docs-install.png">
 <meta property="og:image:width" content="1200">
@@ -17,15 +17,19 @@
 <meta property="og:image:alt" content="The Monot docs page Install: Three commands, or one prompt for Claude Code.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Install · Monot docs">
-<meta name="twitter:description" content="You install the monot binary and the plugin with three commands, or you paste one prompt into Claude Code. This page also covers updates and source builds.">
+<meta name="twitter:description" content="Install the monot binary and Claude Code plugin with three commands or one prompt, verify your first handoff, troubleshoot, update, or uninstall.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-install.png">
 <meta name="theme-color" content="#1f1e1c">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;family=Inter:wght@400;500;600&amp;display=swap">
+<script>document.documentElement.classList.add('js');</script>
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Monot","item":"https://monot.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://monot.dev/docs/index.html"},{"@type":"ListItem","position":3,"name":"Install","item":"https://monot.dev/docs/install.html"}]}
+</script>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-XY8P7ZVPV5"></script>
 <script>
   window.dataLayer = window.dataLayer || [];
@@ -40,35 +44,60 @@
   <a class="brand" href="../index.html"><img src="../assets/monot-symbol.svg" alt="" width="26" height="26">monot</a>
   <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
   <nav class="nav-links" aria-label="main">
+    <a href="../index.html#how-it-works">how it works</a>
     <a href="../docs/index.html" aria-current="page">docs</a>
-    <a href="../index.html#how">how it works</a>
-    <a class="nav-sponsor" href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
     <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
   </nav>
-  <a class="btn btn-cta" href="../docs/install.html">install</a>
+  <details class="nav-mobile">
+    <summary aria-label="navigation menu">menu</summary>
+    <nav class="nav-drawer" aria-label="mobile navigation">
+      <a href="../index.html">home</a>
+      <a href="../index.html#how-it-works">how it works</a>
+      <a href="../docs/index.html">docs</a>
+      <a href="https://github.com/rajnandan1/monot">github ↗</a>
+    </nav>
+  </details>
+  <a class="btn btn-cta" href="install.html">install</a>
 </div></header>
+
 <div class="docs-grid">
-  <nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html" aria-current="page">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav>
+  <nav class="side" aria-label="docs">
+    <div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html" aria-current="page">install</a><a href="dashboard.html">dashboard</a></div>
+    <div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div>
+    <div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html">faq</a></div>
+    <div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div>
+    <div class="side-group"><p># more</p><a href="reference.html">reference</a></div>
+  </nav>
+
   <main class="doc" id="main">
-    <details class="side-mobile"><summary>docs menu · install</summary><nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html" aria-current="page">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav></details>
+    <details class="side-mobile"><summary>docs menu · install</summary>
+      <nav class="side" aria-label="docs mobile">
+        <div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html" aria-current="page">install</a><a href="dashboard.html">dashboard</a></div>
+        <div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div>
+        <div class="side-group"><p># guides</p><a href="claude-code-memory-comparison.html">auto memory vs monot</a><a href="branch-memory.html">branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">privacy &amp; tokens</a><a href="faq.html">faq</a></div>
+        <div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div>
+        <div class="side-group"><p># more</p><a href="reference.html">reference</a></div>
+      </nav>
+    </details>
+
     <article>
       <p class="eyebrow"># start</p>
       <h1 id="install">Install</h1>
-      <p class="doc-lede">Three commands, or one prompt for Claude Code. Monot needs macOS on Apple silicon, or Linux on x86_64 or arm64.</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># download the monot binary into ~/.local/bin</span>
-curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
-<span class="c"># add the plugin marketplace, then install the plugin</span>
+      <p class="doc-lede">Three commands in your terminal, or one prompt pasted into Claude Code. Prebuilt binaries support macOS on Apple silicon and Linux on x86_64 or arm64.</p>
+
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy the three install commands"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
 claude plugin marketplace add rajnandan1/monot
 claude plugin install monot@monot</code></pre></div>
-<p>The first command checks the SHA-256 hash of the release and needs no Rust. <code>~/.local/bin</code> must be on your <code>PATH</code>; a session tells you when it cannot find <code>monot</code>.</p>
-<p>To read the install script before it runs:</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>cd "$(mktemp -d)"
+      <p>The install script downloads the <a href="https://github.com/rajnandan1/monot/releases/latest">latest release</a>, verifies its SHA-256 hash, checks <code>monot version</code>, and moves the binary to <code>~/.local/bin/monot</code>. No Rust toolchain is required. <code>~/.local/bin</code> must be on your <code>PATH</code>; if it is missing, a Claude Code session warns you on startup.</p>
+      <p>To inspect the install script before running it:</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy script inspection commands"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>cd "$(mktemp -d)"
 curl -fsSLo install.sh https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh
 less install.sh
 sh install.sh</code></pre></div>
-<h2 id="install-with-claude-code">Install with Claude Code</h2>
-<p>Paste this into a Claude Code session. Claude shows each command before it runs it.</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ text ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>Install Monot, the memory plugin for Claude Code, on this machine. Show me each command before you run it.
+
+      <h2 id="install-with-claude-code">Install with Claude Code</h2>
+      <p>Paste this into a Claude Code session. Claude shows each command before running it:</p>
+      <div class="code code-wrap" data-copy-root><div class="code-bar"><span>[ prompt ]</span><button class="copy" type="button" aria-label="copy the Claude Code install prompt"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>Install Monot, the memory plugin for Claude Code, on this machine. Show me each command before you run it.
 
 1. Run `uname -sm`. Monot supports macOS on Apple silicon, which prints `Darwin arm64`, and Linux on x86_64 or arm64, which prints `Linux x86_64` or `Linux aarch64`. If it prints anything else, stop and tell me.
 2. Run the install command: `curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh`
@@ -78,47 +107,110 @@ sh install.sh</code></pre></div>
 6. Run `claude plugin install monot@monot`.
 7. Tell me to restart Claude Code or start a new session, because the hooks load when a session starts.
 8. Tell me how to check the install: open a session in a git repo, on a branch other than main or master. Send one prompt and wait for the answer. Then run `find ~/.monot/repos -path '*/handoffs/*.md'`. It must list a handoff record for that branch.</code></pre></div>
-<h2 id="check-the-install">Check the install</h2>
-<p>In a git repo, on a branch other than <code>main</code> or <code>master</code>, send one prompt and wait for the answer. Monot writes the record in the background just after, so give it a moment, then list the records:</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>find ~/.monot/repos -path '*/handoffs/*.md'
-<span class="c"># one line must be for your branch, such as</span>
+
+      <h2 id="check-the-install">Verify the install</h2>
+      <p>Start a <strong>new</strong> Claude Code session (hooks load on session start) inside any Git repository on a branch other than <code>main</code> or <code>master</code>. First confirm the binary is reachable:</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy version check"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>monot version</code></pre></div>
+      <p>Then send one prompt in Claude Code, wait for Claude's answer, give the background capture hook a second, and list your handoff records:</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy handoff check command"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>find ~/.monot/repos -path '*/handoffs/*.md'
+<span class="c"># example output</span>
 /Users/you/.monot/repos/github.com/acme/exporter/handoffs/abc-12-empty-rows.md</code></pre></div>
-<p>To watch Monot work, run <code>monot dashboard</code> in your own terminal. It shows how many prompts got a memory, what reaches Claude as it happens, whether anything is stuck, and the last 30 days (<a href="dashboard.html">dashboard docs</a>).</p>
-<h2 id="update">Update</h2>
-<p>A release build updates itself in the background: it checks for a new release at most once in 24 hours, checks the SHA-256 hash of the new binary, replaces the binary, then updates the plugin. Open sessions get the new version after you restart Claude Code.</p>
-<p>To turn the update check off, set <code>MONOT_UPDATE</code> in <code>~/.claude/settings.json</code>:</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ json ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>{
+
+      <h2 id="what-happens-after">What happens after installation</h2>
+      <ul>
+        <li><strong>First session start:</strong> Monot writes default settings to <code>~/.monot/extract.toml</code> (extraction and picks enabled by default; see <a href="privacy-and-tokens.html">Privacy &amp; tokens</a> if you prefer local-only mode).</li>
+        <li><strong>After each turn on a feature branch:</strong> Monot updates that branch's handoff file under <code>~/.monot/repos/.../handoffs/</code> with the goal, identifiers, commands, last ask, and last answer.</li>
+        <li><strong>Your first handoff:</strong> Open a new Claude Code session on that same branch and send a prompt referencing your ticket, PR, or file path (or finish one turn on the branch). Monot injects the handoff record before Claude answers.</li>
+        <li><strong>Inspect recent memories:</strong> List Markdown files written under <code>~/.monot/repos/</code> and <code>~/.monot/global/</code>, or open <code>monot dashboard</code> in your terminal to watch live recalls, picks, handoffs, and health checks (<a href="dashboard.html">dashboard docs</a>).</li>
+        <li><strong>Check model token usage:</strong> Run <code>monot stats</code> to see daily recalls, added context tokens, and tokens spent by Monot's background extraction and pick calls.</li>
+      </ul>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy inspect commands"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># watch recalls, handoffs, extraction and health live</span>
+monot dashboard
+
+<span class="c"># check daily counts, added context tokens, and model tokens</span>
+monot stats
+
+<span class="c"># list recently updated Markdown memories</span>
+find ~/.monot/repos ~/.monot/global -name '*.md' 2&gt;/dev/null</code></pre></div>
+
+      <h2 id="troubleshooting">Troubleshooting</h2>
+      <ul>
+        <li><strong>“Monot is off: no monot on PATH”:</strong> Add <code>export PATH="$HOME/.local/bin:$PATH"</code> to <code>~/.zshrc</code> or <code>~/.bashrc</code>, open a new terminal, and confirm <code>monot version</code> prints a version number.</li>
+        <li><strong>No handoff file created after a prompt:</strong> Check that you restarted Claude Code after installing, that you are inside a Git repository, and that you are not on <code>main</code>, <code>master</code>, or a detached <code>HEAD</code> (trunk branches never get handoff files).</li>
+        <li><strong>No memories recalled yet:</strong> The local gate intentionally stays quiet until at least 10 memories exist across your index (<code>MIN_ROWS = 10</code>) and skips prompts under 4 words that lack a ticket, PR, or path.</li>
+        <li><strong>Picks not firing:</strong> Picks require Claude Code 2.1.196 or later and <code>pick = true</code> in <code>~/.monot/extract.toml</code>.</li>
+        <li><strong>Check extraction status:</strong> Run <code>grep -F '"event":"extract"' ~/.monot/log/monot.jsonl | tail -5</code> or check the health checks in <code>monot dashboard</code>.</li>
+      </ul>
+      <p>Still stuck? <a href="https://github.com/rajnandan1/monot/issues">Report a bug or request a feature on GitHub</a>.</p>
+
+      <h2 id="update">Update</h2>
+      <p>A release build updates itself in the background at most once every 24 hours: it checks for a newer release, verifies its SHA-256 hash, atomically swaps the binary, and updates the plugin. Open sessions pick up the new plugin after you restart Claude Code.</p>
+      <p>To turn automatic update checks off, set <code>MONOT_UPDATE</code> in <code>~/.claude/settings.json</code>:</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ json ]</span><button class="copy" type="button" aria-label="copy MONOT_UPDATE setting"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>{
   <span class="k">"env"</span>: {
     <span class="k">"MONOT_UPDATE"</span>: <span class="s">"0"</span>
   }
 }</code></pre></div>
-<p>If you turned on Claude Code's own auto-update for the <code>monot</code> marketplace, turn it off there too. <code>MONOT_UPDATE</code> does not reach it.</p>
-<p>To update by hand:</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># the binary</span>
+      <p>If you enabled Claude Code's own auto-update for the <code>monot</code> marketplace, disable it there too. To update manually:</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy manual update commands"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># update the binary</span>
 curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
-<span class="c"># the plugin</span>
+<span class="c"># update the plugin</span>
 claude plugin update monot@monot</code></pre></div>
-<details class="more"><summary>details</summary><p>While the plugin is older than the binary, each session start tries the plugin update again, with no 24-hour limit. When the two versions differ and you must act, the next session tells you the command to run.</p></details>
-<h2 id="build-from-source">Build from source</h2>
-<p>You need Rust. A source build never updates itself.</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>cargo install --locked --git https://github.com/rajnandan1/monot --root ~/.local</code></pre></div>
-<p>To go back to a release binary, run the install command.</p>
+      <details class="more"><summary>details</summary><p>While the plugin is older than the binary, each session start retries the plugin update without the 24-hour wait. If versions differ and require manual action, the next session prints the exact command to run.</p></details>
+
+      <h2 id="uninstall">Disable or uninstall</h2>
+      <p>To turn Monot hooks off for one session only, launch Claude with <code>MONOT=0 claude</code>. To uninstall Monot:</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy uninstall commands"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>claude plugin uninstall monot@monot
+rm ~/.local/bin/monot</code></pre></div>
+      <p><strong>What happens to your stored memories:</strong> those two commands remove the plugin and binary while leaving your plain Markdown files intact under <code>~/.monot/</code> (so you can keep or migrate them). To permanently delete all memories, handoffs, caches, and settings too (irreversible — inspect the folder first):</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy data deletion command"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>rm -rf "${MONOT_HOME:-$HOME/.monot}"</code></pre></div>
+      <p>Uninstalling never touches Claude Code's built-in memory under <code>~/.claude/projects/</code>. See <a href="reference.html#disable-or-remove-monot">Reference</a> for symlink and <code>MONOT_HOME</code> notes.</p>
+
+      <h2 id="build-from-source">Build from source</h2>
+      <p>Requires Rust. Run this command, then the two <code>claude plugin</code> commands above. Source builds never run automatic update checks.</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>[ sh ]</span><button class="copy" type="button" aria-label="copy cargo install command"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>cargo install --locked --git https://github.com/rajnandan1/monot --root ~/.local</code></pre></div>
+      <p>To switch back to a release binary later, run the install script above.</p>
     </article>
-    <nav class="pager" aria-label="previous and next"><a class="prev" href="index.html"><span>← previous</span>Introduction</a><a class="next" href="dashboard.html"><span>next →</span>Dashboard</a></nav>
+
+    <nav class="pager" aria-label="previous and next">
+      <a class="prev" href="index.html"><span>← previous</span>Introduction</a>
+      <a class="next" href="dashboard.html"><span>next →</span>Dashboard</a>
+    </nav>
   </main>
-  <aside class="toc" aria-label="on this page"><p>on this page</p><a href="#install-with-claude-code">Install with Claude Code</a><a href="#check-the-install">Check the install</a><a href="#update">Update</a><a href="#build-from-source">Build from source</a></aside>
+
+  <aside class="toc" aria-label="on this page">
+    <p>on this page</p>
+    <a href="#install-with-claude-code">Install with Claude Code</a>
+    <a href="#check-the-install">Verify the install</a>
+    <a href="#what-happens-after">After installation</a>
+    <a href="#troubleshooting">Troubleshooting</a>
+    <a href="#update">Update</a>
+    <a href="#uninstall">Disable or uninstall</a>
+    <a href="#build-from-source">Build from source</a>
+  </aside>
 </div>
+
 <footer class="foot"><div class="wrap">
-  <div class="foot-name"><img src="../assets/monot-symbol.svg" alt="" width="22" height="22"><span>monot is Assamese for “remember”. MIT license.</span></div>
-  <nav aria-label="footer">
-    <a href="../docs/index.html">docs</a>
-    <a href="../docs/install.html">install</a>
-    <a href="../docs/reference.html">reference</a>
-    <a href="https://github.com/rajnandan1/monot">github</a>
-    <a href="https://github.com/rajnandan1/monot/releases">releases</a>
-    <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
-  </nav>
-  <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  <div class="foot-top">
+    <div class="foot-origin">
+      <div class="foot-word"><img src="../assets/monot-symbol.svg" alt="" width="24" height="24"><span class="assamese" lang="as">মনত</span><span class="foot-word-latin">Monot</span></div>
+      <p class="foot-etymology">From Assamese <em>mon</em> (<span class="assamese" lang="as" style="font-size:1em;color:inherit">মন</span>, mind) + locative <em>-ot</em>: “in mind” — used to say remember (<em>monot rakha</em>).</p>
+    </div>
+    <nav class="foot-nav" aria-label="footer">
+      <a href="index.html">docs</a>
+      <a href="install.html">install</a>
+      <a href="faq.html">faq</a>
+      <a href="reference.html">reference</a>
+      <a href="https://github.com/rajnandan1/monot">github</a>
+      <a href="https://github.com/rajnandan1/monot/releases">releases</a>
+      <a href="https://github.com/rajnandan1/monot/issues">report a bug</a>
+      <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
+    </nav>
+  </div>
+  <div class="foot-bottom">
+    <p class="foot-tm">MIT license · <a href="../llms.txt">llms.txt</a></p>
+    <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  </div>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>
