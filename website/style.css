@@ -602,12 +602,18 @@ html:not(.js) [data-replay] { display: none; }
 .demo:has(#day-yesterday:checked) [data-day="today"],
 .demo:has(#monot-on:checked) [data-monot="off"],
 .demo:has(#monot-off:checked) [data-monot="on"],
-.demo:not(:has(#demo-inspect:checked)) [data-raw] { visibility: hidden; opacity: 0; transition: none; }
+.demo:not(:has(#demo-inspect:checked):has(#day-today:checked):has(#monot-on:checked)) [data-raw] { visibility: hidden; opacity: 0; transition: none; }
 
 @keyframes beat { from { opacity: 0; transform: translateY(6px); } }
 .is-replaying .beat { animation: beat 320ms var(--ease-out) both; }
 .is-replaying .beat:nth-child(2) { animation-delay: 700ms; }
 .is-replaying .beat:nth-child(3) { animation-delay: 1500ms; }
+
+@media (scripting: none) {
+  .demo:not(:has(#day-today:checked):has(#monot-on:checked)) .toggle, .toggle-btn { visibility: hidden; }
+  #film-dialog { display: block; position: static; max-height: none; margin: 32px auto; }
+  #film-dialog .dialog-close { display: none; }
+}
 
 /* ---------------- dashboard ---------------- */
 .dash-grid { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); background: var(--bg); }

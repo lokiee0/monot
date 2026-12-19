@@ -15,6 +15,8 @@ class SiteExamples(unittest.TestCase):
         for parts in ({}, {"one": "x", "two": "y"}):
             with self.assertRaises(SystemExit):
                 s.fill(page, parts)
+        with self.assertRaises(SystemExit):
+            s.fill("<!-- example:one -->\nold", {"one": "new"})
 
     @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
     def test_the_homepage_shows_what_the_binary_returns(self):

@@ -96,6 +96,7 @@
           <a class="btn btn-primary" href="#demo">see it in action ↓</a>
           <a class="btn btn-ghost" href="docs/index.html">read the docs</a>
           <a class="btn-link" id="film" href="assets/video/monot-launch.mp4" data-dialog="film-dialog">watch demo · 42s</a>
+          <noscript><a class="btn-link" href="#film-dialog">film transcript</a></noscript>
         </div>
       </div>
 
@@ -446,8 +447,8 @@ Keep each commit to one logical change with a short subject line. Do not mix in 
           <li>Each memory gets a score from a local full-text search. It needs 1.50 or more, or the same ticket ID, PR number or file path as the prompt.</li>
           <li>At most 3 memories per prompt, about 400 tokens in all. The same memory goes to a context window once.</li>
           <li>Status notes expire after 14 days. A pointer is left out when its file or code symbol is gone.</li>
-          <li>Nothing is added while Monot holds fewer than 10 memories across all repositories, or for a prompt under 4 words that names no ticket, PR or path.</li>
-          <li>A model-selected memory skips the score. It still has to pass the other checks.</li>
+          <li>The search adds nothing while Monot holds fewer than 10 memories across all repositories, or for a prompt under 4 words that names no ticket, PR or path. A handoff record can still come with the prompt.</li>
+          <li>A model-selected memory comes from a separate call. It needs no score, and a short prompt can get one too. The once-only, expiry and missing-file rules still apply.</li>
         </ul>
         <p><a href="docs/recall.html">All the recall rules →</a></p>
       </details>
@@ -547,7 +548,7 @@ python3 eval/public.py --binary "$(command -v monot)" --no-picks</code></pre></d
               </tr>
               <tr>
                 <th scope="row"><a href="docs/configuration.html#picks">picks</a></th>
-                <td data-label="what it sends, and when">After a prompt: the prompt, the condensed session so far and up to 50 memory names and descriptions. If a short prompt names a local document, up to 8,000 characters of it. At most 50 calls per context window.</td>
+                <td data-label="what it sends, and when">After a prompt: the prompt, the condensed session so far and up to 50 memory names and descriptions. If a short prompt names a local document, up to 8,000 characters of it. At most 50 calls per context window, unless you change <code>pick_cap</code>.</td>
                 <td data-label="receives it">Anthropic, through your <code>claude</code> CLI</td>
                 <td data-label="turn it off"><code>pick = false</code> in <code class="long">~/.monot/extract.toml</code></td>
               </tr>
@@ -562,8 +563,8 @@ python3 eval/public.py --binary "$(command -v monot)" --no-picks</code></pre></d
         </div>
         <ul class="facts">
           <li><strong>Redaction is best effort.</strong> Monot replaces secrets it recognizes (gitleaks v8.30.1 rules, <code>NAME=value</code> secrets and passwords in URLs) before it sends or saves session text. A secret that no rule matches goes out as it is, and stored memories are not scanned again.</li>
-          <li><strong>Files.</strong> Everything is under <code>~/.monot/</code>. <code>index.db</code> and <code>history.db</code> are caches that you can delete.</li>
-          <li><strong>One session without Monot:</strong> <code>MONOT=0 claude</code>. <a href="docs/reference.html#disable-or-remove-monot">Disable or uninstall</a></li>
+          <li><strong>Files.</strong> Everything is under <code>~/.monot/</code>, or the folder that <code>MONOT_HOME</code> names. <code>index.db</code> and <code>history.db</code> are caches that you can delete.</li>
+          <li><strong>One session without Monot's hooks:</strong> <code>MONOT=0 claude</code>. Nothing is added or saved on its own, but Claude can still call Monot's tools. <a href="docs/reference.html#disable-or-remove-monot">Disable or uninstall</a></li>
         </ul>
       </details>
       <p class="fig-cap"><a href="docs/privacy-and-tokens.html">Read the full privacy and token documentation →</a></p>
@@ -585,7 +586,7 @@ python3 eval/public.py --binary "$(command -v monot)" --no-picks</code></pre></d
       </div>
       <div>
         <details class="faq-item"><summary>Can I disable the model-assisted features?</summary><div class="faq-ans"><p>Yes. Set <code>extract = false</code> and <code>pick = false</code> in <code>~/.monot/extract.toml</code>. Handoff records, local search and the list of your habits keep working, and Claude can still save a fact with <code>remember</code>.</p></div></details>
-        <details class="faq-item"><summary>How do I inspect or delete memories?</summary><div class="faq-ans"><p>Open the files under <code>~/.monot/</code>, or watch <code>monot dashboard</code> to see which ones reach Claude. Delete a file, or ask Claude to forget it. <code>monot restore &lt;address&gt;</code> lists the earlier versions of a memory that Monot rewrote.</p></div></details>
+        <details class="faq-item"><summary>How do I inspect or delete memories?</summary><div class="faq-ans"><p>Open the files under <code>~/.monot/</code>, or under the folder that <code>MONOT_HOME</code> names. You can also watch <code>monot dashboard</code> to see which ones reach Claude. Delete a file, or ask Claude to forget it. <code>monot restore &lt;address&gt;</code> lists the earlier versions of a memory that Monot rewrote.</p></div></details>
         <details class="faq-item"><summary>Which systems and coding agents are supported?</summary><div class="faq-ans"><p>Claude Code on macOS (Apple silicon) and Linux (x86_64, arm64). Linux under WSL works. Native Windows does not, and neither do other agents such as Codex or Cursor.</p></div></details>
         <details class="faq-item"><summary>How do I know Monot is working?</summary><div class="faq-ans"><p>Run <code>monot doctor</code> in a Git repository. It checks the binary, the plugin, the settings, the login and the repository. A new install is quiet at first: search starts at 10 stored memories across all repositories, and the first handoff record needs one finished turn on a feature branch.</p></div></details>
       </div>

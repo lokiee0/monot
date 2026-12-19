@@ -266,8 +266,11 @@ def fill(page, parts):
     found = set(re.findall(r"<!-- example:([\w-]+) -->", page))
     if found != set(parts):
         sys.exit("the page has the examples %s, not %s" % (sorted(found), sorted(parts)))
-    return re.sub(r"(<!-- example:([\w-]+) -->\n).*?(<!-- /example -->)",
-                  lambda m: m.group(1) + parts[m.group(2)] + "\n" + m.group(3), page, flags=re.S)
+    out, n = re.subn(r"(<!-- example:([\w-]+) -->\n).*?(<!-- /example -->)",
+                     lambda m: m.group(1) + parts[m.group(2)] + "\n" + m.group(3), page, flags=re.S)
+    if n != len(parts):
+        sys.exit("the page has %d complete example blocks, not %d; look for a missing end marker" % (n, len(parts)))
+    return out
 
 
 def main(argv=None):
