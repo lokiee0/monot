@@ -154,8 +154,7 @@ def replay(binary, memories, sessions, root=SET, picks=False):
     def before(env, folder, at, kind, s, i):
         orhome, sid = env["MONOT_HOME"], s["sid"]
         log = os.path.join(orhome, "log", "monot.jsonl")
-        if "MONOT_UPDATE" not in env:
-            env["MONOT_UPDATE"] = "0"
+        if not planted:  # the first call
             os.makedirs(orhome, exist_ok=True)
             if picks:
                 notes.append(plan_home(binary, env, real_home))
