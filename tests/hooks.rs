@@ -396,7 +396,8 @@ fn a_merged_branch_does_not_push_or_rewrite_its_old_record() {
     git(&["add", "."]);
     git(&["commit", "-qm", "old task"]);
     w.hook(&["handoff"], "E", json!({"source": "startup"}));
-    w.turn("E", &[user("Finish ABC-12 in docs/x.md"), said("Done.", None)], "");
+    let edit = json!({"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": w.folder.join("docs/x.md")}});
+    w.turn("E", &[user("Finish ABC-12 in docs/x.md"), said("Done.", Some(edit))], "");
     let before = w.record("feat--x").unwrap();
     git(&["checkout", "-q", "main"]);
     git(&["merge", "--squash", "feat/x"]);
@@ -409,6 +410,60 @@ fn a_merged_branch_does_not_push_or_rewrite_its_old_record() {
     assert_eq!(w.record("feat--x").unwrap(), before, "capture must leave the old record alone");
     w.hook(&["handoff"], "A", json!({"source": "startup"}));
     assert!(w.pushed("A", "What happened with ABC-12?").is_some(), "an explicit alias still recalls the record");
+}
+
+#[test]
+fn a_session_can_finish_its_record_after_the_branch_is_merged() {
+    let w = World::new("merged-writer");
+    fs::remove_dir_all(w.folder.join(".git")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&w.folder)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["remote", "add", "origin", "git@github.com:someone/app.git"]);
+    fs::write(w.folder.join("base"), "base").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    git(&["checkout", "-qb", "feat/x"]);
+    fs::write(w.folder.join("task"), "task").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "task"]);
+    w.hook(&["handoff"], "E", json!({"source": "startup"}));
+    w.turn(
+        "E",
+        &[user("Finish ABC-12"), said("Working on it.", None)],
+        "",
+    );
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "--no-ff", "-qm", "merged", "feat/x"]);
+    git(&["checkout", "-q", "feat/x"]);
+    w.hook(&["handoff"], "E", json!({"source": "compact"}));
+    assert!(
+        w.pushed("E", "where were we?").is_some(),
+        "the writer keeps its handoff"
+    );
+    w.turn(
+        "E",
+        &[user("merged and released"), said("Release complete.", None)],
+        "",
+    );
+    let record = w.record("feat--x").unwrap();
+    assert!(record.contains("writers: E\n"), "{record}");
+    assert!(
+        record.contains("## Last ask\nmerged and released\n"),
+        "{record}"
+    );
 }
 
 fn start(w: &World, sid: &str) {

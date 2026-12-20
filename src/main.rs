@@ -609,9 +609,6 @@ fn route(
     let mine = || {
         let (branch, path) = (branch.as_deref()?, own.clone()?);
         let rec = Record::parse(&fs::read_to_string(&path).ok()?);
-        if repo.merged_task(branch) {
-            return None;
-        }
         let settled = source == "compact"
             || (s["branch"] == branch && s["turns"].as_u64().unwrap_or(0) >= 1);
         let how = if source == "compact" {
@@ -630,7 +627,10 @@ fn route(
             return None;
         };
         let foreign = named.iter().any(|t| !rec.aliases.contains(t));
-        (!foreign && usable(&repo.identity, &path, &rec)).then_some((path, rec, how))
+        (!foreign
+            && usable(&repo.identity, &path, &rec)
+            && (rec.writers.iter().any(|writer| writer == sid) || !repo.merged_task(branch)))
+            .then_some((path, rec, how))
     };
     if let Some((path, rec, how)) = mine() {
         return Some((repo.identity.clone(), path, rec, how, String::new()));
@@ -780,9 +780,7 @@ fn capture_job() -> Result<()> {
             log(json!({"event": "settled", "session": sid, "branch": branch}));
         }
     }
-    if let (Some(repo), Some(scanner)) = (&repo, &scanner)
-        && !(branch == head && repo.merged_task(&branch))
-    {
+    if let (Some(repo), Some(scanner)) = (&repo, &scanner) {
         write_record(repo, &branch, &sid, &turn, scanner, &mut s)?;
         if branch != head {
             log(json!({"event": "trunk", "session": sid, "branch": branch}));
@@ -816,6 +814,12 @@ fn write_record(
             ..Default::default()
         },
     };
+    if repo.branch().as_deref() == Some(branch)
+        && !rec.writers.iter().any(|writer| writer == sid)
+        && repo.merged_task(branch)
+    {
+        return Ok(());
+    }
     let clean = |text: &str, section: &str| {
         let (out, rules) = scanner.redact(text);
         for rule in rules {
