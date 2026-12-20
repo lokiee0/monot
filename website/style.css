@@ -51,9 +51,8 @@ h2 span { display: block; font-weight: 300; }
 
 /* nav: one inverse bar, then separate cells */
 .nav { display: flex; gap: var(--gap); padding-top: 12px; position: relative; z-index: 5; }
-.nav-bar { flex: 1; display: flex; align-items: center; justify-content: space-between; background: var(--ink); color: var(--ground); min-height: 52px; padding-right: 8px; --focus: var(--lime); }
-.brand { display: flex; align-items: center; gap: 14px; padding-right: 14px; font-weight: 600; font-size: 20px; letter-spacing: -.03em; text-decoration: none; }
-.brand:focus-visible { outline-color: var(--peri); outline-offset: -3px; }
+.nav-bar { flex: 1; display: flex; align-items: center; justify-content: space-between; background: var(--ink); color: var(--ground); min-height: 52px; padding-inline: 16px 8px; --focus: var(--lime); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 20px; letter-spacing: -.03em; text-decoration: none; min-height: 44px; }
 .nav-links { display: none; }
 .nav-links a[aria-current] { text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 2px; }
 .nav-links a:not([aria-current]) { text-decoration: none; }
