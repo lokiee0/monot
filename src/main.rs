@@ -156,6 +156,12 @@ fn handoff() -> Result<()> {
 /// Stays under Claude Code's 10,000-character hook cap.
 const HABIT_LIST_MAX_CHARS: usize = 9_900;
 
+/// The full time of the last change, from `updated` or else `source`, as `index::date_of` reads them.
+fn changed_at(c: &index::Candidate) -> &str {
+    let stamp = if c.updated.is_empty() { &c.source } else { &c.updated };
+    stamp.split_whitespace().nth(1).unwrap_or("")
+}
+
 /// SessionStart: the habit list on startup, clear and compact: global preferences first, then the repo's, each group
 /// newest change first, cut to fit the hook cap. On resume and fork the context still holds the earlier list.
 fn habits() -> Result<()> {
@@ -177,7 +183,7 @@ fn habits() -> Result<()> {
     if list.is_empty() {
         return Ok(());
     }
-    list.sort_by_key(|c| (!c.address.starts_with("global/"), std::cmp::Reverse(c.date.clone()), c.address.clone()));
+    list.sort_by_key(|c| (!c.address.starts_with("global/"), std::cmp::Reverse(changed_at(c).to_string()), c.address.clone()));
     let here = own.map_or(String::new(), |o| format!("; {o} ones apply in this repo"));
     let lines: Vec<String> = list.iter().map(|c| format!("- {}: {}", c.address, c.description)).collect();
     let text_of = |shown: usize| {

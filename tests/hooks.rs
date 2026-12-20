@@ -3986,6 +3986,9 @@ fn the_habit_list_stays_under_the_hook_cap_with_the_newest_repo_habits_first() {
         );
     }
 
+    w.memory(&repo, "habit-zzz", "preference", "source: E0 2026-04-16T09:00:00.000Z\n", "Habit zzz changed later that day", "Habit zzz body.");
+    w.memory(&repo, "habit-aaa", "preference", "source: E0 2026-04-16T08:00:00.000Z\n", "Habit aaa changed earlier that day", "Habit aaa body.");
+
     let text = habit_list(&w, "S", "startup").unwrap();
     let logged = log_of(&w, "habits");
     let left = logged[0]["left_out"].as_u64().unwrap() as usize;
@@ -3999,7 +4002,11 @@ fn the_habit_list_stays_under_the_hook_cap_with_the_newest_repo_habits_first() {
     assert!(text.contains(&format!("- {APP}/habit-099: ")), "the newest repo line is in");
     assert!(!text.contains(&format!("- {APP}/habit-000: ")), "the oldest repo line is out");
     assert!(left > 0 && last.starts_with(&format!("{left} more habits did not fit")), "{last}");
-    assert_eq!(shown.len() + left, 102, "shown plus left out is the total");
+    assert!(
+        text.find(&format!("- {APP}/habit-zzz: ")) < text.find(&format!("- {APP}/habit-aaa: ")),
+        "the later change of the same day comes first"
+    );
+    assert_eq!(shown.len() + left, 104, "shown plus left out is the total");
     assert_eq!(logged[0]["lines"], json!(shown.len()), "{}", logged[0]);
 }
 
