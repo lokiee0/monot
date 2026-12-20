@@ -230,7 +230,7 @@ _Avoid_: seen-set, cache
 Experimental, and off unless `extract.toml` holds `hot = true`. Up to 3 memories that the session start hook adds to Claude's context on startup, clear and compact, before any prompt: the memories of the session's scopes that the used signal said yes to in 3 or more sessions, the most sessions first, then the latest yes, in a budget of 1,500 characters. It skips what recall would drop, never holds a handoff record, and puts each memory in the session ledger. Its `hot` log line is neither an injection nor a pick, so the uses file never counts it. Daily stats count it apart: `hot_delivered`, `hot_used` (the used signal over the answered turns of its context window, from the hot line to the next compaction) and the `hot` part of the added tokens._Avoid_: L0, tier, hot path (that is the prompt path), pinned memories, preload
 
 **Habit list**:
-The lines that the `habits` session start hook adds on startup, clear and compact: one line per global preference and per preference of the session's repo, as address and description. It has its own hook, so the hook cap applies to it alone.
+The lines that the `habits` session start hook adds on startup, clear and compact: one line per global preference and per preference of the session's repo, as address and description. Global lines come first, then the repo's, each group newest change first, and past 9,900 characters the list stops before the first line that does not fit and a last line counts the habits left out. It has its own hook, so the hook cap applies to it alone.
 _Avoid_: index (that is the search cache), hot cache, rules list
 
 **Demotion**:
