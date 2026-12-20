@@ -732,7 +732,7 @@ class HarnessTest(unittest.TestCase):
         with open(os.path.join(mem, "export-empty-rows.md"), "a") as fh:
             fh.write("Edited after the freeze.\n")
         toml, sent = self.provider(lambda text: "filler-2")
-        results = harness.replay_cases(harness.BINARY, cases, {c["id"]: c["main"] for c in cases}, toml,
+        results = harness.replay_cases(harness.BINARY, cases, {c["id"]: c["main"] for c in cases}, toml + "\npick_cap = 10\n",
                                        folder)
         self.assertIn("Plan: move the null check before the row loop.", sent[0], "the frozen copy of the named document")
         with open(os.path.join(tmp, "docs", "plan.md")) as fh:
@@ -1173,8 +1173,8 @@ class HarnessTest(unittest.TestCase):
 
     def test_pick_cap_reads_extract_toml_like_settings_load(self):
         toml = 'provider = "claude-code"\nmodel = "made-up"\n'
-        for line, want in (("", 10), ("pick_cap = 20\n", 20), ('pick_cap = "4"\n', 4), ("pick_cap =\n", 10),
-                           ("pick_cap = lots\n", 10), ("pick_cap = -3\n", 10), ("pick_cap = 1_0\n", 10), ("pick_cap = 18446744073709551616\n", 10), ("pick_cap = 0\n", 0),
+        for line, want in (("", 50), ("pick_cap = 20\n", 20), ('pick_cap = "4"\n', 4), ("pick_cap =\n", 50),
+                           ("pick_cap = lots\n", 50), ("pick_cap = -3\n", 50), ("pick_cap = 1_0\n", 50), ("pick_cap = 18446744073709551616\n", 50), ("pick_cap = 0\n", 0),
                            ("pick_cap = 7\npick_cap = 30\n", 7)):
             self.assertEqual(harness.pick_cap(toml + line), want, line)
 
@@ -1195,7 +1195,7 @@ class HarnessTest(unittest.TestCase):
         os.chmod(os.path.join(fake, "claude"), 0o755)
         with unittest.mock.patch.dict(os.environ, MONOT_HOME=orhome, PATH=fake + ":/usr/bin:/bin"), \
                 unittest.mock.patch.object(harness, "wait_pick", wait):
-            for text, want in ((toml, []), (toml + "pick_cap = 20\n", ["capped"])):
+            for text, want in ((toml + "pick_cap = 10\n", []), (toml + "pick_cap = 20\n", ["capped"])):
                 del waited[:]
                 harness.replay_cases(binary, [case], {}, text)
                 self.assertEqual(waited, want, "15 earlier picks against a cap of %d" % harness.pick_cap(text))

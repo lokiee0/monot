@@ -5,7 +5,7 @@ import unittest
 import harness
 import site_examples as s
 
-BINARY = os.environ.get("MONOT_BINARY") or harness.BINARY
+BINARY = harness.BINARY
 
 
 class SiteExamples(unittest.TestCase):

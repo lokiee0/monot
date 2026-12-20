@@ -472,7 +472,7 @@ A binary that somebody built from source, outside the release workflow. It never
 _Avoid_: dev build, local build, debug build
 
 **Install command**:
-The one line that a user runs to put the newest release binary on a Mac. It serves a first install, a repair by hand, and the move from a source build to a release binary.
+The one line that a user runs to put the newest release binary on a machine with macOS on Apple silicon or Linux. It serves a first install, a repair by hand, and the move from a source build to a release binary.
 _Avoid_: installer, setup script, bootstrap, first install's command
 
 **Update check**:

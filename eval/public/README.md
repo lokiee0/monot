@@ -44,7 +44,7 @@ python3 eval/public.py --binary "$(command -v monot)" --json eval/public/result.
 
 A run that stops early or has a pick job that did not end cleanly changes neither file.
 
-No CI job runs the set. `cd eval && python3 -m unittest test_public` checks the set and the runner on your machine, with no model call.
+No CI job runs the set with picks. `cd eval && python3 -m unittest test_public` checks the set and the runner, with no model call; the macOS build job runs it too.
 
 ## What the set holds
 

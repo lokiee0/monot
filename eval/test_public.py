@@ -14,7 +14,7 @@ import harness
 import public
 import test_harness
 
-BINARY = os.environ.get("MONOT_BINARY") or harness.BINARY
+BINARY = harness.BINARY
 CWD = public.HOME + "/code/app"
 FACT = "---\nname: %s\ndescription: %s\nmetadata:\n  type: %s\nsource: %s\n---\n\n%s\n"
 

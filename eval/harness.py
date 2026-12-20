@@ -61,11 +61,12 @@ GIT_COMMIT = re.compile(r"\bgit(?:\s+-C\s+\S+)?\s+commit\b")
 IDENT = re.compile(r"\b[A-Z]{2,5}-\d{2,5}\b|#\d{2,6}\b|/pull/\d+|\b[\w.-]+/[\w./-]+|`[^`\s]{3,}`|\b[0-9a-f]{7,40}\b|https?://\S+")
 GOAL = 0.67
 PICK_WAIT = 310  # the binary gives one pick call up to 300 s, through the Plan provider
-PICK_CAP = 10  # src/extract.rs PICK_CAP: the pick cap of an extract.toml with no pick_cap line
+PICK_CAP = 50  # src/extract.rs PICK_CAP: the pick cap of an extract.toml with no pick_cap line
 # Spec Appendix A, rows 0 to 13, in the order of appendix-a.jsonl (A00 to A13).
 HAND = ["useful", "useful", "useful", "partly", "partly", "useful", "noise", "noise", "useful", "partly", "noise",
         "noise", "noise", "noise"]
-BINARY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "release", "monot")
+BINARY = os.path.abspath(os.environ.get("MONOT_BINARY") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                                                                        "target", "release", "monot"))
 MCP_RECALL = "mcp__plugin_monot_monot__recall"
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{6}Z")
 DOC = re.compile(r"\.(?:md|txt|rst|org|adoc)$", re.I)
@@ -442,8 +443,9 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None):
     its turn `i`, 2 for that turn's end."""
     tmp = scratch()
     home = os.path.join(tmp, "home")
+    # MONOT_UPDATE=0: the handoff hook of a release build would otherwise start the update job, which can replace `binary`.
     env = dict(HOME=home, MONOT_HOME=os.path.join(home, ".monot"), CLAUDE_CODE_ENTRYPOINT="cli",
-               PATH="/usr/bin:/bin")
+               PATH="/usr/bin:/bin", MONOT_UPDATE="0")
     if picks:
         pick_home(env["MONOT_HOME"], 'provider = "claude-code"\nmodel = "made-up"\n')
     known, worlds, state = {}, {}, {}

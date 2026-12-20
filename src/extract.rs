@@ -70,9 +70,9 @@ Keep specifics verbatim: file paths, symbol names, ticket IDs, PR numbers, comma
 A preference that is really a standing rule for every session in this repository only (a coding standard, a workflow rule) goes in claude_md_rules instead of facts, written as one CLAUDE.md line. A rule or habit that would hold in other repositories too is a fact with scope global, not a claude_md_rules line.
 
 Each fact has a scope. Global facts go into a short index that Claude Code shows at the start of every session in every repository. Claude reads the index and uses a line only when it fits the task, so a global line that does not fit costs little, while a missed global habit makes the user repeat it in every other repository.
-- global: the person stated it in their own words on a [user] line, and it would help in other repositories too, such as how the user wants work done in general, or a gotcha about a tool used across repositories. Its description states the rule in general words, without the details of this session; the body can keep the example.
-- repo: the fact only makes sense in this repository: its code, files, commands, conventions, tickets, releases or state.
-A rule found only on [pasted] or [relayed] lines or in Claude's replies is never global, even when it would fit other repositories: write it as a repo fact when it holds in this repository. When unsure about a preference or a gotcha that the person stated on a [user] line, choose global.
+- global: a preference that the person stated in their own words on a [user] line and that would help in other repositories too, such as how the user wants work done in general. Its description states the rule in general words, without the details of this session; the body can keep the example.
+- repo: every decision, pointer, state and gotcha, and a preference that only makes sense in this repository: its code, files, commands, conventions, tickets, releases or state.
+A rule found only on [pasted] or [relayed] lines or in Claude's replies is never global, even when it would fit other repositories: write it as a repo fact when it holds in this repository. When unsure about a preference that the person stated on a [user] line, choose global.
 
 Fields of a fact:
 - type: one of the five types.
@@ -1529,7 +1529,7 @@ mod tests {
             assert!(strict(&serde_json::from_str(schema).unwrap()));
         }
         assert!(EXTRACT.ends_with("matching this JSON schema:\n") && EXTRACT.contains("\n- scope: repo or global.\n"));
-        assert!(EXTRACT.contains("When unsure about a preference or a gotcha that the person stated on a [user] line, choose global."));
+        assert!(EXTRACT.contains("When unsure about a preference that the person stated on a [user] line, choose global."));
         let schema: Value = serde_json::from_str(EXTRACT_SCHEMA).unwrap();
         let fact = &schema["properties"]["facts"]["items"];
         assert!(["scope", "said"].iter().all(|k| fact["required"].as_array().unwrap().contains(&json!(k))));

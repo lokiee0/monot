@@ -112,9 +112,10 @@ The [docs](https://monot.dev/docs/) explain when Monot gives a session a handoff
 ## Working on Monot
 
 ```sh
-cargo test                       # Runs the unit tests and the hook tests of the binary.
-cargo build --release            # Builds target/release/monot, which the harness tests run.
-python3 eval/test_harness.py     # Runs the tests of the eval harness itself.
+cargo test                         # Runs the unit tests and the hook tests of the binary.
+cargo build --release              # Builds target/release/monot, which the eval tests run.
+(cd eval && python3 -m unittest)   # Runs the tests of the eval scripts.
+python3 tests/repo_rules.py        # Checks the rules of the repo: names, docs, site and private text.
 ```
 
 `GLOSSARY.md` defines the words that the code and the docs use, such as memory, fact, handoff record, extraction and pick.

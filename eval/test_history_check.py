@@ -7,9 +7,7 @@ import unittest
 from datetime import datetime, timezone
 
 import history_check as hc
-
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BINARY = os.path.join(REPO, "target", "release", "monot")
+from harness import BINARY
 
 
 def line(ts, kind, text):
