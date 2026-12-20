@@ -1,5 +1,5 @@
 use super::ui::{
-    BORDER, CYAN, DIM, GREEN, SLATE, TEAL, TEXT, VIOLET, axis, bold, ends, fg, keyed, line_set,
+    BORDER, CYAN, DIM, GREEN, LIME, SLATE, TEXT, VIOLET, axis, bold, ends, fg, keyed, line_set,
     nice_max, panel, span,
 };
 use super::{Dash, TREND_DAYS};
@@ -23,10 +23,10 @@ const CALENDAR_FLOOR: (u16, u16) = (100, 30);
 
 /// Name, text colour and background of each share level of the calendar.
 const LEVELS: [(&str, Color, Color); 4] = [
-    ("<25", TEXT, Color::Rgb(19, 63, 66)),
-    ("25-49", TEXT, Color::Rgb(15, 105, 98)),
-    ("50-74", Color::Rgb(15, 17, 23), Color::Rgb(20, 170, 153)),
-    ("75%+", Color::Rgb(15, 17, 23), Color::Rgb(94, 234, 212)),
+    ("<25", TEXT, Color::Rgb(44, 52, 30)),
+    ("25-49", TEXT, Color::Rgb(80, 92, 44)),
+    ("50-74", Color::Rgb(15, 17, 23), Color::Rgb(165, 185, 85)),
+    ("75%+", Color::Rgb(15, 17, 23), Color::Rgb(230, 255, 117)),
 ];
 
 /// The level, 1 to 4, of a day's share of prompts that got a memory.
@@ -75,7 +75,7 @@ fn num(v: &Value, pointer: &str) -> u64 {
 }
 
 const FACTS: [(&str, Color); 4] = [
-    ("new", TEAL),
+    ("new", LIME),
     ("replaced", CYAN),
     ("reconciled", VIOLET),
     ("skipped", SLATE),
@@ -182,7 +182,7 @@ impl Dash {
         .find(|title| title.chars().count() + 4 <= usize::from(area.width))
         .unwrap_or(share);
         let runs = percent_runs(&days);
-        let chart = Chart::new(runs.iter().map(|r| line_set(r, TEAL)).collect())
+        let chart = Chart::new(runs.iter().map(|r| line_set(r, LIME)).collect())
             .block(panel(&title))
             .legend_position(None)
             .x_axis(date_axis(first))

@@ -6,17 +6,18 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Axis, Block, BorderType, Dataset, GraphType, Paragraph};
 use std::borrow::Cow;
 
-pub(super) const TEAL: Color = Color::Rgb(45, 212, 191);
+// Lime, for what Monot remembers, and peach, for a caution, are the colours of website/style.css.
+pub(super) const LIME: Color = Color::Rgb(230, 255, 117);
 pub(super) const CYAN: Color = Color::Rgb(56, 189, 248);
 pub(super) const VIOLET: Color = Color::Rgb(167, 139, 250);
 pub(super) const SLATE: Color = Color::Rgb(100, 116, 139);
 pub(super) const GREEN: Color = Color::Rgb(74, 222, 128);
-pub(super) const YELLOW: Color = Color::Rgb(250, 204, 21);
+pub(super) const PEACH: Color = Color::Rgb(255, 192, 117);
 pub(super) const RED: Color = Color::Rgb(248, 113, 113);
 pub(super) const TEXT: Color = Color::Rgb(215, 220, 229);
 pub(super) const DIM: Color = Color::Rgb(112, 121, 140);
 pub(super) const BORDER: Color = Color::Rgb(58, 66, 86);
-pub(super) const TRACK: Color = Color::Rgb(30, 41, 53);
+pub(super) const TRACK: Color = Color::Rgb(45, 49, 37);
 
 pub(super) fn fg(color: Color) -> Style {
     Style::new().fg(color)

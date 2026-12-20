@@ -1,5 +1,5 @@
 use super::ui::{
-    CYAN, DIM, GREEN, SLATE, TEAL, TEXT, TRACK, VIOLET, YELLOW, axis, bold, counted, cut, ends, fg,
+    CYAN, DIM, GREEN, LIME, PEACH, SLATE, TEXT, TRACK, VIOLET, axis, bold, counted, cut, ends, fg,
     keyed, line_set, nice_max, panel, short_name, span, spread, wrap,
 };
 use super::{DAY_MS, Dash, HOUR_MS, injected};
@@ -40,7 +40,7 @@ pub(super) fn slices(counts: [u64; 4]) -> Option<[f64; 4]> {
 }
 
 /// The legend marks of the slices, each like the dots of its slice, so they match without colour.
-const MARKS: [(&str, Color); 4] = [("⣿", TEAL), ("⠭", CYAN), ("⡇", VIOLET), ("⠅", SLATE)];
+const MARKS: [(&str, Color); 4] = [("⣿", LIME), ("⠭", CYAN), ("⡇", VIOLET), ("⠅", SLATE)];
 
 /// A donut of braille dots, clockwise from the top: all dots, rows, columns, then a quarter.
 fn pie(frame: &mut Frame, area: Rect, angles: [f64; 4]) {
@@ -117,7 +117,7 @@ fn big(percent: u64) -> Vec<Line<'static>> {
                     wide + "  "
                 })
                 .collect();
-            Line::styled(text, fg(TEAL))
+            Line::styled(text, fg(LIME))
         })
         .collect()
 }
@@ -297,7 +297,7 @@ impl Dash {
         let gauge = Gauge::default()
             .ratio(reached as f64 / all as f64)
             .use_unicode(true)
-            .gauge_style(Style::new().fg(TEAL).bg(TRACK));
+            .gauge_style(Style::new().fg(LIME).bg(TRACK));
         let count = format!(
             "{reached} of {}",
             counted(all as usize, "prompt", "prompts")
@@ -354,7 +354,7 @@ impl Dash {
         } else {
             "per hour · 24 h"
         };
-        let block = keyed(title, &[("all", SLATE), ("reached", TEAL)], area.width)
+        let block = keyed(title, &[("all", SLATE), ("reached", LIME)], area.width)
             .title_bottom(Line::styled(format!(" peak {peak} "), fg(DIM)).right_aligned());
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -381,7 +381,7 @@ impl Dash {
                 chart = chart.data(
                     BarGroup::default()
                         .label(Line::from(name))
-                        .bars(&[bar(all[slot], SLATE), bar(reached[slot], TEAL)]),
+                        .bars(&[bar(all[slot], SLATE), bar(reached[slot], LIME)]),
                 );
             }
             frame.render_widget(chart, inner);
@@ -392,7 +392,7 @@ impl Dash {
                 Constraint::Length(1),
             ])
             .areas(inner);
-            for (values, color, at) in [(&all, SLATE, top), (&reached, TEAL, bottom)] {
+            for (values, color, at) in [(&all, SLATE, top), (&reached, LIME, bottom)] {
                 let line = Sparkline::default()
                     .data(spread(values, at.width))
                     .max(peak)
@@ -440,8 +440,8 @@ impl Dash {
         let top = nice_max(slowest.max(100) as f64);
         let p50: Vec<(f64, f64)> = rows.iter().map(|r| (r.0, log(r.1))).collect();
         let p95: Vec<(f64, f64)> = rows.iter().map(|r| (r.0, log(r.2))).collect();
-        let block = keyed(title, &[("p50", TEAL), ("p95", VIOLET)], area.width);
-        let chart = Chart::new(vec![line_set(&p95, VIOLET), line_set(&p50, TEAL)])
+        let block = keyed(title, &[("p50", LIME), ("p95", VIOLET)], area.width);
+        let chart = Chart::new(vec![line_set(&p95, VIOLET), line_set(&p50, LIME)])
             .block(block)
             .legend_position(None)
             .x_axis(axis(
@@ -491,9 +491,9 @@ impl Dash {
             .enumerate()
             .map(|(rank, (&(_, n), name))| {
                 let color = if rank < 3 {
-                    TEAL
+                    LIME
                 } else {
-                    Color::Rgb(32, 145, 140)
+                    Color::Rgb(150, 166, 80)
                 };
                 Bar::default()
                     .value(n)
@@ -518,7 +518,7 @@ impl Dash {
         let mut lines = vec![];
         for (name, warns, text) in self.health() {
             let (color, state, style) = if warns {
-                (YELLOW, "warning", bold(YELLOW))
+                (PEACH, "warning", bold(PEACH))
             } else {
                 (GREEN, "fine", fg(GREEN))
             };

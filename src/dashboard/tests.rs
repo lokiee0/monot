@@ -627,9 +627,9 @@ fn the_calendar_colours_each_day_by_its_share() {
     let buffer = terminal.backend().buffer();
     // 20 Nov 2026 is the Friday of the third week, 3 Dec the Thursday of the first.
     let high = &buffer[(months[0] + 5 * 3, top + 3)];
-    assert_eq!((high.symbol(), high.bg), ("2", Color::Rgb(94, 234, 212)));
+    assert_eq!((high.symbol(), high.bg), ("2", Color::Rgb(230, 255, 117)));
     let today = &buffer[(months[1] + 4 * 3 + 1, top + 1)];
-    assert_eq!((today.symbol(), today.bg), ("3", Color::Rgb(15, 105, 98)));
+    assert_eq!((today.symbol(), today.bg), ("3", Color::Rgb(80, 92, 44)));
     assert!(
         today
             .modifier
@@ -1006,7 +1006,7 @@ fn a_warning_is_bold() {
     let buffer = terminal.backend().buffer();
     let bold: String = (0..120)
         .map(|x| &buffer[(x, row)])
-        .filter(|c| c.modifier.contains(Modifier::BOLD) && c.fg == ui::YELLOW)
+        .filter(|c| c.modifier.contains(Modifier::BOLD) && c.fg == ui::PEACH)
         .map(|c| c.symbol())
         .collect();
     assert_eq!(bold, "warning");
