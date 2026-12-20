@@ -105,7 +105,7 @@ Sequence: nav, hero, strip, `#how-it-works`, `#demo`, `#selective`, `#privacy`, 
 
 ## Motion
 
-The lime records of the week grow once, on load. State changes take 150 to 180ms, and a pressed button scales to 0.97. With `prefers-reduced-motion: reduce` nothing moves. Nothing waits for a scroll. Every hover rule sits inside `@media (hover: hover) and (pointer: fine)`.
+The lime records of the week grow once, on load. State changes take 150 to 200ms, and a pressed button scales to 0.97. With `prefers-reduced-motion: reduce` nothing moves. Nothing waits for a scroll. Every hover rule sits inside `@media (hover: hover) and (pointer: fine)`.
 
 ## Do's and don'ts
 
