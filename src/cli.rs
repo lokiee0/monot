@@ -179,7 +179,10 @@ pub fn suggestions(
         let name = if agents { "AGENTS.md" } else { "CLAUDE.md" };
         let file = repo.folder.join(name);
         let target = fs::canonicalize(&file).unwrap_or(file);
-        let mut doc = fs::read_to_string(&target).unwrap_or_default();
+        let mut doc = match fs::read_to_string(&target) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            read => read.map_err(|e| format!("cannot read {}: {e}", target.display()))?,
+        };
         if !doc.is_empty() && !doc.ends_with('\n') {
             doc.push('\n');
         }
@@ -472,6 +475,26 @@ mod tests {
             assert!(out.ends_with("/CLAUDE.md: Use tabs\n"), "{out}");
             fs::remove_dir_all(tmp).unwrap();
         }
+    }
+
+    #[test]
+    fn a_suggestion_never_replaces_a_file_that_cannot_be_read() {
+        let (tmp, home, folder) = world("agents-not-utf8");
+        let agents = folder.join("AGENTS.md");
+        let list = home.join("repos").join(ID).join("claude-md-suggestions.md");
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(&list, "- Use tabs (s1, 2026-12-01)\n").unwrap();
+        fs::write(&agents, b"# Caf\xe9 rules\n").unwrap();
+        let out = suggestions(&folder, &home, Some(("--apply", "1")));
+        assert_eq!(fs::read(&agents).unwrap(), b"# Caf\xe9 rules\n", "{out:?}");
+        let error = out.unwrap_err();
+        assert!(
+            error.contains("/AGENTS.md: ") && error.contains("UTF-8"),
+            "{error}"
+        );
+        assert!(!folder.join("CLAUDE.md").exists());
+        assert_eq!(suggestions(&folder, &home, None).unwrap(), "1. Use tabs\n");
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
