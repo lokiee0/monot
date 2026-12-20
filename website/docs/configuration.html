@@ -88,10 +88,10 @@ monot restore github.com/acme/exporter/export-format
 <span class="c"># put copy 2 back; the current text is kept, so you can undo this too</span>
 monot restore github.com/acme/exporter/export-format --to 2</code></pre></div>
 <h3 id="standing-rules">Standing rules</h3>
-<p>A rule for every session in a repo, such as a coding standard, goes to a suggestions list, not to memory. You choose what goes into the repo's CLAUDE.md. Run these in the repo:</p>
+<p>A rule for every session in a repo, such as a coding standard, goes to a suggestions list, not to memory. You choose what goes into the repo's CLAUDE.md, or into its AGENTS.md when it has no CLAUDE.md. Run these in the repo:</p>
 <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># list the suggestions, numbered</span>
 monot suggestions
-<span class="c"># add rule 2 to CLAUDE.md</span>
+<span class="c"># add rule 2 to CLAUDE.md or AGENTS.md</span>
 monot suggestions --apply 2
 <span class="c"># remove rule 3 without adding it</span>
 monot suggestions --drop 3</code></pre></div>

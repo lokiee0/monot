@@ -288,7 +288,7 @@ A failed extraction run that is the session's own fault: too long for the model,
 _Avoid_: error, retry
 
 **Suggestion**:
-A line that extraction proposes for a repo's CLAUDE.md, kept in a per-repo file until the user applies or drops it with `monot suggestions`. Applying appends the line to CLAUDE.md at the folder root. It is never a fact and never recalled.
+A line that extraction proposes for a repo's CLAUDE.md, kept in a per-repo file until the user applies or drops it with `monot suggestions`. Applying appends the line to CLAUDE.md at the folder root, or to an existing AGENTS.md there when the folder has neither CLAUDE.md nor .claude/CLAUDE.md. It is never a fact and never recalled.
 _Avoid_: rule (a rule lives in CLAUDE.md), tip, recommendation
 
 **Own tool call**:
