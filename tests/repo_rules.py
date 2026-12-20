@@ -132,6 +132,17 @@ class Code(unittest.TestCase):
             value = math.prod(map(float, re.sub(r"Duration::from_secs|[_()]", "", value).split("*")))
             self.assertIn(phrase % (value / unit), words(read("website/docs/%s.html" % page)), "%s of %s" % (name, path))
 
+    def test_constants_that_eval_copies_match_the_code(self):
+        number = lambda text: math.prod(map(float, text.replace("_", "").split("*")))
+        code = {}
+        for path in glob.glob("src/**/*.rs", recursive=True):
+            for name, value in re.findall(r"\bconst ([A-Z_]+): \w+ = ([\d_.* ]+);", read(path)):
+                code.setdefault(name, set()).add(number(value))
+        for path in glob.glob("eval/*.py"):
+            for name, value in re.findall(r"^([A-Z_]+) = ([\d_.* ]+?)(?:  #.*)?$", read(path), re.M):
+                if name in code:
+                    self.assertIn(number(value), code[name], "%s: %s is a copy of the constant in src/" % (path, name))
+
 
 class Text(unittest.TestCase):
     def test_nothing_private_is_tracked(self):
