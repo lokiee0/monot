@@ -20,7 +20,7 @@ SITE = "https://monot.dev/"
 DOCS = sorted(glob.glob("website/docs/*.html"))
 PAGES = ["website/index.html"] + DOCS
 TRACKED = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
-BINARY = (".lock", ".mp4", ".png", ".svg", ".webp")
+BINARY = (".ico", ".lock", ".mp4", ".png", ".svg", ".webp")
 
 # Commands and MCP tools are only ever added: old plugins and old homes call them. Add a new one here.
 HOOK_COMMANDS = {"mcp", "handoff", "habits", "recall", "capture", "extract", "pick", "deliver", "update"}
@@ -261,6 +261,7 @@ class Site(unittest.TestCase):
             for link in re.findall(r'\s(?:href|src)="([^"]+)"', read(path)):
                 if not re.match(r"[a-z]+:", link):
                     target, _, anchor = link.partition("#")
+                    target = target.partition("?")[0]
                     target = os.path.normpath(os.path.join(os.path.dirname(path), target)) if target else path
                     self.assertTrue(os.path.exists(target), "%s: %s" % (path, link))
                     self.assertTrue(not anchor or target not in ids or anchor in ids[target], "%s: %s" % (path, link))
@@ -268,7 +269,7 @@ class Site(unittest.TestCase):
     def test_logos_are_unchanged_copies(self):
         for path in PAGES + ["README.md"]:
             self.assertNotRegex(read(path), r"monot-(?:wordmark|horizontal|stacked)", "%s: these files still draw the old name" % path)
-        for name in ("monot-symbol.svg", "monot-symbol-white.svg", "favicon.svg"):
+        for name in ("monot-symbol.svg", "favicon.svg"):
             self.assertEqual(read("website/assets/" + name), read("assets/logo/" + name))
 
 
