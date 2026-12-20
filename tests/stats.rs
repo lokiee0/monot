@@ -1023,6 +1023,22 @@ fn a_transcript_read_that_fails_leaves_every_count_for_the_next_run() {
     }
 }
 
+/// The same for the uses file on its own: a final row needs no transcript, but its day's uses may still be uncounted.
+#[test]
+fn a_transcript_read_that_fails_leaves_the_uses_file_as_it_was() {
+    let h = Home::new("unread-uses");
+    let start = now_ms() - 4 * 86_400_000;
+    let day = &iso(start + 19_800_000)[..10];
+    h.log(&[used_injection(start, "A")]);
+    h.put(".monot/stats/daily.jsonl", format!("{}\n", json!({"day": day, "written_at": now_ms(), "versions": []})));
+    let uses = "{\"address\":\"app/m1\",\"delivered\":1,\"used\":1,\"sessions_used\":1,\"last_used\":null}\n";
+    h.put(".monot/uses.jsonl", uses);
+    fs::create_dir_all(h.path(".claude/projects/-w-app/A.jsonl")).unwrap();
+    h.job();
+    assert_eq!(uses_text(&h), uses);
+    assert!(!h.path(".monot/stats/uses-days.jsonl").exists());
+}
+
 /// A transcript of another user, as `sudo claude` leaves one, is left out and stops nothing.
 #[test]
 fn a_transcript_without_read_permission_is_left_out() {
