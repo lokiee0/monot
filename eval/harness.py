@@ -65,7 +65,8 @@ PICK_CAP = 10  # src/extract.rs PICK_CAP: the pick cap of an extract.toml with n
 # Spec Appendix A, rows 0 to 13, in the order of appendix-a.jsonl (A00 to A13).
 HAND = ["useful", "useful", "useful", "partly", "partly", "useful", "noise", "noise", "useful", "partly", "noise",
         "noise", "noise", "noise"]
-BINARY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "release", "monot")
+BINARY = os.environ.get("MONOT_BINARY") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                                       "target", "release", "monot")
 MCP_RECALL = "mcp__plugin_monot_monot__recall"
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{6}Z")
 DOC = re.compile(r"\.(?:md|txt|rst|org|adoc)$", re.I)

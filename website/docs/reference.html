@@ -87,10 +87,11 @@ rm -rf "${MONOT_HOME:-$HOME/.monot}"      <span class="c"># every fact, handoff 
 <ul><li>If the folder is a symlink, the command removes only the link. Delete the target folder too.</li><li>If you set <code>MONOT_HOME</code> only in <code>~/.claude/settings.json</code>, run <code>export MONOT_HOME=&lt;the same folder&gt;</code> first.</li><li>The command does not touch Claude Code's built-in memory. Monot never writes there.</li></ul>
 <p>If you resume an already-queued session with <code>MONOT=0</code>, another session's extraction worker can still send it, new turns included.</p>
 <h2 id="working-on-monot">Working on Monot</h2>
-<div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>cargo test                       <span class="c"># Runs the unit tests and the hook tests of the binary.</span>
-cargo build --release            <span class="c"># Builds target/release/monot, which the harness tests run.</span>
-python3 eval/test_harness.py     <span class="c"># Runs the tests of the eval harness itself.</span></code></pre></div>
-<p>Build the release binary before the harness tests, or they skip the tests that need it. <a href="https://github.com/rajnandan1/monot/blob/main/GLOSSARY.md">GLOSSARY.md</a> defines the words these docs use.</p>
+<div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>cargo test                         <span class="c"># Runs the unit tests and the hook tests of the binary.</span>
+cargo build --release              <span class="c"># Builds target/release/monot, which the eval tests run.</span>
+(cd eval &amp;&amp; python3 -m unittest)   <span class="c"># Runs the tests of the eval scripts.</span>
+python3 tests/repo_rules.py        <span class="c"># Checks the rules of the repo: names, docs, site and private text.</span></code></pre></div>
+<p>Build the release binary before the eval tests, or they skip the tests that need it. <a href="https://github.com/rajnandan1/monot/blob/main/GLOSSARY.md">GLOSSARY.md</a> defines the words these docs use.</p>
 <h2 id="sponsor">Sponsor</h2>
 <p>Support the work on Monot through <a href="https://github.com/sponsors/rajnandan1">GitHub Sponsors</a>.</p>
 <h2 id="license">License</h2>

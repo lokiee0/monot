@@ -49,7 +49,7 @@ def tables(toml):
 
 
 def own_rules(names_file=NAMES):
-    """Monot's own rules, not from gitleaks, as src/scan.rs builds them: gitleaks' generic-api-key rule takes only
+    r"""Monot's own rules, not from gitleaks, as src/scan.rs builds them: gitleaks' generic-api-key rule takes only
     values made of [\w.=-]. A value that starts with $ is a reference and stays."""
     with open(names_file, encoding="utf-8") as fh:
         names = "(?:%s)" % "|".join(n.strip().replace("_", "[_-]") for n in fh if n.strip())

@@ -13,8 +13,7 @@ import unittest
 from unittest import mock
 
 import habit_delivery as m
-
-BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "debug", "monot")
+from harness import BINARY as BIN
 
 
 def args(**kw):
@@ -109,8 +108,14 @@ class Report(Runs):
         self.assertIn("| A_trial |", out.getvalue())
 
 
-@unittest.skipUnless(os.path.exists(BIN), "needs cargo build")
+@unittest.skipUnless(os.path.exists(BIN), "needs cargo build --release")
 class Home(unittest.TestCase):
+    def setUp(self):
+        os.makedirs(os.path.join(m.PROJ_ROOT, "seed"), exist_ok=True)
+        claude = mock.patch("shutil.which", return_value="/usr/bin/true")  # write_home runs only monot
+        claude.start()
+        self.addCleanup(claude.stop)
+
     def test_padding_of_other_repos_is_indexed_and_check_homes_have_picks_off(self):
         base = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
