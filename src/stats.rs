@@ -5,13 +5,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
 
 const DAY_SECS: u64 = 24 * 60 * 60;
 /// A row written this long after its day ended is final (ticket 05).
 const FINAL_MS: u64 = 72 * 60 * 60 * 1000;
+/// The same for a day with a transcript that cannot be read. Claude Code deletes the day's other transcripts after 30 days by default.
+const UNREAD_FINAL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// The harness's `turn_of`: a transcript writes a prompt's line up to about 10 s after the hook runs.
 const NEAR_MS: i64 = 15_000;
 /// The harness's `OWN_TURN_MS` and `QUEUED_MS`: how near its hook a prompt's own line and a queued line land.
@@ -195,9 +197,9 @@ pub fn uses_file() -> PathBuf {
     crate::home().join("uses.jsonl")
 }
 
-/// The stats lock of the job and the `stats` tool, held until the file drops; None while another process holds it.
-/// A lock file that cannot be made is an error.
-pub fn lock() -> std::io::Result<Option<fs::File>> {
+/// The stats lock of the job, held until the file drops; None while another process holds it. A lock file that cannot be
+/// made is an error.
+fn lock() -> std::io::Result<Option<fs::File>> {
     fs::create_dir_all(dir())?;
     let file = fs::File::create(dir().join("lock"))?;
     match file.try_lock() {
@@ -229,9 +231,10 @@ fn attempt() -> crate::Result<()> {
     write_uses(&lines, &files)
 }
 
-type Read = (Vec<(String, Value)>, HashMap<String, PathBuf>);
+/// What the rows were counted from.
+type Read = (Vec<(String, Value)>, Transcripts);
 
-/// The rows, once in 24 hours; the caller holds `lock()`.
+/// Replaces the rows file in one write, once in 24 hours; the caller holds `lock()`.
 fn recompute_due() -> crate::Result<Option<Read>> {
     let path = dir().join("state.json");
     let mut state: State = fs::read_to_string(&path)
@@ -247,17 +250,17 @@ fn recompute_due() -> crate::Result<Option<Read>> {
     if let Err(e) = crate::history::prune(&crate::home(), &crate::user_home()) {
         crate::log(json!({"event": "error", "cmd": "history", "error": e.to_string()}));
     }
-    rebuild().map(Some)
+    let (rows, unread, read) = rebuild()?;
+    crate::write_atomic(&rows_file(), &rows)?;
+    if let Some(error) = unread {
+        crate::log(json!({"event": "error", "cmd": "stats", "error": error}));
+    }
+    Ok(Some(read))
 }
 
-/// Computes every open day's row and replaces the rows file in one write; the caller holds `lock()`. An open day has
-/// log lines and either no row or a row written less than 72 hours after the day ended.
-pub fn recompute() -> crate::Result<()> {
-    rebuild().map(drop)
-}
-
-/// `recompute`, returning the log lines and the transcripts it read.
-fn rebuild() -> crate::Result<Read> {
+/// The rows file's text with every open day counted again, and a line on the open days with a transcript that cannot be
+/// read. An open day has log lines and either no row or a row written before the day was final.
+fn rebuild() -> crate::Result<(Vec<u8>, Option<String>, Read)> {
     let now = crate::now_ms() as u64;
     // ken: whole-log read each run; an offset index when the read is measured over 1 s
     let log = read_or_empty(&crate::home().join("log").join("monot.jsonl"))?;
@@ -288,7 +291,7 @@ fn rebuild() -> crate::Result<Read> {
     let mut finals = HashSet::new();
     for day in open.keys() {
         if let Some(w) = written.get(*day)
-            && *w >= day_end_ms(day)? + FINAL_MS
+            && *w >= final_ms(day, false)?
         {
             finals.insert(*day);
         }
@@ -307,13 +310,18 @@ fn rebuild() -> crate::Result<Read> {
         })
         .collect();
     let files = transcripts();
-    check_transcripts(&lines, &mut fresh, &files);
+    let unread = check_transcripts(&lines, &mut fresh, &files);
     for (day, row) in fresh {
+        if unread.contains_key(day) && (final_ms(day, false)?..final_ms(day, true)?).contains(&now) {
+            continue;
+        }
         rows.insert(day.to_string(), serde_json::to_vec(&row)?);
     }
     let text: Vec<u8> = rows.into_values().flat_map(|mut l| { l.push(b'\n'); l }).collect();
-    crate::write_atomic(&rows_file(), &text)?;
-    Ok((lines, files))
+    let unread = unread.first_key_value().map(|(day, error)| {
+        format!("Cannot read a transcript of {} open days, the first {day}: {error}", unread.len())
+    });
+    Ok((text, unread, (lines, files)))
 }
 
 /// One memory's line in the uses file.
@@ -350,7 +358,7 @@ fn uses_days_file() -> PathBuf {
 /// The uses file from the whole log: each memory the gate injected or a pick delivered, how often the used signal said
 /// yes, in how many sessions, and the local day of the last yes. Every other kind of line, a push included, is left out.
 /// Only the job writes it, after it lets go of the stats lock, and then loads it into the index for demotion and the hot cache.
-fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> crate::Result<()> {
+fn write_uses(lines: &[(String, Value)], files: &Transcripts) -> crate::Result<()> {
     let mut finals: UsesByDay = String::from_utf8_lossy(&read_or_empty(&uses_days_file())?)
         .lines()
         .filter_map(|l| serde_json::from_str::<UsesDay>(l).ok())
@@ -373,9 +381,15 @@ fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> cr
             given.entry(e["session"].as_str().unwrap_or("")).or_default().push((day, e));
         }
     }
+    let mut unread: HashSet<&str> = HashSet::new();
     for (sid, items) in given {
-        let Some(data) = files.get(sid).and_then(|p| fs::read(p).ok()) else {
-            continue;
+        let data = match files.read(sid) {
+            Ok(Some(data)) => data,
+            Ok(None) => continue,
+            Err(_) => {
+                unread.extend(items.iter().map(|(day, _)| day));
+                continue;
+            }
         };
         let s = Session::new(&data);
         for (day, e) in items {
@@ -395,7 +409,7 @@ fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> cr
     let now = crate::now_ms() as u64;
     let mut ended = vec![];
     for day in open.keys() {
-        if day_end_ms(day)? + FINAL_MS <= now {
+        if final_ms(day, unread.contains(day.as_str()))? <= now {
             ended.push(day.clone());
         }
     }
@@ -434,10 +448,10 @@ fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> cr
     Ok(crate::index::Index::open(&crate::home())?.set_uses(&text)?)
 }
 
-/// When a local day ends, in ms since 1970.
-fn day_end_ms(day: &str) -> crate::Result<u64> {
+/// When a local day's counts are final, in ms since 1970; `unread` when one of its transcripts cannot be read.
+fn final_ms(day: &str, unread: bool) -> crate::Result<u64> {
     let end: i64 = sql("SELECT unixepoch(?1, '+1 day', 'utc')", day)?;
-    Ok(end as u64 * 1000)
+    Ok(end as u64 * 1000 + if unread { UNREAD_FINAL_MS } else { FINAL_MS })
 }
 
 /// One value from the SQLite the binary bundles, which knows the machine's local time (spec section 6.1).
@@ -452,7 +466,7 @@ fn sql<T: rusqlite::types::FromSql>(query: &str, v: impl rusqlite::ToSql) -> cra
 /// A missing file reads as empty; any other read error fails the run, so a final row is never overwritten unread.
 fn read_or_empty(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     match fs::read(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
         read => read,
     }
 }
@@ -588,7 +602,11 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
 
 /// The transcript numbers of the open days (spec section 5), one session's transcript at a time; the cache share and
 /// the split by model read each session with a line on an open day, by the turns that started on it.
-fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, files: &HashMap<String, PathBuf>) {
+fn check_transcripts<'a>(
+    lines: &'a [(String, Value)],
+    rows: &mut BTreeMap<&'a str, Row>,
+    files: &Transcripts,
+) -> BTreeMap<&'a str, String> {
     let mut recalls: HashMap<&str, Vec<&Value>> = HashMap::new();
     let picks = picks_of(lines);
     let mut checks: HashMap<&str, Vec<(&str, &Value)>> = HashMap::new();
@@ -621,9 +639,15 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
     let mut names = Names::default();
     let mut model_sessions: BTreeMap<(String, String), HashSet<&str>> = BTreeMap::new();
     let sids: std::collections::BTreeSet<&str> = checks.keys().chain(days_of.keys()).copied().collect();
+    let mut unread = BTreeMap::new();
     for sid in sids {
-        let Some(data) = files.get(sid).and_then(|p| fs::read(p).ok()) else {
-            continue;
+        let data = match files.read(sid) {
+            Ok(Some(data)) => data,
+            Ok(None) => continue,
+            Err(e) => {
+                unread.extend(days_of.get(sid).into_iter().flatten().map(|&day| (day, e.clone())));
+                continue;
+            }
         };
         let s = Session::new(&data);
         for (day, e) in checks.remove(sid).unwrap_or_default() {
@@ -717,6 +741,7 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
         let row = rows.get_mut(day.as_str()).expect("an open day of the session");
         row.models.entry(model).or_default().sessions = sessions.len();
     }
+    unread
 }
 
 /// The local day of a time in ms since 1970; None for 0, a turn without a timestamp.
@@ -815,21 +840,48 @@ fn strings(list: &Value) -> Vec<String> {
 
 /// `~/.claude/projects/*/<session>.jsonl` by session, listed once per run; of two, the later path as the harness's
 /// sorted glob keeps.
-fn transcripts() -> HashMap<String, PathBuf> {
-    let mut out: HashMap<String, PathBuf> = HashMap::new();
-    let projects = crate::user_home().join(".claude").join("projects");
-    for dir in fs::read_dir(projects).into_iter().flatten().flatten() {
-        for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+fn transcripts() -> Transcripts {
+    let (mut files, mut error): (HashMap<String, PathBuf>, _) = (HashMap::new(), None);
+    let mut list = |dir: PathBuf| match fs::read_dir(dir).and_then(|d| d.collect::<std::io::Result<Vec<_>>>()) {
+        Ok(entries) => entries,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => vec![],
+        Err(e) => {
+            error = Some(e.to_string());
+            vec![]
+        }
+    };
+    for dir in list(crate::user_home().join(".claude").join("projects")) {
+        for file in list(dir.path()) {
             let path = file.path();
             let Some(sid) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "jsonl")) else {
                 continue;
             };
-            if out.get(sid).is_none_or(|p| *p < path) {
-                out.insert(sid.to_string(), path.clone());
+            if files.get(sid).is_none_or(|p| *p < path) {
+                files.insert(sid.to_string(), path.clone());
             }
         }
     }
-    out
+    Transcripts { files, error }
+}
+
+/// The transcripts by session ID, and the error of a folder that could not be listed, where a missing one may be.
+struct Transcripts {
+    files: HashMap<String, PathBuf>,
+    error: Option<String>,
+}
+
+impl Transcripts {
+    /// None for a session without a transcript; an error when it may have one that cannot be read now.
+    fn read(&self, sid: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(path) = self.files.get(sid) else {
+            return self.error.clone().map_or(Ok(None), Err);
+        };
+        match fs::read(path) {
+            Ok(data) => Ok(Some(data)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
 }
 
 /// One session's turns, as `scan` and `load` of the harness see them.
@@ -1006,9 +1058,6 @@ fn candidates(e: &Value) -> HashSet<&str> {
         .collect()
 }
 
-/// The `stats` tool's first line says this when the job held the lock for the whole wait.
-const LOCKED_OUT: &str = "The stats job held the lock for 10 s, so today and the other open days were not recomputed.";
-
 const HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used typed_used pushes \
     right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
@@ -1036,21 +1085,17 @@ enum Cell {
     Text(String),
 }
 
-/// The `stats` tool's text (spec section 8.6): the file's line, the header, one line per row from `from` to `to`, and
-/// the totals line.
-pub fn table(from: &str, to: &str, locked_out: bool) -> crate::Result<String> {
-    let text = read_or_empty(&rows_file())?;
-    let rows: Vec<Value> = String::from_utf8_lossy(&text).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
-    let mut first = match rows.iter().filter_map(|r| r["written_at"].as_u64()).max() {
+/// The `stats` tool's text (spec section 8.6) of a rows file's bytes: the line on their age, the header, one line per row
+/// from `from` to `to`, and the totals line.
+fn table(from: &str, to: &str, rows: &[u8]) -> crate::Result<String> {
+    let rows: Vec<Value> = String::from_utf8_lossy(rows).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let first = match rows.iter().filter_map(|r| r["written_at"].as_u64()).max() {
         Some(ms) => {
             let local: String = sql("SELECT datetime(?1, 'unixepoch', 'localtime')", (ms / 1000) as i64)?;
-            format!("{}: the newest row was written at {local} local time.", rows_file().display())
+            format!("The newest row was counted at {local} local time. The stats job keeps the rows in {}.", rows_file().display())
         }
-        None => format!("{} has no rows yet.", rows_file().display()),
+        None => format!("No rows yet. The stats job keeps them in {}.", rows_file().display()),
     };
-    if locked_out {
-        first = format!("{first} {LOCKED_OUT}");
-    }
     let mut lines = vec![first, HEADER.to_string()];
     let mut total: Option<Vec<Option<Cell>>> = None;
     let window: Vec<&Value> = rows.iter().filter(|r| r["day"].as_str().is_some_and(|d| (from..=to).contains(&d))).collect();
@@ -1164,27 +1209,20 @@ fn memories() -> crate::Result<String> {
     Ok(out.join("\n"))
 }
 
-/// The text of the `stats` tool and of `monot stats`: the stats lock waited for up to 10 s, the open days recomputed,
-/// then the table, and with `memories` the memory lists after it.
+/// The text of the `stats` tool and of `monot stats`: the table with the open days counted again, and with `memories` the
+/// memory lists after it. It writes no row, so it needs no lock; when the count fails, it shows the rows of the last job.
 pub fn show(from: Option<&str>, to: Option<&str>, memories: bool) -> Result<String, String> {
     let (from, to) = range(from, to)?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut held = lock();
-    while matches!(held, Ok(None)) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-        held = lock();
-    }
-    let failed = match &held {
-        Ok(Some(_)) => recompute().err().map(|e| format!("The recompute failed: {e}")),
-        Ok(None) => None,
-        Err(e) => Some(format!("The stats lock failed: {e}")),
+    let (rows, note) = match rebuild() {
+        Ok((rows, unread, _)) => (rows, unread),
+        Err(e) => (read_or_empty(&rows_file()).map_err(|e| e.to_string())?, Some(format!("The recompute failed: {e}"))),
     };
-    let mut text = table(&from, &to, matches!(held, Ok(None))).map_err(|e| e.to_string())?;
+    let mut text = table(&from, &to, &rows).map_err(|e| e.to_string())?;
     if memories {
         text = format!("{text}\n{}", self::memories().map_err(|e| e.to_string())?);
     }
-    Ok(match failed {
-        Some(e) => format!("{e}\n{text}"),
+    Ok(match note {
+        Some(note) => format!("{note}\n{text}"),
         None => text,
     })
 }
