@@ -27,7 +27,7 @@ struct RememberParams {
     text: String,
     /// At most 150 characters: the fact itself, with its main identifier.
     description: String,
-    /// decision, preference, pointer, state or gotcha.
+    /// decision (what was decided and why), preference (how the user wants work done), pointer (where something lives: a repo-relative path plus a symbol name), state (the status or next step of a ticket, PR, branch or release; it expires after 14 days) or gotcha (surprising behavior and what triggers it).
     #[serde(rename = "type")]
     kind: String,
     /// `repo` for this repository, `global` for every repository.
@@ -193,7 +193,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete one of Monot's own memories by its address. Claude Code's memory files and handoff records are not deleted here."
+        description = "Delete one of Monot's own memories by its address. This cannot be undone: the memory's replaced copies are deleted too, so `monot restore` cannot bring it back. Claude Code's memory files and handoff records are not deleted here."
     )]
     fn forget(&self, Parameters(p): Parameters<ForgetParams>) -> Result<String, String> {
         let address = p.id.trim();
@@ -238,7 +238,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it, and the next extraction run rewrites it from the note. Use forget when the whole memory should go."
+        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go."
     )]
     fn flag(&self, Parameters(p): Parameters<FlagParams>) -> Result<String, String> {
         let address = p.address.trim();
