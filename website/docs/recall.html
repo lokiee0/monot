@@ -83,7 +83,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
 Monot: the user's standing habits. global/ ones apply in every repo; github.com/acme/exporter/ ones apply in this repo. Follow a habit when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.
 - global/small-commits: Keep each commit to one change
 - github.com/acme/exporter/export-dates: Name export files by date</code></pre></div>
-<details class="more"><summary>Details</summary><p>The list has no length limit. Past 10,000 characters, Claude Code saves it to a file and shows Claude the path and a preview. A flagged preference is left out until the flag clears.</p></details>
+<details class="more"><summary>Details</summary><p>Global habits come first, newest change first in each group. Past 9,900 characters, a last line counts the habits left out. A flagged preference is left out until the flag clears.</p></details>
 <h2 id="demotion">Demotion</h2>
 <p>Off by default. When on, the gate drops a memory that Monot gave 5 or more times and Claude never used. The identifier rule still lets it through.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>

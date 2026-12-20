@@ -153,9 +153,17 @@ fn handoff() -> Result<()> {
     Ok(())
 }
 
-/// SessionStart: the habit list, one line per preference the session may use, on startup, clear and compact. On
-/// resume and fork the context still holds the earlier list.
-// ken: no line cap; past the 10,000-char hook cap Claude Code saves the list to a file and Claude greps it. Cap when the live check shows misses.
+/// Stays under Claude Code's 10,000-character hook cap.
+const HABIT_LIST_MAX_CHARS: usize = 9_900;
+
+/// The full time of the last change, from `updated` or else `source`, as `index::date_of` reads them.
+fn changed_at(c: &index::Candidate) -> &str {
+    let stamp = if c.updated.is_empty() { &c.source } else { &c.updated };
+    stamp.split_whitespace().nth(1).unwrap_or("")
+}
+
+/// SessionStart: the habit list on startup, clear and compact: global preferences first, then the repo's, each group
+/// newest change first, cut to fit the hook cap. On resume and fork the context still holds the earlier list.
 fn habits() -> Result<()> {
     let input = read_input()?;
     let sid = session_id(&input)?;
@@ -175,17 +183,31 @@ fn habits() -> Result<()> {
     if list.is_empty() {
         return Ok(());
     }
-    list.sort_by_key(|c| (!c.address.starts_with("global/"), c.address.clone()));
+    list.sort_by_key(|c| (!c.address.starts_with("global/"), std::cmp::Reverse(changed_at(c).to_string()), c.address.clone()));
     let here = own.map_or(String::new(), |o| format!("; {o} ones apply in this repo"));
     let lines: Vec<String> = list.iter().map(|c| format!("- {}: {}", c.address, c.description)).collect();
-    let text = format!(
-        "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
-         For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.\n{}",
-        lines.join("\n")
-    );
-    let global = list.iter().filter(|c| c.address.starts_with("global/")).count();
-    log(json!({"event": "habits", "session": sid, "lines": list.len(), "global": global, "repo": list.len() - global,
-               "chars": text.chars().count()}));
+    let text_of = |shown: usize| {
+        let head = format!(
+            "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
+             For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.\n{}",
+            lines[..shown].join("\n")
+        );
+        match lines.len() - shown {
+            0 => head,
+            left => format!("{head}\n{left} more habits did not fit, the ones changed longest ago in their group. To look for one, call mcp__plugin_monot_monot__recall with words of the task as `query`."),
+        }
+    };
+    let mut shown = lines.len();
+    if text_of(shown).chars().count() > HABIT_LIST_MAX_CHARS {
+        shown = 0;
+        while shown < lines.len() && text_of(shown + 1).chars().count() <= HABIT_LIST_MAX_CHARS {
+            shown += 1;
+        }
+    }
+    let text = text_of(shown);
+    let global = list[..shown].iter().filter(|c| c.address.starts_with("global/")).count();
+    log(json!({"event": "habits", "session": sid, "lines": shown, "global": global, "repo": shown - global,
+               "chars": text.chars().count(), "left_out": lines.len() - shown}));
     println!("{}", json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
     Ok(())
 }

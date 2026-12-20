@@ -3968,6 +3968,49 @@ fn the_habit_list_holds_global_preferences_then_the_repos_own_on_startup_clear_a
 }
 
 #[test]
+fn the_habit_list_stays_under_the_hook_cap_with_the_newest_repo_habits_first() {
+    let w = World::new("habit-cap");
+    let home = w.home.join(".monot");
+    let (global, repo) = (home.join("global"), home.join("repos").join(APP));
+    w.memory(&global, "small-commits", "preference", OLD, "Keep commits small", "The user wants small commits.");
+    w.memory(&global, "answer-first", "preference", OLD, "Put the answer first", "Replies start with the answer.");
+    for i in 0..100 {
+        let (month, day) = (1 + i / 28, 1 + i % 28);
+        w.memory(
+            &repo,
+            &format!("habit-{i:03}"),
+            "preference",
+            &format!("source: E0 2026-{month:02}-{day:02}T00:00:00.000Z\n"),
+            &format!("Habit {i:03} for this repo, written out in full so that the list grows past the hook cap"),
+            &format!("Habit {i:03} body."),
+        );
+    }
+
+    w.memory(&repo, "habit-zzz", "preference", "source: E0 2026-04-16T09:00:00.000Z\n", "Habit zzz changed later that day", "Habit zzz body.");
+    w.memory(&repo, "habit-aaa", "preference", "source: E0 2026-04-16T08:00:00.000Z\n", "Habit aaa changed earlier that day", "Habit aaa body.");
+
+    let text = habit_list(&w, "S", "startup").unwrap();
+    let logged = log_of(&w, "habits");
+    let left = logged[0]["left_out"].as_u64().unwrap() as usize;
+    let shown: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
+    let last = text.lines().last().unwrap();
+    assert!(text.chars().count() <= 9_900, "{}", text.chars().count());
+    assert!(
+        shown[0].starts_with("- global/answer-first:") && shown[1].starts_with("- global/small-commits:"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("- {APP}/habit-099: ")), "the newest repo line is in");
+    assert!(!text.contains(&format!("- {APP}/habit-000: ")), "the oldest repo line is out");
+    assert!(left > 0 && last.starts_with(&format!("{left} more habits did not fit")), "{last}");
+    assert!(
+        text.find(&format!("- {APP}/habit-zzz: ")) < text.find(&format!("- {APP}/habit-aaa: ")),
+        "the later change of the same day comes first"
+    );
+    assert_eq!(shown.len() + left, 104, "shown plus left out is the total");
+    assert_eq!(logged[0]["lines"], json!(shown.len()), "{}", logged[0]);
+}
+
+#[test]
 fn extraction_writes_a_global_preference_to_global_and_dedupe_replaces_but_never_reconciles_a_global_memory() {
     let w = World::new("global-habits");
     w.branch("feat/x");
