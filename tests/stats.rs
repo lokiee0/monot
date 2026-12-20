@@ -71,15 +71,6 @@ impl Home {
         assert!(status.success());
     }
 
-    /// The job while nobody can read the file or folder at `rel`.
-    fn job_without(&self, rel: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        let allow = |mode| fs::set_permissions(self.path(rel), fs::Permissions::from_mode(mode)).unwrap();
-        allow(0o000);
-        self.job();
-        allow(0o755);
-    }
-
     /// Lets the next job run inside the 24 hours.
     fn again(&self) {
         let _ = fs::remove_file(self.path(".monot/stats/state.json"));
@@ -980,48 +971,71 @@ fn a_final_row_stays_when_its_days_transcript_changes() {
     assert_eq!(h.text(), before);
 }
 
-/// A transcript that may exist but cannot be read keeps its day's old row, and the next run counts the day.
+/// A read error that may pass changes no count, so a day does not become final without its transcript.
 #[test]
-fn a_day_with_an_unreadable_transcript_is_counted_again() {
-    for (name, blocked) in [
-        ("file", ".claude/projects/-w-app/A.jsonl"),
-        ("folder", ".claude/projects/-w-app"),
-        ("projects", ".claude/projects"),
-    ] {
+fn a_transcript_read_that_fails_leaves_every_count_for_the_next_run() {
+    for name in ["file", "folder"] {
         let h = Home::new(&format!("unread-{name}"));
         let start = now_ms() - 4 * 86_400_000;
         let day = &iso(start + 19_800_000)[..10];
         h.log(&[used_injection(start, "A")]);
-        h.transcript("A", &used_turn(start));
-        let old = format!("{}\n", json!({"day": day, "written_at": start, "versions": [], "prompts": 99}));
-        h.put(".monot/stats/daily.jsonl", &old);
         h.put(".claude/projects/a-stray-file", "");
-        h.job_without(blocked);
-        assert_eq!(h.text(), old, "{name}");
+        h.transcript("A", &used_turn(start));
+        let row = format!("{}\n", json!({"day": day, "written_at": start, "versions": [], "prompts": 99}));
+        h.put(".monot/stats/daily.jsonl", &row);
+        let uses = "{\"address\":\"app/m1\",\"delivered\":9,\"used\":9,\"sessions_used\":9,\"last_used\":null}\n";
+        h.put(".monot/uses.jsonl", uses);
+
+        let (file, aside) = (h.path(".claude/projects/-w-app/A.jsonl"), h.path("aside"));
+        let folder = h.path(".claude/projects/-loop");
+        let broken = match name {
+            "file" => {
+                fs::rename(&file, &aside).unwrap();
+                fs::create_dir(&file).unwrap();
+                &file
+            }
+            _ => {
+                std::os::unix::fs::symlink(&folder, &folder).unwrap();
+                &folder
+            }
+        };
+        h.job();
+        assert_eq!((h.text(), uses_text(&h)), (row, uses.to_string()), "{name}");
         assert!(!h.path(".monot/stats/uses-days.jsonl").exists(), "{name}");
         let log = fs::read_to_string(h.path(".monot/log/monot.jsonl")).unwrap();
         let error: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
         assert_eq!((&error["event"], &error["cmd"]), (&json!("error"), &json!("stats")), "{name}");
-        let said = error["error"].as_str().unwrap();
-        assert!(said.contains(day) && said.contains("ermission denied"), "{name}: {said}");
+        assert!(error["error"].as_str().unwrap().starts_with(&format!("{}: ", broken.display())), "{name}: {error}");
+        assert!(h.stats_text(json!({})).starts_with(&format!("The recompute failed: {}: ", broken.display())), "{name}");
+
+        match name {
+            "file" => {
+                fs::remove_dir(&file).unwrap();
+                fs::rename(&aside, &file).unwrap();
+            }
+            _ => fs::remove_file(&folder).unwrap(),
+        }
         h.again();
         h.job();
         assert_eq!(h.row(day)["used_signal"], json!({"yes": 1, "judged": 1}), "{name}");
-        assert!(fs::read_to_string(h.path(".monot/stats/uses-days.jsonl")).unwrap().contains(r#""used":1"#), "{name}");
+        assert!(uses_text(&h).contains(r#""delivered":1,"used":1,"#), "{name}");
+        assert!(h.path(".monot/stats/uses-days.jsonl").exists(), "{name}");
     }
 }
 
-/// From 7 days after its day ended, an unreadable transcript no longer holds the day back.
+/// A transcript of another user, as `sudo claude` leaves one, is left out and stops nothing.
 #[test]
-fn a_transcript_that_stays_unreadable_does_not_keep_its_day_open() {
-    let h = Home::new("unread-for-good");
-    let start = now_ms() - 8 * 86_400_000;
+fn a_transcript_without_read_permission_is_left_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new("not-permitted");
+    let start = now_ms() - 4 * 86_400_000;
     h.log(&[used_injection(start, "A"), used_injection(start, "B")]);
     h.transcript("A", &used_turn(start));
     h.transcript("B", &used_turn(start));
-    h.job_without(".claude/projects/-w-app/A.jsonl");
+    fs::set_permissions(h.path(".claude/projects/-w-app/A.jsonl"), fs::Permissions::from_mode(0o000)).unwrap();
+    h.job();
     assert_eq!(h.rows()[0]["used_signal"], json!({"yes": 1, "judged": 1}));
-    assert!(fs::read_to_string(h.path(".monot/stats/uses-days.jsonl")).unwrap().contains(r#""used":1"#));
+    assert!(uses_text(&h).contains(r#""delivered":2,"used":1,"#), "{}", uses_text(&h));
 }
 
 /// Spec test 9, the job's half: a second job within 24 hours of `attempted_at` changes nothing.
