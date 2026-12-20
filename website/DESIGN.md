@@ -53,7 +53,7 @@ The layout follows https://unkey.dev, the colours https://brainsave.ai and the t
 
 - `index.html` is the landing page. `docs/*.html` are the docs pages. `style.css` and `site.js` serve every page.
 - The docs pages are the full reference, and you edit them by hand. Every page holds its own copy of the nav, the list of pages and the footer, so a change to one of them goes into all 13 files. Extra headings give each page its "On this page" list. The README is a short front page that links to them.
-- `assets/` holds copies of `monot-symbol.svg`, `monot-symbol-white.svg` and `favicon.svg`. The symbol is black on a lime square, and on a black bar it is white with no square. The wordmark, horizontal and stacked files in `assets/logo/` draw the name OpenRecall, the project's earlier name, so the site sets "monot" as live text beside the symbol.
+- `assets/` holds copies of `monot-symbol.svg` and `favicon.svg`. The symbol is always black on a lime square. Browsers keep a tab icon for days, so when `favicon.svg` changes, raise the number in `favicon.svg?v=2` on every page. `favicon.ico` is the same icon for browsers that do not read an SVG icon. The wordmark, horizontal and stacked files in `assets/logo/` draw the name OpenRecall, the project's earlier name, so the site sets "monot" as live text beside the symbol.
 - Every page loads gtag.js (Google Analytics, measurement ID G-XY8P7ZVPV5) from www.googletagmanager.com.
 
 ## Colour
