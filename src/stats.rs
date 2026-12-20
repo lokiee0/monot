@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
 
 const DAY_SECS: u64 = 24 * 60 * 60;
 /// A row written this long after its day ended is final (ticket 05).
@@ -195,9 +195,9 @@ pub fn uses_file() -> PathBuf {
     crate::home().join("uses.jsonl")
 }
 
-/// The stats lock of the job and the `stats` tool, held until the file drops; None while another process holds it.
-/// A lock file that cannot be made is an error.
-pub fn lock() -> std::io::Result<Option<fs::File>> {
+/// The stats lock of the job, held until the file drops; None while another process holds it. A lock file that cannot be
+/// made is an error.
+fn lock() -> std::io::Result<Option<fs::File>> {
     fs::create_dir_all(dir())?;
     let file = fs::File::create(dir().join("lock"))?;
     match file.try_lock() {
@@ -229,9 +229,10 @@ fn attempt() -> crate::Result<()> {
     write_uses(&lines, &files)
 }
 
+/// What the rows were counted from.
 type Read = (Vec<(String, Value)>, HashMap<String, PathBuf>);
 
-/// The rows, once in 24 hours; the caller holds `lock()`.
+/// Replaces the rows file in one write, once in 24 hours; the caller holds `lock()`.
 fn recompute_due() -> crate::Result<Option<Read>> {
     let path = dir().join("state.json");
     let mut state: State = fs::read_to_string(&path)
@@ -247,17 +248,14 @@ fn recompute_due() -> crate::Result<Option<Read>> {
     if let Err(e) = crate::history::prune(&crate::home(), &crate::user_home()) {
         crate::log(json!({"event": "error", "cmd": "history", "error": e.to_string()}));
     }
-    rebuild().map(Some)
+    let (rows, read) = rebuild()?;
+    crate::write_atomic(&rows_file(), &rows)?;
+    Ok(Some(read))
 }
 
-/// Computes every open day's row and replaces the rows file in one write; the caller holds `lock()`. An open day has
-/// log lines and either no row or a row written less than 72 hours after the day ended.
-pub fn recompute() -> crate::Result<()> {
-    rebuild().map(drop)
-}
-
-/// `recompute`, returning the log lines and the transcripts it read.
-fn rebuild() -> crate::Result<Read> {
+/// The rows file's text with every open day counted again. An open day has log lines and either no row or a row written
+/// less than 72 hours after the day ended.
+fn rebuild() -> crate::Result<(Vec<u8>, Read)> {
     let now = crate::now_ms() as u64;
     // ken: whole-log read each run; an offset index when the read is measured over 1 s
     let log = read_or_empty(&crate::home().join("log").join("monot.jsonl"))?;
@@ -306,14 +304,13 @@ fn rebuild() -> crate::Result<Read> {
             (*day, row)
         })
         .collect();
-    let files = transcripts();
-    check_transcripts(&lines, &mut fresh, &files);
+    let files = transcripts()?;
+    check_transcripts(&lines, &mut fresh, &files)?;
     for (day, row) in fresh {
         rows.insert(day.to_string(), serde_json::to_vec(&row)?);
     }
     let text: Vec<u8> = rows.into_values().flat_map(|mut l| { l.push(b'\n'); l }).collect();
-    crate::write_atomic(&rows_file(), &text)?;
-    Ok((lines, files))
+    Ok((text, (lines, files)))
 }
 
 /// One memory's line in the uses file.
@@ -374,7 +371,7 @@ fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> cr
         }
     }
     for (sid, items) in given {
-        let Some(data) = files.get(sid).and_then(|p| fs::read(p).ok()) else {
+        let Some(data) = transcript(files, sid)? else {
             continue;
         };
         let s = Session::new(&data);
@@ -450,9 +447,9 @@ fn sql<T: rusqlite::types::FromSql>(query: &str, v: impl rusqlite::ToSql) -> cra
 }
 
 /// A missing file reads as empty; any other read error fails the run, so a final row is never overwritten unread.
-fn read_or_empty(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+fn read_or_empty(path: &Path) -> std::io::Result<Vec<u8>> {
     match fs::read(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
         read => read,
     }
 }
@@ -588,7 +585,11 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
 
 /// The transcript numbers of the open days (spec section 5), one session's transcript at a time; the cache share and
 /// the split by model read each session with a line on an open day, by the turns that started on it.
-fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, files: &HashMap<String, PathBuf>) {
+fn check_transcripts(
+    lines: &[(String, Value)],
+    rows: &mut BTreeMap<&str, Row>,
+    files: &HashMap<String, PathBuf>,
+) -> crate::Result<()> {
     let mut recalls: HashMap<&str, Vec<&Value>> = HashMap::new();
     let picks = picks_of(lines);
     let mut checks: HashMap<&str, Vec<(&str, &Value)>> = HashMap::new();
@@ -622,7 +623,7 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
     let mut model_sessions: BTreeMap<(String, String), HashSet<&str>> = BTreeMap::new();
     let sids: std::collections::BTreeSet<&str> = checks.keys().chain(days_of.keys()).copied().collect();
     for sid in sids {
-        let Some(data) = files.get(sid).and_then(|p| fs::read(p).ok()) else {
+        let Some(data) = transcript(files, sid)? else {
             continue;
         };
         let s = Session::new(&data);
@@ -717,6 +718,7 @@ fn check_transcripts(lines: &[(String, Value)], rows: &mut BTreeMap<&str, Row>, 
         let row = rows.get_mut(day.as_str()).expect("an open day of the session");
         row.models.entry(model).or_default().sessions = sessions.len();
     }
+    Ok(())
 }
 
 /// The local day of a time in ms since 1970; None for 0, a turn without a timestamp.
@@ -815,11 +817,14 @@ fn strings(list: &Value) -> Vec<String> {
 
 /// `~/.claude/projects/*/<session>.jsonl` by session, listed once per run; of two, the later path as the harness's
 /// sorted glob keeps.
-fn transcripts() -> HashMap<String, PathBuf> {
+fn transcripts() -> crate::Result<HashMap<String, PathBuf>> {
+    let list = |dir: &Path| {
+        let entries = fs::read_dir(dir).and_then(|d| d.collect::<std::io::Result<Vec<_>>>());
+        crate::Result::Ok(if_there(dir, entries)?.unwrap_or_default())
+    };
     let mut out: HashMap<String, PathBuf> = HashMap::new();
-    let projects = crate::user_home().join(".claude").join("projects");
-    for dir in fs::read_dir(projects).into_iter().flatten().flatten() {
-        for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+    for dir in list(&crate::user_home().join(".claude").join("projects"))? {
+        for file in list(&dir.path())? {
             let path = file.path();
             let Some(sid) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "jsonl")) else {
                 continue;
@@ -829,7 +834,21 @@ fn transcripts() -> HashMap<String, PathBuf> {
             }
         }
     }
-    out
+    Ok(out)
+}
+
+fn transcript(files: &HashMap<String, PathBuf>, sid: &str) -> crate::Result<Option<Vec<u8>>> {
+    files.get(sid).map_or(Ok(None), |p| if_there(p, fs::read(p)))
+}
+
+/// None for a path that is gone or that Monot may not read. Any other error may pass, so it fails the run: counts without
+/// that transcript could become final.
+fn if_there<T>(path: &Path, read: std::io::Result<T>) -> crate::Result<Option<T>> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied) => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display()).into()),
+    }
 }
 
 /// One session's turns, as `scan` and `load` of the harness see them.
@@ -1006,9 +1025,6 @@ fn candidates(e: &Value) -> HashSet<&str> {
         .collect()
 }
 
-/// The `stats` tool's first line says this when the job held the lock for the whole wait.
-const LOCKED_OUT: &str = "The stats job held the lock for 10 s, so today and the other open days were not recomputed.";
-
 const HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used typed_used pushes \
     right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
@@ -1036,21 +1052,17 @@ enum Cell {
     Text(String),
 }
 
-/// The `stats` tool's text (spec section 8.6): the file's line, the header, one line per row from `from` to `to`, and
-/// the totals line.
-pub fn table(from: &str, to: &str, locked_out: bool) -> crate::Result<String> {
-    let text = read_or_empty(&rows_file())?;
-    let rows: Vec<Value> = String::from_utf8_lossy(&text).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
-    let mut first = match rows.iter().filter_map(|r| r["written_at"].as_u64()).max() {
+/// The `stats` tool's text (spec section 8.6) of a rows file's bytes: the line on their age, the header, one line per row
+/// from `from` to `to`, and the totals line.
+fn table(from: &str, to: &str, rows: &[u8]) -> crate::Result<String> {
+    let rows: Vec<Value> = String::from_utf8_lossy(rows).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let first = match rows.iter().filter_map(|r| r["written_at"].as_u64()).max() {
         Some(ms) => {
             let local: String = sql("SELECT datetime(?1, 'unixepoch', 'localtime')", (ms / 1000) as i64)?;
-            format!("{}: the newest row was written at {local} local time.", rows_file().display())
+            format!("The newest row was counted at {local} local time. The stats job keeps the rows in {}.", rows_file().display())
         }
-        None => format!("{} has no rows yet.", rows_file().display()),
+        None => format!("No rows yet. The stats job keeps them in {}.", rows_file().display()),
     };
-    if locked_out {
-        first = format!("{first} {LOCKED_OUT}");
-    }
     let mut lines = vec![first, HEADER.to_string()];
     let mut total: Option<Vec<Option<Cell>>> = None;
     let window: Vec<&Value> = rows.iter().filter(|r| r["day"].as_str().is_some_and(|d| (from..=to).contains(&d))).collect();
@@ -1164,22 +1176,15 @@ fn memories() -> crate::Result<String> {
     Ok(out.join("\n"))
 }
 
-/// The text of the `stats` tool and of `monot stats`: the stats lock waited for up to 10 s, the open days recomputed,
-/// then the table, and with `memories` the memory lists after it.
+/// The text of the `stats` tool and of `monot stats`: the table with the open days counted again, and with `memories` the
+/// memory lists after it. It writes no row, so it needs no lock; when the count fails, it shows the rows of the last job.
 pub fn show(from: Option<&str>, to: Option<&str>, memories: bool) -> Result<String, String> {
     let (from, to) = range(from, to)?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut held = lock();
-    while matches!(held, Ok(None)) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-        held = lock();
-    }
-    let failed = match &held {
-        Ok(Some(_)) => recompute().err().map(|e| format!("The recompute failed: {e}")),
-        Ok(None) => None,
-        Err(e) => Some(format!("The stats lock failed: {e}")),
+    let (rows, failed) = match rebuild() {
+        Ok((rows, _)) => (rows, None),
+        Err(e) => (read_or_empty(&rows_file()).map_err(|e| e.to_string())?, Some(format!("The recompute failed: {e}"))),
     };
-    let mut text = table(&from, &to, matches!(held, Ok(None))).map_err(|e| e.to_string())?;
+    let mut text = table(&from, &to, &rows).map_err(|e| e.to_string())?;
     if memories {
         text = format!("{text}\n{}", self::memories().map_err(|e| e.to_string())?);
     }

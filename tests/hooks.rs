@@ -1271,6 +1271,18 @@ impl Mcp {
 }
 
 #[test]
+fn mcp_tools_say_whether_they_only_read() {
+    let w = World::new("mcp-hints");
+    let mut m = Mcp::start(&w);
+    let tools = m.call("tools/list", json!({}));
+    let hints: Value = tools["result"]["tools"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap(), t["annotations"].clone())).collect();
+    let reads = json!({"readOnlyHint": true, "openWorldHint": false});
+    let adds = json!({"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false});
+    let deletes = json!({"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false});
+    assert_eq!(hints, json!({"recall": reads, "history": reads, "stats": reads, "remember": adds, "flag": adds, "forget": deletes}));
+}
+
+#[test]
 fn mcp_tools_remember_recall_and_forget() {
     let w = World::new("mcp");
     w.branch("feat/x");
@@ -1548,7 +1560,7 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
     let range = json!({"from": "2026-01-09", "to": "2026-01-10"});
     let (text, err) = m.tool("stats", range.clone());
     let table = format!(
-        "{}: the newest row was written at 2026-01-16 05:30:00 local time.\n{STATS_HEADER}\n\
+        "The newest row was counted at 2026-01-16 05:30:00 local time. The stats job keeps the rows in {}.\n{STATS_HEADER}\n\
          2026-01-09 0.8.0,0.9.0 3 12 4 2/4 - 1 - - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
          2026-01-10 0.9.0 2 10 3 1/3 1/3 2 1/2 - 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
          total - - 22 7 3/7 - 3 - - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
@@ -1597,72 +1609,31 @@ fn stats_world(name: &str, back: &[u64]) -> World {
     w
 }
 
-fn stats_lock(w: &World) -> fs::File {
-    let lock = fs::File::create(w.home.join(".monot/stats/lock")).unwrap();
-    lock.try_lock().unwrap();
-    lock
-}
-
 /// The prompts column of a table line.
 fn prompts(line: &str) -> &str {
     line.split(' ').nth(3).unwrap()
 }
 
-/// Spec tests 9 and 10, the tool's half: inside the job's 24 hours, the tool waits for the lock, then recomputes the
-/// open days. Without `from` and `to` it shows the 7 days up to today.
+/// Inside the job's 24 hours and while a job holds the lock, the tool counts the open days at once and writes no row.
+/// Without `from` and `to` it shows the 7 days up to today.
 #[test]
-fn the_stats_tool_waits_for_the_lock_then_recomputes_the_open_days() {
-    let w = stats_world("stats-wait", &[7, 6]);
+fn the_stats_tool_counts_the_open_days_without_the_lock_or_a_write() {
+    let w = stats_world("stats-open", &[7, 6]);
+    let rows = w.home.join(".monot/stats/daily.jsonl");
+    let before = fs::read(&rows).unwrap();
     let mut m = Mcp::start(&w);
-    let lock = stats_lock(&w);
-    let started = Instant::now();
-    let freed = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(1));
-        drop(lock);
-    });
-    let (text, err) = m.tool("stats", json!({}));
-    let waited = started.elapsed();
-    freed.join().unwrap();
-    assert!(waited >= Duration::from_millis(900) && waited < Duration::from_secs(10), "{waited:?}");
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(!err && !lines[0].contains("lock"), "{text}");
-    assert_eq!(lines.len(), 10, "6 days back is in the range, 7 days back is not, then 5 summary lines: {text}");
-    assert_eq!((prompts(lines[3]), prompts(lines[4])), ("2", "3"), "{text}");
-    m.close();
-}
-
-/// Spec test 10, the tool's half: while the job keeps the lock, the tool shows the old rows after 10 s and says so.
-#[test]
-fn the_stats_tool_shows_the_old_rows_when_the_lock_stays_held() {
-    let w = stats_world("stats-locked", &[]);
-    let mut m = Mcp::start(&w);
-    let lock = stats_lock(&w);
+    let lock = fs::File::create(w.home.join(".monot/stats/lock")).unwrap();
+    lock.try_lock().unwrap();
     let started = Instant::now();
     let (text, err) = m.tool("stats", json!({}));
     let waited = started.elapsed();
     drop(lock);
-    assert!(waited >= Duration::from_secs(10) && waited < Duration::from_secs(12), "{waited:?}");
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(!err && lines[0].ends_with(" local time. The stats job held the lock for 10 s, so today and the other open days were not recomputed."), "{text}");
-    assert_eq!(prompts(lines[2]), "1", "the old row: {text}");
-    m.close();
-}
-
-/// Spec sections 7.7 and 8.5: a lock file the tool cannot make is an error, returned at once before the old rows.
-#[test]
-fn the_stats_tool_returns_a_lock_file_error_at_once_then_the_old_rows() {
-    let w = stats_world("stats-lock-failed", &[]);
-    let lock = w.home.join(".monot/stats/lock");
-    fs::remove_file(&lock).unwrap();
-    fs::create_dir(&lock).unwrap();
-    let mut m = Mcp::start(&w);
-    let started = Instant::now();
-    let (text, err) = m.tool("stats", json!({}));
-    let waited = started.elapsed();
-    let lines: Vec<&str> = text.lines().collect();
     assert!(waited < Duration::from_secs(2), "{waited:?}");
-    assert!(!err && lines[0].starts_with("The stats lock failed: ") && lines[1].ends_with(" local time."), "{text}");
-    assert_eq!(prompts(lines[3]), "1", "the old row: {text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(!err, "{text}");
+    assert_eq!(lines.len(), 10, "6 days back is in the range, 7 days back is not, then 5 summary lines: {text}");
+    assert_eq!((prompts(lines[3]), prompts(lines[4])), ("2", "3"), "{text}");
+    assert_eq!(fs::read(&rows).unwrap(), before);
     m.close();
 }
 

@@ -135,6 +135,12 @@ fn ms(iso: &str) -> u64 {
     ((days * 86400 + n(11..13) * 3600 + n(14..16) * 60 + n(17..19)) * 1000 + frac) as u64
 }
 
+fn iso(ms: u64) -> String {
+    let t = time::OffsetDateTime::from_unix_timestamp((ms / 1000) as i64).unwrap();
+    let (month, day) = (u8::from(t.month()), t.day());
+    format!("{}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", t.year(), t.hour(), t.minute(), t.second())
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
@@ -162,6 +168,15 @@ fn recall_at(start: u64, sid: &str, took: u64, extra: Value) -> Value {
 /// The fields of a gate injection of `address` on a prompt with this text.
 fn injected(prompt: &str, address: &str, extra: Value) -> Value {
     with(json!({"prompt_hash": fnv(prompt), "candidates": [{"address": address}], "injected": [address]}), extra)
+}
+
+/// A gate injection on a prompt at `start`, and the transcript of a turn that uses it.
+fn used_injection(start: u64, sid: &str) -> Value {
+    recall_at(start, sid, 30, injected("go", "app/m1", json!({"identifiers": {"app/m1": ["KEY-42"]}})))
+}
+
+fn used_turn(start: u64) -> [Value; 2] {
+    [user(&iso(start + 1000), "go", json!({})), said(&iso(start + 5000), "KEY-42 it is")]
 }
 
 fn fnv(text: &str) -> String {
@@ -293,6 +308,7 @@ fn an_extract_lines_reconciles_count_in_the_row_and_in_the_stats_text() {
     h.log(&[at("2026-01-10T06:00:00Z", json!({"event": "extract", "session": "A", "from": 0, "to": 100, "proposed": 4,
         "new": 3, "replaced": 1, "reconciled": 2, "skipped": 0, "dropped": {}, "cost": 0.5}))]);
     let text = h.stats_text(json!({"from": "2026-01-10", "to": "2026-01-10"}));
+    h.job();
     assert_eq!(h.row("2026-01-10")["facts"], json!({"new": 3, "replaced": 1, "reconciled": 2, "skipped": 0, "dropped": 0}));
     let lines: Vec<Vec<&str>> = text.lines().skip(1).map(|l| l.split(' ').collect()).collect();
     let (header, row) = (&lines[0], &lines[1]);
@@ -319,6 +335,7 @@ fn a_days_model_tokens_are_its_pick_and_extract_lines_tokens() {
             "dropped": {}, "tokens_in": 90000, "tokens_out": 11000, "cost": 0.0})),
     ]);
     let text = h.stats_text(json!({"from": "2026-01-10", "to": "2026-01-10"}));
+    h.job();
     assert_eq!(
         h.row("2026-01-10")["model_tokens"],
         json!({"picks": {"runs": 1, "input": 12000, "output": 250}, "extraction": {"runs": 1, "input": 90000, "output": 11000}})
@@ -952,6 +969,89 @@ fn a_final_row_stays_when_its_days_transcript_changes() {
     h.again();
     h.job();
     assert_eq!(h.text(), before);
+}
+
+/// A read error that may pass changes no count, so a day does not become final without its transcript.
+#[test]
+fn a_transcript_read_that_fails_leaves_every_count_for_the_next_run() {
+    for name in ["file", "folder"] {
+        let h = Home::new(&format!("unread-{name}"));
+        let start = now_ms() - 4 * 86_400_000;
+        let day = &iso(start + 19_800_000)[..10];
+        h.log(&[used_injection(start, "A")]);
+        h.put(".claude/projects/a-stray-file", "");
+        h.transcript("A", &used_turn(start));
+        let row = format!("{}\n", json!({"day": day, "written_at": start, "versions": [], "prompts": 99}));
+        h.put(".monot/stats/daily.jsonl", &row);
+        let uses = "{\"address\":\"app/m1\",\"delivered\":9,\"used\":9,\"sessions_used\":9,\"last_used\":null}\n";
+        h.put(".monot/uses.jsonl", uses);
+
+        let (file, aside) = (h.path(".claude/projects/-w-app/A.jsonl"), h.path("aside"));
+        let folder = h.path(".claude/projects/-loop");
+        let broken = match name {
+            "file" => {
+                fs::rename(&file, &aside).unwrap();
+                fs::create_dir(&file).unwrap();
+                &file
+            }
+            _ => {
+                std::os::unix::fs::symlink(&folder, &folder).unwrap();
+                &folder
+            }
+        };
+        h.job();
+        assert_eq!((h.text(), uses_text(&h)), (row, uses.to_string()), "{name}");
+        assert!(!h.path(".monot/stats/uses-days.jsonl").exists(), "{name}");
+        let log = fs::read_to_string(h.path(".monot/log/monot.jsonl")).unwrap();
+        let error: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        assert_eq!((&error["event"], &error["cmd"]), (&json!("error"), &json!("stats")), "{name}");
+        assert!(error["error"].as_str().unwrap().starts_with(&format!("{}: ", broken.display())), "{name}: {error}");
+        assert!(h.stats_text(json!({})).starts_with(&format!("The recompute failed: {}: ", broken.display())), "{name}");
+
+        match name {
+            "file" => {
+                fs::remove_dir(&file).unwrap();
+                fs::rename(&aside, &file).unwrap();
+            }
+            _ => fs::remove_file(&folder).unwrap(),
+        }
+        h.again();
+        h.job();
+        assert_eq!(h.row(day)["used_signal"], json!({"yes": 1, "judged": 1}), "{name}");
+        assert!(uses_text(&h).contains(r#""delivered":1,"used":1,"#), "{name}");
+        assert!(h.path(".monot/stats/uses-days.jsonl").exists(), "{name}");
+    }
+}
+
+/// The same for the uses file on its own: a final row needs no transcript, but its day's uses may still be uncounted.
+#[test]
+fn a_transcript_read_that_fails_leaves_the_uses_file_as_it_was() {
+    let h = Home::new("unread-uses");
+    let start = now_ms() - 4 * 86_400_000;
+    let day = &iso(start + 19_800_000)[..10];
+    h.log(&[used_injection(start, "A")]);
+    h.put(".monot/stats/daily.jsonl", format!("{}\n", json!({"day": day, "written_at": now_ms(), "versions": []})));
+    let uses = "{\"address\":\"app/m1\",\"delivered\":1,\"used\":1,\"sessions_used\":1,\"last_used\":null}\n";
+    h.put(".monot/uses.jsonl", uses);
+    fs::create_dir_all(h.path(".claude/projects/-w-app/A.jsonl")).unwrap();
+    h.job();
+    assert_eq!(uses_text(&h), uses);
+    assert!(!h.path(".monot/stats/uses-days.jsonl").exists());
+}
+
+/// A transcript of another user, as `sudo claude` leaves one, is left out and stops nothing.
+#[test]
+fn a_transcript_without_read_permission_is_left_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new("not-permitted");
+    let start = now_ms() - 4 * 86_400_000;
+    h.log(&[used_injection(start, "A"), used_injection(start, "B")]);
+    h.transcript("A", &used_turn(start));
+    h.transcript("B", &used_turn(start));
+    fs::set_permissions(h.path(".claude/projects/-w-app/A.jsonl"), fs::Permissions::from_mode(0o000)).unwrap();
+    h.job();
+    assert_eq!(h.rows()[0]["used_signal"], json!({"yes": 1, "judged": 1}));
+    assert!(uses_text(&h).contains(r#""delivered":2,"used":1,"#), "{}", uses_text(&h));
 }
 
 /// Spec test 9, the job's half: a second job within 24 hours of `attempted_at` changes nothing.
