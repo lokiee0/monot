@@ -1271,6 +1271,18 @@ impl Mcp {
 }
 
 #[test]
+fn mcp_tools_say_whether_they_only_read() {
+    let w = World::new("mcp-hints");
+    let mut m = Mcp::start(&w);
+    let tools = m.call("tools/list", json!({}));
+    let hints: Value = tools["result"]["tools"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap(), t["annotations"].clone())).collect();
+    let reads = json!({"readOnlyHint": true, "openWorldHint": false});
+    let adds = json!({"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false});
+    let deletes = json!({"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false});
+    assert_eq!(hints, json!({"recall": reads, "history": reads, "stats": reads, "remember": adds, "flag": adds, "forget": deletes}));
+}
+
+#[test]
 fn mcp_tools_remember_recall_and_forget() {
     let w = World::new("mcp");
     w.branch("feat/x");

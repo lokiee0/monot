@@ -98,7 +98,8 @@ pub(crate) enum Kind {
 #[tool_router(server_handler)]
 impl Server {
     #[tool(
-        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\" and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session."
+        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\" and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
         let query = p.query.trim();
@@ -128,7 +129,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Store one fact for later sessions, as a Markdown memory file. Use it when the user says \"remember this\". A description or text that holds a secret is refused."
+        description = "Store one fact for later sessions, as a Markdown memory file. Use it when the user says \"remember this\". A description or text that holds a secret is refused.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     fn remember(&self, Parameters(p): Parameters<RememberParams>) -> Result<String, String> {
         if !index::KINDS.contains(&p.kind.as_str()) {
@@ -193,7 +195,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete one of Monot's own memories by its address. This cannot be undone: the memory's replaced copies are deleted too, so `monot restore` cannot bring it back. Claude Code's memory files and handoff records are not deleted here."
+        description = "Delete one of Monot's own memories by its address. This cannot be undone: the memory's replaced copies are deleted too, so `monot restore` cannot bring it back. Claude Code's memory files and handoff records are not deleted here.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false)
     )]
     fn forget(&self, Parameters(p): Parameters<ForgetParams>) -> Result<String, String> {
         let address = p.id.trim();
@@ -238,7 +241,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go."
+        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     fn flag(&self, Parameters(p): Parameters<FlagParams>) -> Result<String, String> {
         let address = p.address.trim();
@@ -287,7 +291,8 @@ impl Server {
     }
 
     #[tool(
-        description = "How Monot performed, as counts per day: prompts, injections, picks, pushes, facts, cost and hook time, then cost per used memory, the tokens of Monot's own model calls, added tokens and a split by model. With memories, also the memories used most and those never used. Use when the user asks how Monot did, helped or cost on a day or over a range of days."
+        description = "How Monot performed, as counts per day: prompts, injections, picks, pushes, facts, cost and hook time, then cost per used memory, the tokens of Monot's own model calls, added tokens and a split by model. With memories, also the memories used most and those never used. Use when the user asks how Monot did, helped or cost on a day or over a range of days.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn stats(&self, Parameters(p): Parameters<StatsParams>) -> Result<String, String> {
         let text = stats::show(p.from.as_deref(), p.to.as_deref(), p.memories.unwrap_or(false))?;
@@ -296,7 +301,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Search and read the turns of past Claude Code sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and Claude's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only the transcripts that Claude Code still keeps are searched: Claude Code deletes a transcript after `cleanupPeriodDays`, 30 days by default. The running session is left out unless `session` names it."
+        description = "Search and read the turns of past Claude Code sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and Claude's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only the transcripts that Claude Code still keeps are searched: Claude Code deletes a transcript after `cleanupPeriodDays`, 30 days by default. The running session is left out unless `session` names it.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn history(&self, Parameters(p): Parameters<HistoryParams>) -> Result<String, String> {
         let given = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
