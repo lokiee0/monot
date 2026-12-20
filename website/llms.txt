@@ -47,7 +47,7 @@ monot doctor
 - `monot dashboard` — live terminal TUI (Overview 24 h, Live feed, Trends 30 d, health checks)
 - `monot stats [--memories] [FROM [TO]]` — daily counts, used signal, added tokens, and model tokens
 - `monot restore <address> [--to <n|time>]` — list and restore previous copies of rewritten memories
-- `monot suggestions [--apply <n> | --drop <n>]` — review proposed `CLAUDE.md` rules
+- `monot suggestions [--apply <n> | --drop <n>]` — review proposed `CLAUDE.md` or `AGENTS.md` rules
 
 ## MCP tools
 
