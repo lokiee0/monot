@@ -20,7 +20,7 @@ use std::io::{self, IsTerminal, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
-use ui::{BORDER, DIM, TEAL, age, bold, cut, fg, span};
+use ui::{BORDER, DIM, LIME, age, bold, cut, fg, span};
 
 pub const HELP: &str = "\
 Usage: monot dashboard
@@ -723,13 +723,13 @@ impl Dash {
         } else {
             String::new()
         };
-        let mut left = vec![Span::styled(name, bold(TEAL)), span(version, DIM)];
+        let mut left = vec![Span::styled(name, bold(LIME)), span(version, DIM)];
         for (i, (tab, label)) in Tab::ALL.into_iter().zip(tabs).enumerate() {
             if i > 0 {
                 left.push(span("│", BORDER));
             }
             let style = if tab == self.tab {
-                bold(TEAL).add_modifier(Modifier::REVERSED)
+                bold(LIME).add_modifier(Modifier::REVERSED)
             } else {
                 fg(DIM)
             };
@@ -812,7 +812,7 @@ impl Dash {
         for (key, what) in keys {
             let before = if spans.is_empty() { 1 } else { gap };
             spans.push(Span::raw(" ".repeat(before)));
-            spans.push(Span::styled(key, bold(TEAL)));
+            spans.push(Span::styled(key, bold(LIME)));
             spans.push(span(format!(" {what}"), DIM));
         }
         if cut {

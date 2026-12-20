@@ -66,7 +66,7 @@ The layout follows https://unkey.dev, the colours https://brainsave.ai and the t
 | peri | `#829AFF` | your prompt, the selected prompt, hover, keys in code |
 | peach | `#FFC075` | a caution, a cost or a miss |
 
-Areas and quiet text are `color-mix()` of ground and ink. `.on-ink` and `.code` swap the two. Text contrast is at least 4.5:1 everywhere. Use peach only for its meaning, never as decoration.
+Areas and quiet text are `color-mix()` of ground and ink. `.on-ink` and `.code` swap the two. Text contrast is at least 4.5:1 everywhere. Use peach only for its meaning, never as decoration. `monot dashboard` uses the same lime and peach, set in `src/dashboard/ui.rs`.
 
 ## Type and layout
 
