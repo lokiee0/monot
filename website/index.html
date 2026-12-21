@@ -137,7 +137,7 @@ Requests can reach two"</pre>
   <section class="section wrap" id="demo">
     <div class="lead">
       <h2>You settled it yesterday. <span>Ask again today, in a new session.</span></h2>
-      <p>Monot's real binary chose what it remembered for each prompt. The repositories are made up, these are Claude Code sessions, and Claude's replies are written by hand, so yours will vary.</p>
+      <p>Monot's real binary chose what it remembered for each prompt. The repositories are made up, these are Claude Code sessions, and the assistant's replies are written by hand, so yours will vary. Codex shows the same added text, with the tool name <code>mcp__monot__recall</code>.</p>
     </div>
     <div class="tabs" role="tablist" aria-label="Demo scenarios"><button class="tab" role="tab" id="tab-rejected" aria-controls="panel-rejected" aria-selected="true" type="button">A rejected approach</button><button class="tab" role="tab" id="tab-unfinished" aria-controls="panel-unfinished" aria-selected="false" type="button">Unfinished work</button><button class="tab" role="tab" id="tab-branches" aria-controls="panel-branches" aria-selected="false" type="button">Switching branches</button></div>
 
@@ -147,7 +147,7 @@ Requests can reach two"</pre>
           <p>After that session ended, Monot saved the decision and its reason for the whole repository.</p>
           <dl class="turns">
             <div><dt>You, yesterday</dt><dd>Drop the Redis lock. Requests can reach two regions, and each region has its own Redis.</dd></div>
-            <div><dt>Claude, yesterday</dt><dd>Removed the lock. A unique index on <code>(tenant_id, idempotency_key)</code> now stops the duplicates.</dd></div>
+            <div><dt>Assistant, yesterday</dt><dd>Removed the lock. A unique index on <code>(tenant_id, idempotency_key)</code> now stops the duplicates.</dd></div>
           </dl>
         </div>
         <div class="stage">
@@ -161,16 +161,16 @@ Requests can reach two"</pre>
           <div class="say say-you"><p class="who">You, today</p><p>How should we prevent duplicate invoice exports?</p></div>
           <div class="swap">
             <div class="when-on note"><p class="who">Monot adds</p><ul><li>You rejected Redis locks for this.</li><li>Requests can reach two regions, each with its own Redis.</li><li>Use a database uniqueness constraint.</li></ul></div>
-            <div class="when-off blank"><p class="who">Nothing added</p><p>Claude starts with your prompt, <code>CLAUDE.md</code> and its own memory notes.</p></div>
+            <div class="when-off blank"><p class="who">Nothing added</p><p>The assistant starts with your prompt, <code>CLAUDE.md</code> or <code>AGENTS.md</code>, and its own memory notes.</p></div>
           </div>
           <div class="swap">
-            <div class="when-on say say-claude"><p class="who">Claude</p><p>I'd add a uniqueness constraint in the database. A Redis lock would not hold across your two regions.</p></div>
-            <div class="when-off say say-claude"><p class="who">Claude</p><p>A short Redis lock on <code>invoice_id</code> would stop two workers from exporting the same invoice.</p><p class="cost">A fair suggestion. It is also the one you already rejected.</p></div>
+            <div class="when-on say say-claude"><p class="who">Assistant</p><p>I'd add a uniqueness constraint in the database. A Redis lock would not hold across your two regions.</p></div>
+            <div class="when-off say say-claude"><p class="who">Assistant</p><p>A short Redis lock on <code>invoice_id</code> would stop two workers from exporting the same invoice.</p><p class="cost">A fair suggestion. It is also the one you already rejected.</p></div>
           </div>
         </div>
         <details class="raw"><summary>Read the exact text that Monot adds to this prompt</summary>
 <!-- example:inspect-rejected -->
-<dl class="raw-meta"><div><dt>hook</dt><dd>UserPromptSubmit, before Claude reads the prompt</dd></div><div><dt>memory</dt><dd>github.com/acme/exporter/no-redis-locks (over the 1.50 bar, score 2.10)</dd></div><div><dt>size</dt><dd>400 characters, about 150 tokens</dd></div></dl>
+<dl class="raw-meta"><div><dt>hook</dt><dd>UserPromptSubmit, before the assistant reads the prompt</dd></div><div><dt>memory</dt><dd>github.com/acme/exporter/no-redis-locks (over the 1.50 bar, score 2.10)</dd></div><div><dt>size</dt><dd>400 characters, about 150 tokens</dd></div></dl>
 <pre>Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - decision 2026-09-14 github.com/acme/exporter/no-redis-locks: Rejected Redis locks to prevent duplicate invoice exports: requests can reach two regions, and each region has its own Redis. Use a database uniqueness constraint instead.</pre>
 <!-- /example -->
@@ -183,7 +183,7 @@ Requests can reach two"</pre>
           <p>Monot saved the goal, the ticket, PR #48, the files and the failing command after the last turn.</p>
           <dl class="turns">
             <div><dt>You, yesterday</dt><dd>Fix ABC-12 so exports stop failing on empty rows. Open the PR and wait for CI.</dd></div>
-            <div><dt>Claude, yesterday</dt><dd>Opened #48. CI passes except the Windows job, which times out in <code>cargo test export</code>. Next: find out why Windows is slow.</dd></div>
+            <div><dt>Assistant, yesterday</dt><dd>Opened #48. CI passes except the Windows job, which times out in <code>cargo test export</code>. Next: find out why Windows is slow.</dd></div>
           </dl>
         </div>
         <div class="stage">
@@ -197,16 +197,16 @@ Requests can reach two"</pre>
           <div class="say say-you"><p class="who">You, today</p><p>Pick up ABC-12. The Windows job still times out.</p></div>
           <div class="swap">
             <div class="when-on note"><p class="who">Monot adds</p><ul><li>PR #48 is open, and only its Windows job fails.</li><li><code>cargo test export</code> times out there.</li><li>The runner kills any test after 60&nbsp;s.</li></ul></div>
-            <div class="when-off blank"><p class="who">Nothing added</p><p>Claude starts with your prompt, <code>CLAUDE.md</code> and its own memory notes.</p></div>
+            <div class="when-off blank"><p class="who">Nothing added</p><p>The assistant starts with your prompt, <code>CLAUDE.md</code> or <code>AGENTS.md</code>, and its own memory notes.</p></div>
           </div>
           <div class="swap">
-            <div class="when-on say say-claude"><p class="who">Claude</p><p>I'll start in <code>tests/export.rs</code> and find what takes the export test past the runner's 60&nbsp;s limit.</p></div>
-            <div class="when-off say say-claude"><p class="who">Claude</p><p>I'll search the Git log and the open PRs for ABC-12, then read the CI run to see which test times out.</p><p class="cost">It can get there. First it has to find the PR, the command and the limit again.</p></div>
+            <div class="when-on say say-claude"><p class="who">Assistant</p><p>I'll start in <code>tests/export.rs</code> and find what takes the export test past the runner's 60&nbsp;s limit.</p></div>
+            <div class="when-off say say-claude"><p class="who">Assistant</p><p>I'll search the Git log and the open PRs for ABC-12, then read the CI run to see which test times out.</p><p class="cost">It can get there. First it has to find the PR, the command and the limit again.</p></div>
           </div>
         </div>
         <details class="raw"><summary>Read the exact text that Monot adds to this prompt</summary>
 <!-- example:inspect-unfinished -->
-<dl class="raw-meta"><div><dt>hook</dt><dd>UserPromptSubmit, before Claude reads the prompt</dd></div><div><dt>handoff record</dt><dd>github.com/acme/exporter/handoffs/fix--ABC-12-empty-rows (route: alias)</dd></div><div><dt>memory</dt><dd>github.com/acme/exporter/windows-runner-timeout (same ticket ID, score 1.21)</dd></div><div><dt>size</dt><dd>937 characters, about 360 tokens</dd></div></dl>
+<dl class="raw-meta"><div><dt>hook</dt><dd>UserPromptSubmit, before the assistant reads the prompt</dd></div><div><dt>handoff record</dt><dd>github.com/acme/exporter/handoffs/fix--ABC-12-empty-rows (route: alias)</dd></div><div><dt>memory</dt><dd>github.com/acme/exporter/windows-runner-timeout (same ticket ID, score 1.21)</dd></div><div><dt>size</dt><dd>937 characters, about 360 tokens</dd></div></dl>
 <pre>Handoff record for branch fix/ABC-12-empty-rows, last written 2026-09-30T17:42:08Z by an earlier session on this task (github.com/acme/exporter/handoffs/fix--ABC-12-empty-rows). It reflects what was true then; check the working tree before acting on it.
 
 ## Goal
@@ -235,7 +235,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
           <p>Each feature branch has its own record, so work on PAY-51 does not overwrite the state of PAY-44.</p>
           <dl class="turns">
             <div><dt>You, yesterday</dt><dd>Add exponential backoff to payment retries (PAY-44). Open a draft PR, I have to switch to PAY-51.</dd></div>
-            <div><dt>Claude, yesterday</dt><dd>Opened draft PR #91 with the retry schedule in <code>src/payments/retry.rs</code>. Left to do: the upper-bound test in <code>tests/retry.rs</code>.</dd></div>
+            <div><dt>Assistant, yesterday</dt><dd>Opened draft PR #91 with the retry schedule in <code>src/payments/retry.rs</code>. Left to do: the upper-bound test in <code>tests/retry.rs</code>.</dd></div>
           </dl>
         </div>
         <div class="stage">
@@ -249,16 +249,16 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
           <div class="say say-you"><p class="who">You, today</p><p>Continue PAY-44 and finish the backoff test.</p></div>
           <div class="swap">
             <div class="when-on note"><p class="who">Monot adds</p><ul><li>Draft PR #91 has the retry schedule.</li><li>The upper-bound test in <code>tests/retry.rs</code> is left to do.</li><li>Retry delays must stop at 30&nbsp;s.</li></ul></div>
-            <div class="when-off blank"><p class="who">Nothing added</p><p>Claude starts with your prompt, <code>CLAUDE.md</code> and its own memory notes.</p></div>
+            <div class="when-off blank"><p class="who">Nothing added</p><p>The assistant starts with your prompt, <code>CLAUDE.md</code> or <code>AGENTS.md</code>, and its own memory notes.</p></div>
           </div>
           <div class="swap">
-            <div class="when-on say say-claude"><p class="who">Claude</p><p>I'll add the upper-bound test to <code>tests/retry.rs</code>, check the 30&nbsp;s limit, and run <code>cargo test payments::retry</code>.</p></div>
-            <div class="when-off say say-claude"><p class="who">Claude</p><p>I'll compare the branch with <code>main</code> and read the retry code to see what the backoff test still needs.</p><p class="cost">The diff shows what changed. It does not show what was left to do, or that delays must stop at 30&nbsp;s.</p></div>
+            <div class="when-on say say-claude"><p class="who">Assistant</p><p>I'll add the upper-bound test to <code>tests/retry.rs</code>, check the 30&nbsp;s limit, and run <code>cargo test payments::retry</code>.</p></div>
+            <div class="when-off say say-claude"><p class="who">Assistant</p><p>I'll compare the branch with <code>main</code> and read the retry code to see what the backoff test still needs.</p><p class="cost">The diff shows what changed. It does not show what was left to do, or that delays must stop at 30&nbsp;s.</p></div>
           </div>
         </div>
         <details class="raw"><summary>Read the exact text that Monot adds to this prompt</summary>
 <!-- example:inspect-branches -->
-<dl class="raw-meta"><div><dt>hook</dt><dd>UserPromptSubmit, before Claude reads the prompt</dd></div><div><dt>handoff record</dt><dd>github.com/acme/billing/handoffs/feat--PAY-44-retries (route: alias)</dd></div><div><dt>memory</dt><dd>github.com/acme/billing/retry-jitter-cap (same ticket ID, score 0.97)</dd></div><div><dt>size</dt><dd>966 characters, about 370 tokens</dd></div></dl>
+<dl class="raw-meta"><div><dt>hook</dt><dd>UserPromptSubmit, before the assistant reads the prompt</dd></div><div><dt>handoff record</dt><dd>github.com/acme/billing/handoffs/feat--PAY-44-retries (route: alias)</dd></div><div><dt>memory</dt><dd>github.com/acme/billing/retry-jitter-cap (same ticket ID, score 0.97)</dd></div><div><dt>size</dt><dd>966 characters, about 370 tokens</dd></div></dl>
 <pre>Handoff record for branch feat/PAY-44-retries, last written 2026-10-04T15:18:22Z by an earlier session on this task (github.com/acme/billing/handoffs/feat--PAY-44-retries). It reflects what was true then; check the working tree before acting on it.
 
 ## Goal
@@ -314,7 +314,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
 </ul>
 </div>
 <div class="sent">
-<h3>3. what Claude gets</h3>
+<h3>3. what your coding agent gets</h3>
 <p class="sent-count" role="status">
 <span data-ask="1">2 of 7 memories</span>
 <span data-ask="2">1 of 7 memories</span>
@@ -327,8 +327,8 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
 - gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test after 60 s, so the export test can time out on large files.</pre></div>
 <div data-ask="2"><p>Under a heading that says they come from earlier sessions:</p><pre>- decision 2026-09-14 github.com/acme/exporter/no-redis-locks: Rejected Redis locks to prevent duplicate invoice exports: requests can reach two regions, and each region has its own Redis. Use a database uniqueness constraint instead.</pre></div>
 <div data-ask="3"><p>Under a heading that says they come from earlier sessions:</p><pre>- decision 2026-08-30 github.com/acme/exporter/export-header-format: CSV headers use snake_case in a fixed order, because customers import the files by column name.</pre></div>
-<div data-ask="4"><p>No stored memory is about page styles. The prompt goes to Claude as you typed it, with nothing added.</p></div>
-<div data-ask="5"><p>Claude got both Windows memories with the first prompt. Monot does not send them twice.</p></div>
+<div data-ask="4"><p>No stored memory is about page styles. The prompt goes to the assistant as you typed it, with nothing added.</p></div>
+<div data-ask="5"><p>The assistant got both Windows memories with the first prompt. Monot does not send them twice.</p></div>
 </div>
 </div>
 <!-- /example -->
@@ -363,7 +363,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
     <div class="units">
       <div class="unit"><p>Delivered memories that were useful for the prompt</p><div class="marks" data-good="first" aria-hidden="true"></div><p class="num"><b data-eval="default_install.precision:pct">83%</b> <span data-eval="default_install.precision:of">35 of 42</span></p></div>
       <div class="unit"><p>Prompts that needed no memory and got one anyway <small>That is <span data-eval="default_install.false_injections:of">4 of 42</span> delivered memories, or <span data-eval="default_install.false_injections:pct">10%</span>.</small></p><div class="marks" data-good="rest" aria-hidden="true"></div><p class="num"><b data-eval="default_install.nothing_cases_injected:pct">25%</b> <span data-eval="default_install.nothing_cases_injected:of">4 of 16</span></p></div>
-      <div class="unit"><p>Cases where a memory would have helped but never reached Claude</p><div class="marks" data-good="rest" aria-hidden="true"></div><p class="num"><b data-eval="default_install.useful_not_delivered:pct">23%</b> <span data-eval="default_install.useful_not_delivered:of">13 of 56</span></p></div>
+      <div class="unit"><p>Cases where a memory would have helped but never reached the assistant</p><div class="marks" data-good="rest" aria-hidden="true"></div><p class="num"><b data-eval="default_install.useful_not_delivered:pct">23%</b> <span data-eval="default_install.useful_not_delivered:of">13 of 56</span></p></div>
       <div class="unit"><p>Ticket IDs, PR numbers, paths and similar that reached the next session</p><div class="marks" data-good="first" aria-hidden="true"></div><p class="num"><b data-eval="default_install.carry_over:pct">86%</b> <span data-eval="default_install.carry_over:of">25 of 29</span></p></div>
     </div>
     <p class="key"><span><i class="m"></i>as it should be</span><span><i class="m m-miss"></i>a miss</span></p>
@@ -390,7 +390,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
   <section class="section wrap" id="compare">
     <div class="lead">
       <h2>Doesn't Claude Code already have memory? <span>Yes. Keep it on.</span></h2>
-      <p>Monot works beside the built-in memory and searches its topic files too. If one conversation for each task suits you, <code>claude --resume</code> may be all you need.</p>
+      <p>Monot works beside the built-in memory and searches its topic files too. If one conversation for each task suits you, <code>claude --resume</code> may be all you need. Codex has its own memory, off by default, and <code>codex resume</code>. Monot works beside them and does not read Codex's memory.</p>
     </div>
     <table class="matrix">
         <caption class="sr-only">Claude Code auto memory, claude --resume and Monot compared</caption>
