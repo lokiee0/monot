@@ -11,6 +11,7 @@ It needs git, zstd and Codex. It never runs in CI.
 import datetime
 import glob
 import http.server
+import itertools
 import json
 import os
 import queue
@@ -333,8 +334,8 @@ def scrub(lab, sids):
             ids[new] = "00000000-0000-7000-8000-%08d%04d" % (0, n * 100 + k)
     for n, other in enumerate(sorted(set(UUID.findall(text)) - set(ids)), 1):
         ids[other] = "00000000-0000-7000-9000-%012d" % n
-    stamps = {s: (START + datetime.timedelta(seconds=n)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-              for n, s in enumerate(sorted(set(STAMP.findall(text))))}
+    # Times go by line: two events can fall in one millisecond in one run and not in the next.
+    seconds, stamp = itertools.count(), ""
 
     def clean(value, key=""):
         if isinstance(value, dict):
@@ -344,9 +345,11 @@ def scrub(lab, sids):
         if isinstance(value, str):
             if key == "process_id":
                 return "1000"
+            if key == "agent_nickname":
+                return "Walrus"
             value = value.replace(lab.root, "/home/dev")
             value = UUID.sub(lambda m: ids.get(m[0], m[0]), value)
-            value = STAMP.sub(lambda m: stamps.get(m[0], m[0]), value)
+            value = STAMP.sub(stamp, value)
             if len(value) > 600 and "made-up" not in value:
                 return "Made-up text in place of Codex's own."
             return value
@@ -358,6 +361,8 @@ def scrub(lab, sids):
         return value
 
     def line(o):
+        nonlocal stamp
+        stamp = (START + datetime.timedelta(seconds=next(seconds))).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         p = o.get("payload") or {}
         if o["type"] == "session_meta":
             p["base_instructions"] = {"text": "Made-up system instructions."}
