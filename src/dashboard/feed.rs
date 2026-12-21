@@ -518,7 +518,7 @@ impl Dash {
 
         let total = self.feed(lines, false).len();
         let view = self.feed(lines, true);
-        let mut title = "what reached Claude · 24 h".to_string();
+        let mut title = "what Monot did · 24 h".to_string();
         if !self.filter.is_empty() {
             title += &format!(
                 " · /{} · {} of {}",
@@ -573,7 +573,7 @@ impl Dash {
         quiet.then(|| match (&self.log.error, newest_at, &self.here) {
             (Some(e), None, _) => format!("Cannot read {}: {e}. The dashboard tries again every second.", path.display()),
             (None, None, _) => format!(
-                "No log line yet. Monot writes {} when a Claude Code session starts with Monot, and each line shows here.",
+                "No log line yet. Monot writes {} when a session starts with Monot, and each line shows here.",
                 path.display()
             ),
             (_, _, Some(here)) if self.narrow => format!("No line from {here} in the last 24 h."),

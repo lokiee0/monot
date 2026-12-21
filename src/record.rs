@@ -174,6 +174,19 @@ impl Record {
         self.fit();
     }
 
+    /// Folds in another record's aliases and identifiers, behind this record's own.
+    pub fn add_identifiers(&mut self, other: Record, session: &str, now: &str) {
+        let found = Found {
+            aliases: other.aliases,
+            tickets: other.tickets,
+            prs: other.prs,
+            commits: other.commits,
+            paths: other.paths,
+            commands: other.commands,
+        };
+        self.merge(&found, "", "", false, session, now);
+    }
+
     /// The Goal is the first ask that names a ticket or has 40 or more characters. A Goal that is a question and
     /// names no ticket gives way to the next such ask: a side question came before the task (build step 7).
     fn sets_goal(&self, ask: &str) -> bool {

@@ -279,7 +279,7 @@ impl Dash {
         legend: Vec<Line<'static>>,
         large: bool,
     ) {
-        let block = panel("memory reached Claude · last 24 h").padding(Padding::horizontal(2));
+        let block = panel("prompts that got a memory · last 24 h").padding(Padding::horizontal(2));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         let all = prompts.len() as u64;
