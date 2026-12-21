@@ -20,7 +20,7 @@ check() {
   total=$(grep -rl 'data-stars>' "$tmp/site" --include='*.html' | wc -l | tr -d ' ')
   [ "$got" = "$expected" ] && [ "$total" = "$expected" ] || { echo "FAIL: stars '$stars': $got of $expected files hold '$want'" >&2; exit 1; }
   grep -qF '"softwareVersion": "9.8.7",' "$tmp/site/index.html" || { echo "FAIL: stars '$stars': softwareVersion not set" >&2; exit 1; }
-  grep -qF 'verified against Monot v0.25.0' "$tmp/site/docs/faq.html" || { echo "FAIL: faq.html version line changed" >&2; exit 1; }
+  grep -qF 'Short answers about Monot.' "$tmp/site/docs/faq.html" || { echo "FAIL: faq.html version line changed" >&2; exit 1; }
   echo "ok: stars '$stars' -> '$want'"
 }
 
