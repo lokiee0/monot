@@ -243,6 +243,8 @@ pub struct Meta {
     pub model_provider: String,
     pub creator_account_id: Option<String>,
     pub forked_from_id: Option<String>,
+    /// Set on a side chat of the desktop app, whose `source` and `thread_source` are those of a normal chat.
+    pub attached_thread: bool,
     /// The older file that this one goes on from: the id at the end of its name, and the bytes of it that still count.
     pub history_base: Option<(String, u64)>,
     pub cwd: String,
@@ -281,6 +283,7 @@ pub fn meta(transcript: &[u8]) -> Option<Meta> {
         model_provider: text(&p["model_provider"]),
         creator_account_id: some(&p["creator_account_id"]),
         forked_from_id: some(&p["forked_from_id"]),
+        attached_thread: p["attached_thread"] == true,
         history_base: some(&base["thread_id"]).zip(base["end_byte_offset"].as_u64()),
         cwd: text(&p["cwd"]),
         branch: text(&p["git"]["branch"]),
@@ -312,10 +315,10 @@ pub fn skip(meta: Option<&Meta>) -> Option<Skip> {
         Some(Skip::Script)
     } else if m.source.is_object() {
         Some(Skip::Internal)
-    } else if m
-        .thread_source
-        .as_deref()
-        .is_some_and(|t| t != "user" && t != "automation")
+    } else if m.attached_thread
+        || m.thread_source
+            .as_deref()
+            .is_some_and(|t| t != "user" && t != "automation")
     {
         Some(Skip::OtherThread)
     } else {
@@ -1047,6 +1050,20 @@ mod tests {
         );
         // The version row comes last: `MONOT=0` wins over its line, and the other rows win over `MONOT=0`.
         assert_eq!(of(json!("exec"), None, "0.156.0"), Some(Skip::Script));
+    }
+
+    #[test]
+    fn a_desktop_side_chat_is_skipped_by_attached_thread() {
+        let of = |attached: Value| {
+            let mut payload = json!({"source": "vscode", "thread_source": "user", "cli_version": "0.180.0",
+                "forked_from_id": "00000000-0000-7000-8000-000000000001"});
+            if !attached.is_null() {
+                payload["attached_thread"] = attached;
+            }
+            skip(meta(&lines(&[json!({"type": "session_meta", "payload": payload})])).as_ref())
+        };
+        assert_eq!(of(json!(true)), Some(Skip::OtherThread));
+        assert_eq!(of(Value::Null), None, "a normal desktop chat");
     }
 
     fn scratch(name: &str) -> PathBuf {
