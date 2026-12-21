@@ -55,7 +55,7 @@ Prebuilt release binaries support **macOS on Apple silicon** (`Darwin arm64`) an
 curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
 ```
 
-The script verifies the release's SHA-256 hash and needs no Rust. Claude Code and your terminal need `~/.local/bin` on your `PATH`; Codex finds `monot` anyway, because the Codex plugin's hook lines put `~/.local/bin` on `PATH` themselves. Then add the plugin to the coding agent that you use. If you use both, run both blocks.
+The script verifies the release's SHA-256 hash and needs no Rust. Claude Code and your terminal need `~/.local/bin` on your `PATH` (in fish, run `fish_add_path ~/.local/bin` once); Codex finds `monot` anyway, because the Codex plugin's hook lines put `~/.local/bin` on `PATH` themselves. Then add the plugin to the coding agent that you use. If you use both, run both blocks.
 
 ### Claude Code
 
