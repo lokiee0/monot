@@ -346,10 +346,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     })
 }
 
-/// Codex names a transcript `rollout-<time>-<session>`, Claude Code by its session alone.
 fn mark(path: &Path) -> &'static str {
-    let codex = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rollout-"));
-    if codex { " (Codex)" } else { "" }
+    if codex::session_of(path).is_some() { " (Codex)" } else { "" }
 }
 
 /// The turns from `offset` on. A Codex transcript is always read from its start, over all its files.
@@ -403,7 +401,6 @@ pub fn list<'a>(sessions: impl Iterator<Item = &'a Session>, k: usize) -> Vec<St
             Some(_) => first(turns_of(s, 0).ok()?)?,
             None => claude_first(&s.path)?,
         };
-        // A list line has room for the request only, not for the desktop app's context above it.
         let ask = &t.ask[s.codex.as_ref().map_or(0, |_| codex::request_at(&t.ask))..];
         let prompt: String = index::squash(&scanner.redact(ask).0).chars().take(PROMPT_CHARS).collect();
         Some(format!("{}{} {}: {prompt}", s.id, mark(&s.path), stamp(t.at, &t.branch)))

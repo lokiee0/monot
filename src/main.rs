@@ -201,8 +201,8 @@ fn monot_off() -> bool {
     std::env::var("MONOT").as_deref() == Ok("0")
 }
 
-/// A Codex hook does nothing in a session that the first line of its transcript skips (spec section 6), except that
-/// the session start hook always prints one JSON object.
+/// A Codex hook does nothing in a session that the first line of its transcript skips, except that the session start
+/// hook always prints one JSON object.
 fn codex_hook(args: &[&str], started: u128) {
     if args == ["handoff"] {
         let out = std::panic::catch_unwind(codex_handoff)
@@ -260,8 +260,7 @@ fn first_line(input: &Value, tell: bool) -> Option<codex::Meta> {
     meta
 }
 
-/// The order of spec section 6: a skipped session prints {}, also with MONOT=0; then the MONOT=0 line; then the version
-/// line; otherwise the session starts.
+/// `MONOT=0` wins over the version line because it is the user's own choice, and a skipped session hears neither.
 fn codex_handoff() -> Result<Value> {
     let input = read_input()?;
     let off = monot_off();
@@ -342,7 +341,7 @@ fn codex_path() -> Result<()> {
     Ok(())
 }
 
-/// Once for each home, in the first Codex session while extraction or picks are on (spec section 7).
+/// Once for each home, in the first Codex session while extraction or picks are on.
 fn codex_notice() -> Result<Option<String>> {
     if !codex() {
         return Ok(None);
@@ -512,8 +511,8 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
     Ok(text)
 }
 
-/// Spec section 11 point 3: a Codex fork starts with its old session's ledger and waiting turns, and with its turn
-/// count when it is on the same branch. Its branch is its own.
+/// A Codex fork starts with a copy of its old session's context, so it takes that session's ledger and waiting turns,
+/// and its turn count on the same branch.
 fn fork_copy(input: &Value, sid: &str, s: &mut Value) {
     let Some(parent) = first_line(input, false)
         .and_then(|m| m.forked_from_id)
@@ -1187,8 +1186,8 @@ fn codex_turn(job: &Value, sid: &str, path: &str, last: &str) -> Result<(turn::T
     Ok((turn, counts, joined.inherited))
 }
 
-/// Spec section 5: a Stop whose transcript gives no turn or lacks the hook's last answer is unread. Only a paginated
-/// transcript writes `codex-unread`, and only a readable Stop removes it.
+/// A Stop whose transcript gives no turn or lacks the hook's last answer is unread. Only a paginated transcript writes
+/// `codex-unread`, and only a readable Stop removes it.
 fn codex_compare(sid: &str, meta: Option<&codex::Meta>, read: bool) {
     let marker = home().join("codex-unread");
     let (version, mode) = meta.map_or(("", ""), |m| {

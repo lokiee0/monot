@@ -224,7 +224,6 @@ impl Log {
             Some("extract") => {
                 self.extract_arrived = true;
                 let worker = usize::from(v["coding_agent"] == "codex");
-                // A skipped session says nothing about the worker, so it does not hide why the worker stopped.
                 if v["skip"].is_null() && newer(&self.extract[worker]) {
                     self.extract[worker] = Some((at, v.clone()));
                 }

@@ -302,9 +302,8 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
     change_entry(&entry_path(sid), |e| e.ended = ended)
 }
 
-/// `monot extract --job`: one worker per coding agent takes every due session of its own, oldest quiet clock first, and
-/// polls while a session can still become due (issue #37). `MONOT_POLL=0` exits after one pass. When an update replaces
-/// the binary, the worker hands its queue to a worker started from the new binary.
+/// `monot extract --job`: one worker per coding agent takes its due sessions, oldest quiet clock first, and polls while
+/// one can still become due (issue #37). `MONOT_POLL=0` makes one pass. After an update the new binary's worker goes on.
 pub fn work() -> crate::Result<()> {
     let dir = crate::home().join("extract");
     fs::create_dir_all(&dir)?;
@@ -1715,6 +1714,8 @@ const CODEX_OFF: [&str; 17] = [
     "unbounded_connection_retries",
 ];
 
+const CALL_FILES: &str = "codex";
+
 fn codex_command(program: &OsStr, dir: &Path) -> Command {
     let mut cmd = Command::new(program);
     cmd.env("MONOT", "0")
@@ -1763,8 +1764,7 @@ fn codex_exec(model: &str, body: &Value, dir: &Path, usage: &mut Usage) -> Resul
     }
     let format = &body["response_format"]["json_schema"];
     let effort = if format["name"] == "facts" { EXTRACT_EFFORT } else { CODEX_EFFORT };
-    // A folder of their own: the worker reads a `.json` in `extract/` as a queue entry.
-    let files = dir.join("codex");
+    let files = dir.join(CALL_FILES);
     fs::create_dir_all(&files)?;
     let files = ["md", "json"].map(|x| files.join(format!("{}.{x}", std::process::id())));
     fs::write(&files[0], system)?;

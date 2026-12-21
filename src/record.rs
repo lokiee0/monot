@@ -145,7 +145,7 @@ impl Record {
             if !answer.is_empty() {
                 self.answer = cut_answer(answer, 1600);
                 self.answered_at = now.to_string();
-                self.answered_by = agent().into();
+                self.answered_by = coding_agent().into();
             }
         }
         let fold = |new: &Vec<String>, old: &Vec<String>, cap| {
@@ -189,7 +189,7 @@ impl Record {
 
     /// The last answer is from the other coding agent than the one of this session.
     pub fn from_other(&self) -> bool {
-        !self.answer.is_empty() && self.answered_by != agent()
+        !self.answer.is_empty() && self.answered_by != coding_agent()
     }
 
     /// Folds in another record's aliases and identifiers, behind this record's own.
@@ -355,7 +355,7 @@ impl Record {
 }
 
 /// The session's coding agent, as `answered_by` names it.
-fn agent() -> &'static str {
+fn coding_agent() -> &'static str {
     if crate::codex() { "codex" } else { "" }
 }
 
