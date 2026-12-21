@@ -832,7 +832,6 @@ fn capture_job() -> Result<()> {
 
 /// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
 /// so the record's last ask and answer stay the earlier session's until the push.
-/// Without a task branch, the turn waits in the session state for the first one.
 fn write_record(
     repo: &git::Repo,
     branch: &str,
