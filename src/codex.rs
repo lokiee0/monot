@@ -297,6 +297,27 @@ pub fn skip(meta: Option<&Meta>) -> Option<Skip> {
     }
 }
 
+/// The Codex home: `CODEX_HOME`, else `~/.codex`.
+pub fn home(user_home: &Path) -> PathBuf {
+    match std::env::var_os("CODEX_HOME") {
+        Some(h) if !h.is_empty() => PathBuf::from(h),
+        _ => user_home.join(".codex"),
+    }
+}
+
+/// Monot is installed in Claude Code: the entry `monot@monot` in `~/.claude/plugins/installed_plugins.json`.
+pub fn installed_in_claude_code(user_home: &Path) -> bool {
+    let list = fs::read_to_string(user_home.join(".claude/plugins/installed_plugins.json"))
+        .unwrap_or_default();
+    serde_json::from_str::<Value>(&list)
+        .is_ok_and(|l| !l["plugins"][crate::update::PLUGIN].is_null())
+}
+
+/// Monot is installed in Codex: the folder `plugins/cache/monot/monot` in the Codex home.
+pub fn installed_in_codex(codex_home: &Path) -> bool {
+    codex_home.join("plugins/cache/monot/monot").is_dir()
+}
+
 /// The oldest Codex that Monot runs in.
 const OLDEST: [u64; 3] = [0, 157, 0];
 
@@ -1054,5 +1075,29 @@ mod tests {
         assert!(ends.iter().all(|&e| data[e - 1] == b'\n'));
         // Cut at a turn's end, the file holds that turn whole.
         assert_eq!(turns(&data[..ends[1]]).last().unwrap().0.answer(), ANSWER);
+    }
+
+    #[test]
+    fn monot_is_installed_where_its_plugin_entry_or_folder_is_and_a_look_creates_nothing() {
+        let user = scratch("installed");
+        let codex = user.join(".codex");
+        assert!(!installed_in_claude_code(&user) && !installed_in_codex(&codex));
+        assert!(
+            !user.join(".claude").exists() && !codex.exists(),
+            "a look creates no folder"
+        );
+        let list = user.join(".claude/plugins/installed_plugins.json");
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(&list, r#"{"version": 2, "plugins": {"other@x": [{}]}}"#).unwrap();
+        assert!(!installed_in_claude_code(&user));
+        fs::write(
+            &list,
+            r#"{"version": 2, "plugins": {"monot@monot": [{"scope": "user"}]}}"#,
+        )
+        .unwrap();
+        assert!(installed_in_claude_code(&user));
+        fs::create_dir_all(codex.join("plugins/cache/monot/monot")).unwrap();
+        assert!(installed_in_codex(&codex));
+        fs::remove_dir_all(user).unwrap();
     }
 }

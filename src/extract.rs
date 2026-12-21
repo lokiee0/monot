@@ -141,6 +141,9 @@ struct Entry {
     ended: bool,
     strikes: u32,
     failed: bool,
+    /// `codex` for a Codex session; a missing field means Claude Code.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    coding_agent: String,
 }
 
 fn entry_path(sid: &str) -> PathBuf {
@@ -193,6 +196,11 @@ pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo) -> crate::Result<(
                 .map(|m| m.display().to_string())
                 .unwrap_or_default(),
             folder: repo.folder.display().to_string(),
+            coding_agent: if crate::codex() {
+                "codex".into()
+            } else {
+                String::new()
+            },
             ..Default::default()
         },
     )
