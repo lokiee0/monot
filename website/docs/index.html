@@ -75,9 +75,10 @@ Opened #48. CI passes except the Windows job, which times out in `cargo test exp
 
 Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test after 60 s, so the export test can time out on large files.</code></pre></div>
-<p>The first part is the <a href="handoff-records.html">handoff record</a> of the branch. The last line is one <a href="recall.html">recalled memory</a>. The assistant starts with the PR, the failing command and a likely cause.</p>
+<p>The first part is the <a href="handoff-records.html">handoff record</a> of the branch. The last line is one <a href="recall.html">recalled memory</a>. The assistant starts with the PR, the failing command and a likely cause. In Codex the tool is <code>mcp__monot__recall</code>.</p>
 <h2 id="how-it-works">How it works</h2>
 <p>Monot is a plugin for Claude Code and Codex and one Rust binary, <code>monot</code>. It keeps memories and records as plain Markdown under <code>~/.monot/</code>.</p>
+<p>After you <a href="install.html">install it</a>, Codex runs Monot's hooks only once you <a href="install.html#codex-approval">approve them</a>.</p>
 <ol>
 <li><strong>You start a session</strong> (the <code>SessionStart</code> hook, a command that your coding agent runs at that moment). Monot lists your standing habits, and tells the assistant that earlier sessions of the repo can be searched with the <a href="mcp-tools.html"><code>history</code></a> tool.</li>
 <li><strong>You send a prompt</strong> (<code>UserPromptSubmit</code>). Monot searches its local index, adds up to 3 matching memories, and adds the branch's handoff record when the prompt shows which task it is on. This search is local. By default, a model also <a href="configuration.html#picks">picks one more memory</a> in the background, and the assistant does not wait for it.</li>
