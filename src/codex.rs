@@ -36,6 +36,13 @@ pub fn marked(prompt: &str) -> String {
     )
 }
 
+/// The prompt as Codex holds it: `marked` undone, for a reader that shows it.
+pub fn unmarked(ask: &str) -> String {
+    ask.strip_prefix("<pasted_content>")
+        .and_then(|a| a.split_once("</pasted_content>"))
+        .map_or_else(|| ask.to_string(), |(pasted, typed)| format!("{pasted}{typed}"))
+}
+
 /// A prompt that no person typed and that only wakes the session. The prompt hook has no trigger and passes "".
 pub fn wake_up(prompt: &str, trigger: &str) -> bool {
     let start = prompt.trim_start();

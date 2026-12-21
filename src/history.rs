@@ -357,7 +357,12 @@ fn turns_of(s: &Session, offset: u64) -> std::io::Result<Vec<(turn::Turn, usize)
     if joined.missing {
         crate::log(json!({"event": "missing", "cmd": "history", "session": s.id}));
     }
-    Ok(codex::turns(&joined.data))
+    let mut turns = codex::turns(&joined.data);
+    // The paste marks are for extraction; Codex's own transcript has none.
+    for (turn, _) in &mut turns {
+        turn.ask = codex::unmarked(&turn.ask);
+    }
+    Ok(turns)
 }
 
 fn tail(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {

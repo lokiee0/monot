@@ -582,6 +582,62 @@ fn only_codex_gets_the_servers_one_line() {
     assert!(Mcp::claude(&w).initialized["instructions"].is_null());
 }
 
+/// The list's line, the search hit and the read of a Codex session with this one prompt.
+fn shown(w: &World, id: &str, prompt: &str) -> [String; 3] {
+    w.codex(id, json!({}), &[prompt], 0);
+    let mut m = Mcp::codex(w);
+    let listed = m.tool("history", json!({}));
+    let found = m.tool("history", json!({"query": "walrus"}));
+    let read = m.tool("history", json!({"session": id}));
+    for text in [&listed, &found, &read] {
+        assert!(!text.contains("pasted_content"), "{text}");
+    }
+    [listed, found, read]
+}
+
+#[test]
+fn history_shows_a_long_codex_prompt_without_monots_paste_marks() {
+    let w = World::new("long-prompt");
+    let prompt = format!(
+        "Rename the walrus table. {}end",
+        "walrus log line. ".repeat(60)
+    );
+    assert!(prompt.chars().count() >= 1000);
+    let [listed, found, read] = shown(&w, "long", &prompt);
+    assert!(
+        listed.starts_with(
+            "long (Codex) 2026-01-10T09:00:00Z feat/x: Rename the walrus table. walrus log line."
+        ),
+        "{listed}"
+    );
+    assert!(
+        found.starts_with(
+            "long (Codex) turn 0 2026-01-10T09:00:00Z feat/x: [user] Rename the walrus table."
+        ),
+        "{found}"
+    );
+    assert!(
+        read.ends_with(&format!("[user] {prompt}\n[assistant] Done.")),
+        "{read}"
+    );
+}
+
+#[test]
+fn history_shows_a_desktop_app_prompt_without_monots_paste_marks() {
+    let w = World::new("context-block");
+    let prompt = "# Context from my IDE setup:\n\n## Active file: src/export.rs\n\n## My request for Codex:\nFix the walrus export.";
+    let [listed, found, read] = shown(&w, "app", prompt);
+    assert!(listed.ends_with("feat/x: # Context from my IDE setup: ## Active file: src/export.rs ## My request for Codex: Fix the walrus export."), "{listed}");
+    assert!(
+        found.contains("## My request for Codex: Fix the walrus export."),
+        "{found}"
+    );
+    assert!(
+        read.ends_with(&format!("[user] {prompt}\n[assistant] Done.")),
+        "{read}"
+    );
+}
+
 #[test]
 fn a_codex_server_outside_a_repository_has_none() {
     let w = World::new("loose");
