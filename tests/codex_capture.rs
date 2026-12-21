@@ -230,6 +230,14 @@ impl World {
             .collect()
     }
 
+    /// Runs the extraction worker until `done`: the worker that a Stop started may hold the lock, and then a run exits.
+    fn work_until(&self, what: &str, mut done: impl FnMut() -> bool) {
+        wait_for(what, || {
+            self.run(&["extract", "--job"], "");
+            done()
+        });
+    }
+
     fn unread(&self) -> Option<String> {
         fs::read_to_string(self.monot().join("codex-unread")).ok()
     }
@@ -529,7 +537,9 @@ fn a_packed_and_an_archived_file_are_found_under_the_path_they_had() {
     w.stop(&gone, "Retries are in.");
     fs::remove_file(&gone.path).unwrap();
     w.settings("pick = false\n");
-    w.run(&["extract", "--job"], "");
+    w.work_until("the deleted file's entry to go", || {
+        !w.entry_path(&gone.sid).exists()
+    });
     assert!(
         w.entry_path(&a.sid).exists(),
         "an archived file is not deleted"
@@ -563,8 +573,8 @@ fn a_codex_file_that_gives_no_turn_never_moves_the_cursor_and_sets_held() {
     w.stop(&s, "");
     w.change_entry(&s.sid, |e| e["ended"] = json!(true));
     w.settings("pick = false\n");
-    w.run(&["extract", "--job"], "");
     let size = fs::metadata(&s.path).unwrap().len();
+    w.work_until("held", || w.entry(&s.sid)["held"] == size);
     let e = w.entry(&s.sid);
     assert_eq!(
         (e["cursor"].clone(), e["held"].clone()),
