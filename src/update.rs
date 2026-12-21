@@ -41,7 +41,6 @@ pub fn on() -> bool {
         )
 }
 
-/// Neither `MONOT_UPDATE=0` nor `update = false` in `extract.toml`.
 fn wanted(variable: Option<&str>, toml: &str) -> bool {
     variable != Some("0") && !extract::update_off(toml)
 }
