@@ -798,3 +798,43 @@ fn a_home_without_claude_or_codex_runs_every_codex_hook_and_creates_neither() {
     assert!(!w.home.join(".codex").exists(), "no ~/.codex");
     assert!(w.log_of("error").is_empty(), "{:?}", w.log_of("error"));
 }
+
+#[test]
+fn a_heartbeat_or_automation_prompt_gets_no_recall_no_record_and_no_pick() {
+    let w = World::new("wake-up");
+    let records = w.monot().join("repos").join(APP).join("handoffs");
+    fs::create_dir_all(&records).unwrap();
+    fs::write(
+        records.join("feat--x.md"),
+        "---\nrepo: github.com/someone/app\nbranch: feat/x\nfolder: /home/dev/app\naliases: ABC-12\nwriters: W\n\
+         updated_at: 2099-01-01T00:00:00Z\nanswered_at: 2099-01-01T00:00:00Z\n---\n## Goal\nBuild the walrus export\n",
+    )
+    .unwrap();
+    fs::write(w.monot().join("extract.toml"), "pick = true\n").unwrap();
+    let path = w.session("S");
+    let ask = |prompt: &str, id: &str| {
+        let extra = json!({"hook_event_name": "UserPromptSubmit", "prompt": prompt, "turn_id": id, "prompt_id": id});
+        context(&w.hook("recall", "S", Some(&path), extra))
+    };
+
+    let heartbeat = "<heartbeat>\ncheck the walrus export of ABC-12";
+    let automation =
+        "Automation: walrus watch\nAutomation ID: walrus-watch\ncheck the walrus export of ABC-12";
+    assert_eq!([ask(heartbeat, "p1"), ask(automation, "p2")], ["", ""]);
+    let skipped: Vec<Value> = w
+        .log_of("skipped")
+        .iter()
+        .map(|l| l["reason"].clone())
+        .collect();
+    assert_eq!(skipped, ["wake_up", "wake_up"]);
+    assert!(w.log_of("pushed").is_empty() && w.log_of("recall").is_empty());
+
+    let typed = ask("check the walrus export of ABC-12", "p3");
+    assert!(
+        typed.starts_with("Handoff record for branch feat/x"),
+        "{typed}"
+    );
+    wait_for("the pick job", || !w.log_of("pick").is_empty());
+    let picks = w.log_of("pick");
+    assert!(picks.iter().all(|p| p["prompt_id"] == "p3"), "{picks:?}");
+}

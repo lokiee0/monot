@@ -729,11 +729,16 @@ fn recall(started: u128) -> Result<()> {
     let prompt = input["prompt"].as_str().unwrap_or("");
     let (_lock, mut s) = load_session(&sid)?;
     let cron = is_cron(&s, prompt);
+    let wakes = if codex() {
+        codex::wake_up(prompt, "")
+    } else {
+        turn::wake_up(&input, prompt)
+    };
     let skip = if !input["agent_id"].is_null() {
         Some("subagent")
     } else if turn::is_notification(prompt) {
         Some("notification")
-    } else if cron || turn::wake_up(&input, prompt) {
+    } else if cron || wakes {
         Some("wake_up")
     } else {
         None
