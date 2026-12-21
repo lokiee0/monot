@@ -5,7 +5,7 @@ use crate::turn::{self, ms_of, Event, Turn};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 /// The desktop app puts its own context above this heading, so only the text after the last one was typed.
@@ -237,6 +237,19 @@ pub struct Meta {
     pub branch: String,
     pub repository_url: String,
     pub history_mode: String,
+}
+
+/// `meta` of the file at `path`, packed or not, without reading the rest of it.
+pub fn head(path: &Path) -> Option<Meta> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = vec![];
+    if packed(path) {
+        let unpacked = ruzstd::decoding::StreamingDecoder::new(file).ok()?;
+        io::BufReader::new(unpacked).read_until(b'\n', &mut line).ok()?;
+    } else {
+        io::BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+    }
+    meta(&line)
 }
 
 /// The first line, or None when the bytes do not start with a whole one.
