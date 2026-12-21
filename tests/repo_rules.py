@@ -5,6 +5,7 @@
 """
 import ast
 import glob
+import hashlib
 import html
 import importlib.util
 import math
@@ -120,6 +121,15 @@ class Code(unittest.TestCase):
         for t in MCP_TOOLS:
             self.assertIn('<h2 id="%s">' % t, tools_page, "website/docs/mcp-tools.html")
             self.assertIn("`%s`" % t, llms, "website/llms.txt")
+
+    def test_the_codex_plugin_folder_does_not_change(self):
+        folder = hashlib.sha256()
+        for path in sorted(p for p in TRACKED if p.startswith("codex-plugin/")):
+            with open(path, "rb") as fh:
+                folder.update(path.encode() + b"\0" + fh.read() + b"\0")
+        self.assertEqual(folder.hexdigest(), "2072c7bd7a04475bc3ffd4736431b0f1c615261f05e7b205783d6d68fc5b3af4",
+                         "codex-plugin/ changed. The change turns Monot off for every Codex user until they approve the hooks "
+                         "again, and it needs a published release first.")
 
     def test_each_database_is_opened_in_one_place(self):
         opens = [p for p in TRACKED if p.startswith("src/") and p.endswith(".rs")
