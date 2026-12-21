@@ -40,11 +40,10 @@
   }
 
   const target = location.hash && document.getElementById(location.hash.slice(1));
-  const closed = target && target.closest('[role="tabpanel"][hidden]');
-  if (closed) {
-    document.querySelector(`[aria-controls="${closed.id}"]`).click();
-    target.scrollIntoView();
-  }
+  const hidden = [];
+  for (let p = target && target.closest('[role="tabpanel"][hidden]'); p; p = p.parentElement && p.parentElement.closest('[role="tabpanel"][hidden]')) hidden.unshift(p);
+  for (const panel of hidden) document.querySelector(`[aria-controls="${panel.id}"]`).click();
+  if (hidden.length) target.scrollIntoView();
 
   const live = document.getElementById('live');
   for (const button of document.querySelectorAll('.copy')) {
