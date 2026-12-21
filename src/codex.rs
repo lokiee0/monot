@@ -1036,6 +1036,14 @@ mod tests {
     }
 
     #[test]
+    fn the_first_line_is_read_from_a_plain_a_packed_and_an_archived_file() {
+        for id in ["000000000100", "000000000800", "000000000700"] {
+            let meta = head(&locate(&recorded(id)).unwrap()).unwrap();
+            assert_eq!((meta.id.ends_with(id), meta.model_provider.as_str()), (true, "stub"), "{id}");
+        }
+    }
+
+    #[test]
     fn a_packed_or_archived_file_is_found_under_the_path_it_had() {
         let packed = read(&recorded("000000000800")).unwrap();
         assert_eq!(asks_of(&packed.data), ["T:SHELL then packed"]);
