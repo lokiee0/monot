@@ -93,7 +93,10 @@ pub fn scopes(home: &Path, user_home: &Path, identity: Option<&str>, main: Optio
             prefix: format!("{identity}/"),
             builtin: false,
         });
-        if let Some(main) = main {
+        // Claude Code's memory files reach a Codex session only when Monot is installed in Claude Code too.
+        if let Some(main) =
+            main.filter(|_| !crate::codex() || crate::codex::installed_in_claude_code(user_home))
+        {
             let slug = slug(&main);
             out.push(Scope {
                 dir: user_home
