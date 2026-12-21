@@ -63,7 +63,7 @@ fn identity_of(home: &Path, s: &Session, folders: &mut HashMap<String, Option<St
     })
 }
 
-/// The history cache: redacted turns of the transcripts that Claude Code keeps, deletable at any time.
+/// The history cache: redacted turns of the transcripts that the coding agents keep, deletable at any time.
 pub struct Cache {
     conn: Connection,
 }
@@ -116,8 +116,7 @@ impl Cache {
             }
         }
         for (id, _, _) in known.values() {
-            tx.execute("DELETE FROM turns WHERE rowid >= ?1 AND rowid < ?2", [id << TURN_BITS, (id + 1) << TURN_BITS])?;
-            tx.execute("DELETE FROM files WHERE id = ?1", [id])?;
+            drop_file(&tx, *id)?;
         }
         tx.commit()?;
         Ok(out)
@@ -284,6 +283,12 @@ impl Cache {
     }
 }
 
+fn drop_file(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM turns WHERE rowid >= ?1 AND rowid < ?2", [id << TURN_BITS, (id + 1) << TURN_BITS])?;
+    conn.execute("DELETE FROM files WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     Ok(Row {
         turn: r.get::<_, i64>(0)? & ((1 << TURN_BITS) - 1),
@@ -328,11 +333,22 @@ pub fn list<'a>(sessions: impl Iterator<Item = &'a Session>, k: usize) -> Vec<St
 }
 
 /// A home with no cache gets none.
-pub fn prune(home: &Path, user_home: &Path) -> rusqlite::Result<()> {
+pub fn prune(home: &Path) -> rusqlite::Result<()> {
     if !home.join("history.db").is_file() {
         return Ok(());
     }
-    Cache::open(home)?.scoped(home, transcripts(user_home), None).map(drop)
+    let mut cache = Cache::open(home)?;
+    let tx = cache.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let files: Vec<(i64, String)> = tx
+        .prepare("SELECT id, path FROM files")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, path) in files {
+        if matches!(Path::new(&path).try_exists(), Ok(false)) {
+            drop_file(&tx, id)?;
+        }
+    }
+    tx.commit()
 }
 
 #[cfg(test)]
@@ -542,17 +558,39 @@ mod tests {
         drop(cache);
 
         fs::remove_file(w.path("-w-app", "A")).unwrap();
-        prune(&w.home, &w.user).unwrap();
+        prune(&w.home).unwrap();
         let cache = Cache::open(&w.home).unwrap();
         assert!(cache.search("ibis", None, None, None, 5).unwrap().is_empty(), "a deleted transcript leaves the cache");
         assert_eq!(cache.conn.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         drop(cache);
 
         fs::remove_file(w.home.join("history.db")).unwrap();
-        prune(&w.home, &w.user).unwrap();
+        prune(&w.home).unwrap();
         assert!(!w.home.join("history.db").exists(), "pruning makes no cache");
         let (cache, _) = w.cache(Some(APP));
         assert_eq!(found(&cache, "heron"), ["U turn 0"], "a deleted cache is rebuilt");
+        fs::remove_dir_all(w.tmp).unwrap();
+    }
+
+    #[test]
+    fn prune_drops_only_the_rows_whose_file_is_gone() {
+        let w = world("prune");
+        let elsewhere = World { home: w.home.clone(), user: w.tmp.join("elsewhere"), tmp: w.tmp.clone() };
+        w.transcript("-w-app", "gone", &[ask("2026-01-10T08:00:00Z", "main", "Find the ibis."), say("Found.")]);
+        w.transcript("-w-app", "kept", &[ask("2026-01-10T08:00:00Z", "main", "Find the heron."), say("Found.")]);
+        elsewhere.transcript("-w-app", "unlisted", &[ask("2026-01-10T08:00:00Z", "main", "Find the osprey."), say("Found.")]);
+        let mut cache = Cache::open(&w.home).unwrap();
+        let mut all = transcripts(&w.user);
+        all.extend(transcripts(&elsewhere.user));
+        let sessions = cache.scoped(&w.home, all, None).unwrap();
+        cache.index(&sessions).unwrap();
+        drop(cache);
+
+        fs::remove_file(w.path("-w-app", "gone")).unwrap();
+        prune(&w.home).unwrap();
+        let cache = Cache::open(&w.home).unwrap();
+        let found = |query: &str| cache.search(query, None, None, None, 5).unwrap().len();
+        assert_eq!([found("ibis"), found("heron"), found("osprey")], [0, 1, 1]);
         fs::remove_dir_all(w.tmp).unwrap();
     }
 

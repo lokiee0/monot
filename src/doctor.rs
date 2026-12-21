@@ -12,7 +12,7 @@ Usage: monot doctor
 Checks this install and prints one line per check: ok, fail or skip. skip means the check could not run.
 The checks run in this order: the monot binary on PATH, the Claude Code plugin, extract.toml, the Claude Code login,
 and the repo of the current folder. A fail line ends with the fix. The command exits 1 when a check fails.
-It creates no file and spends no tokens.
+It checks each coding agent that has Monot. It changes no memory or setting and spends no tokens.
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,9 +129,7 @@ fn ask(claude: &Path, args: &[&str], secs: u64) -> Result<Value, String> {
 
 fn plugin(env: &Env) -> Check {
     let Some(claude) = find(env.claude, env.path) else {
-        return skip(
-            "claude is not on PATH, so the plugin state is unknown. Install Claude Code first",
-        );
+        return skip("claude is not on PATH, so doctor cannot check the plugin in Claude Code");
     };
     match ask(&claude, &["plugin", "list", "--json"], 20) {
         Ok(list) => plugin_state(&list, update::VERSION),
@@ -169,7 +167,7 @@ fn plugin_state(list: &Value, binary: &str) -> Check {
     }
     if version == binary {
         return ok(format!(
-            "{} {version} is installed and enabled",
+            "{} {version} is installed and enabled in Claude Code",
             update::PLUGIN
         ));
     }
@@ -197,7 +195,7 @@ fn settings(home: &Path) -> (Check, Option<extract::Settings>) {
         Ok(s) => {
             let word = |on| if on { "on" } else { "off" };
             let text = format!(
-                "provider claude-code, model {}, extraction {}, picks {}",
+                "model {}, extraction {}, picks {}",
                 s.model,
                 word(s.extract),
                 word(s.pick)
@@ -439,7 +437,7 @@ mod tests {
         .unwrap();
         let ((state, text), loaded) = settings(&home);
         assert_eq!(state, State::Ok);
-        assert!(text.contains("extraction off, picks on"), "{text}");
+        assert_eq!(text, "model claude-sonnet-5-5, extraction off, picks on");
         assert!(loaded.is_some());
 
         fs::write(home.join("extract.toml"), "provider = \"openai\"\n").unwrap();

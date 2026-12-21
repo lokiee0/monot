@@ -1,3 +1,4 @@
+use crate::extract;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -30,9 +31,18 @@ pub fn release() -> bool {
     option_env!("MONOT_RELEASE") == Some("1")
 }
 
-/// A release binary with the off switch unset runs the update check.
+/// A release binary with both off switches unset runs the update check.
 pub fn on() -> bool {
-    release() && !ASSET.is_empty() && std::env::var("MONOT_UPDATE").as_deref() != Ok("0")
+    release()
+        && !ASSET.is_empty()
+        && wanted(
+            std::env::var("MONOT_UPDATE").ok().as_deref(),
+            &extract::settings_text(&crate::home()),
+        )
+}
+
+fn wanted(variable: Option<&str>, toml: &str) -> bool {
+    variable != Some("0") && !extract::update_off(toml)
 }
 
 /// The output of `monot version`.
@@ -77,7 +87,7 @@ impl State {
             Attempt::Swapped(to) => {
                 self.failures = 0;
                 self.message = format!(
-                    "Monot updated from {VERSION} to {to}. Sessions that were open before the update get the new MCP server and plugin after a restart of Claude Code."
+                    "Monot updated from {VERSION} to {to}. Sessions that were open before the update keep the old MCP server and plugin until you restart them."
                 );
             }
             Attempt::Current(_) => self.failures = 0,
@@ -542,9 +552,12 @@ mod tests {
         s.record(&Attempt::Current("latest is 0.0.1".into()));
         assert_eq!(s.failures, 0);
         s.record(&Attempt::Swapped("99.0.0".into()));
-        assert!(s.message.starts_with(&format!(
-            "Monot updated from {VERSION} to 99.0.0. Sessions that were open"
-        )));
+        assert_eq!(
+            s.message,
+            format!(
+                "Monot updated from {VERSION} to 99.0.0. Sessions that were open before the update keep the old MCP server and plugin until you restart them."
+            )
+        );
 
         assert!(plugin_due("0.2.0", "", "0.3.0"));
         assert!(plugin_due("0.2.0", "0.2.0", "0.3.0"));
@@ -558,6 +571,15 @@ mod tests {
             "a newer plugin starts nothing"
         );
         assert!(!plugin_due("0.2", "", "0.3.0"));
+    }
+
+    #[test]
+    fn either_off_switch_stops_the_update_check() {
+        assert!(wanted(None, ""));
+        assert!(wanted(Some("1"), "update = true\n"));
+        assert!(!wanted(Some("0"), ""));
+        assert!(!wanted(None, "pick = true\nupdate = false\n"));
+        assert!(!wanted(Some("1"), "update = false # pinned\n"));
     }
 
     #[test]

@@ -135,7 +135,7 @@ impl Dash {
             )),
             None => self.daily.rows.is_empty().then(|| {
                 format!(
-                    "No daily stats yet. The stats job writes {} at the start of a Claude Code session, at most once a day. \
+                    "No daily stats yet. The stats job writes {} at the start of a session, at most once a day. \
                      The last 24 h are on the Overview tab.",
                     path.display()
                 )
