@@ -63,7 +63,7 @@ fn identity_of(home: &Path, s: &Session, folders: &mut HashMap<String, Option<St
     })
 }
 
-/// The history cache: redacted turns of the transcripts that Claude Code keeps, deletable at any time.
+/// The history cache: redacted turns of the transcripts that the coding agents keep, deletable at any time.
 pub struct Cache {
     conn: Connection,
 }
