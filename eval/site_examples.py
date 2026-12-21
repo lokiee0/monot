@@ -100,9 +100,9 @@ ASKS = [
     ("s2", "How should we prevent duplicate invoice exports?", "", ""),
     ("s3", "What format should the CSV headers use?", "", ""),
     ("s4", "Update the login page styles.", "",
-     "No stored memory is about page styles. The prompt goes to Claude as you typed it, with nothing added."),
+     "No stored memory is about page styles. The prompt goes to the assistant as you typed it, with nothing added."),
     ("s1", "Run the Windows export test again.", "same session as the first prompt",
-     "Claude got both Windows memories with the first prompt. Monot does not send them twice."),
+     "The assistant got both Windows memories with the first prompt. Monot does not send them twice."),
 ]
 
 
@@ -193,7 +193,7 @@ def why(m, repo, events, earlier):
 
 def inspect(repo, branch, text, events):
     """The inspection view of one demo scenario: how each part was found, and the exact text."""
-    rows = [("hook", "UserPromptSubmit, before Claude reads the prompt")]
+    rows = [("hook", "UserPromptSubmit, before the assistant reads the prompt")]
     if "pushed" in events:
         p = events["pushed"]
         rows.append(("handoff record", "%s (route: %s)" % (p["address"], p["how"])))
@@ -207,7 +207,7 @@ def inspect(repo, branch, text, events):
 
 
 def explorer(world):
-    """The memory explorer: the prompts, each memory with its verdict per prompt, and what Claude gets."""
+    """The memory explorer: the prompts, each memory with its verdict per prompt, and what the coding agent gets."""
     repo, branch = EXPORTER, "feat/invoice-export"
     memories, results, given = MEMORIES[repo], [], {}
     for session, prompt, _, nothing in ASKS:
@@ -237,7 +237,7 @@ def explorer(world):
         out.append('<div class="mem-file"><p>%s</p><p class="mem-meta">%s%s%s</p></div></details></li>' % (
             html.escape(m["body"]), m["date"], ", expired %s" % m["expires"] if m["expires"] else "",
             "".join('<span data-ask="%d">%s</span>' % (i, v[k][2]) for i, (_, v) in zip(n, results))))
-    out += ['</ul>', '</div>', '<div class="sent">', '<h3>3. what Claude gets</h3>', '<p class="sent-count" role="status">']
+    out += ['</ul>', '</div>', '<div class="sent">', '<h3>3. what your coding agent gets</h3>', '<p class="sent-count" role="status">']
     for i, (_, v) in zip(n, results):
         got = sum(x[0] for x in v)
         out.append('<span data-ask="%d">%s</span>' % (i, "%d of %d memories" % (got, len(v)) if got else "No memory"))

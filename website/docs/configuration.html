@@ -98,7 +98,7 @@ monot suggestions --drop 3</code></pre></div>
 <p>On each prompt, the model reads the session so far and chooses at most one memory, beyond the ones that recall found. It runs in the background, so the assistant's answer starts without waiting. In Claude Code, picks need version 2.1.196 or later; on older versions they do nothing. A Codex session that uses another model provider, such as a local model, gets no picks.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 yes, ship it
-<span class="c"># with the result of its next tool call, claude sees</span>
+<span class="c"># with the result of its next tool call, the assistant sees</span>
 Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - decision 2026-11-20 github.com/acme/exporter/release-checklist: Tag a release only after the Windows job passes</code></pre></div>
 <p>Codex shows the same text, with the tool name <code>mcp__monot__recall</code>.</p>
