@@ -83,7 +83,7 @@
 
       <h2 id="two-coding-agents">Which company gets a session</h2>
       <p>Codex sessions go to OpenAI through your own <code>codex</code> program, and Claude Code sessions go to Anthropic through your own <code>claude</code> program. Monot's background calls never send a session to the other company.</p>
-      <p>With Monot in both, the two share what it knows. A memory from one can appear in the other, and extraction compares new facts with every stored memory of the repo. The <code>history</code> tool searches both, so turns of a Claude Code session can reach OpenAI, and turns of a Codex session can reach Anthropic, after the secret scan. To keep them apart, install Monot in only one.</p>
+      <p>With Monot in both, the two share what it knows. A memory from one can appear in the other, and extraction compares new facts with every stored memory of the repo. The <code>history</code> tool searches both, so turns of a Claude Code session can reach OpenAI, and turns of a Codex session can reach Anthropic, after the secret scan. To keep them apart from now on, install Monot in only one: then <code>history</code> reads only that agent's transcripts. Memories already stored stay shared, because recall reads every memory of the repo and every global one, whichever agent's session it came from, until you delete it.</p>
       <ul>
         <li>The text of your global <code>AGENTS.md</code> goes along with each Codex call.</li>
         <li>A Codex session that uses another model provider, such as a local model, gets no extraction and no picks.</li>
