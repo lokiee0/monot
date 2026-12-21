@@ -87,7 +87,7 @@
       <ul>
         <li>The text of your global <code>AGENTS.md</code> goes along with each Codex call.</li>
         <li>A Codex session that uses another model provider, such as a local model, gets no extraction and no picks.</li>
-        <li>Monot reads your account id from Codex's <code>auth.json</code>, so that a session never goes through another ChatGPT account than the one it ran under. If Codex keeps your login in the system keychain, Monot cannot check this.</li>
+        <li>Monot reads your account id from Codex's <code>auth.json</code>, so that a session never goes through another ChatGPT account than the one it ran under. If Codex keeps your login in the system keychain, Monot cannot compare the accounts, so it makes the call.</li>
       </ul>
 
       <h2 id="local-only">Running completely offline / local-only</h2>

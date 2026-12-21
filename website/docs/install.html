@@ -69,7 +69,7 @@ claude plugin install monot@monot</code></pre></div>
         <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy the three install commands for Codex"><span>Copy</span></button></div><pre><code>curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
 codex plugin marketplace add rajnandan1/monot
 codex plugin add monot@monot</code></pre></div>
-        <p>Then start <code>codex</code> and choose <strong>Trust all and continue</strong>, or <strong>Review hooks</strong> to read them first. Codex runs a plugin's hooks (commands that it runs at set moments) only after this hook approval. <strong>Trust all and continue</strong> also approves waiting hooks of other tools.</p>
+        <p>Then start <code>codex</code>. When hooks need review, the CLI opens a "Hooks need review" screen at start: choose <strong>Trust all and continue</strong>, or <strong>Review hooks</strong> to read them first. Codex runs a plugin's hooks (commands that it runs at set moments) only after this hook approval. <strong>Trust all and continue</strong> also approves waiting hooks of other tools.</p>
         <p>Monot needs Codex 0.157.0 or later. It works in the Codex CLI and the desktop app on your own machine, not in Codex cloud.</p>
       </div>
       <p>The install script downloads the <a href="https://github.com/rajnandan1/monot/releases/latest">latest release</a>, verifies its SHA-256 hash, checks <code>monot version</code>, and moves the binary to <code>~/.local/bin/monot</code>. No Rust toolchain is required. Keep <code>~/.local/bin</code> on your <code>PATH</code>. Claude Code needs it to find <code>monot</code>. Codex finds it anyway, but your terminal needs it for <code>monot doctor</code>.</p>
@@ -184,7 +184,7 @@ curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | 
       <details class="more"><summary>Details</summary><p>While the Claude Code plugin is older than the binary, each session start retries the plugin update without the 24-hour wait. If versions differ and require manual action, the next session prints the exact command to run.</p></details>
 
       <h2 id="uninstall">Disable or uninstall</h2>
-      <p>If your other coding agent still uses Monot, keep the binary (<code>~/.local/bin/monot</code>) and the folder <code>~/.monot/</code>: both agents share them.</p>
+      <p>If you also use Monot in a second coding agent, keep the binary (<code>~/.local/bin/monot</code>) and the folder <code>~/.monot/</code>: both agents share them.</p>
       <div class="tabs" role="tablist" aria-label="Coding agent to uninstall from"><button class="tab" role="tab" id="tab-cc-off" aria-controls="panel-cc-off" aria-selected="true" type="button">Claude Code</button><button class="tab" role="tab" id="tab-codex-off" aria-controls="panel-codex-off" aria-selected="false" type="button">Codex</button></div>
       <div id="panel-cc-off" role="tabpanel" aria-labelledby="tab-cc-off">
         <p>To turn Monot hooks off for one session only, launch Claude with <code>MONOT=0 claude</code>. To uninstall Monot:</p>
