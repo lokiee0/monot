@@ -43,7 +43,7 @@ spacing:
 
 # Monot
 
-Monot is a Claude Code plugin that gives a new session the state of the last session on the same branch, plus a few matching memories. This file describes the site in `website/`.
+Monot is a plugin for Claude Code and Codex that gives a new session the state of the last session on the same branch, plus a few matching memories. This file describes the site in `website/`.
 
 To preview the site, open `website/index.html` in a browser, or run `python3 -m http.server -d website` and open http://localhost:8000. There is no build step.
 
