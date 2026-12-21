@@ -4189,3 +4189,176 @@ fn the_mcp_server_calls_itself_monot_with_the_builds_version() {
     m.close();
     assert_eq!(answer["result"]["serverInfo"], json!({"name": "monot", "version": env!("CARGO_PKG_VERSION")}), "{answer}");
 }
+
+fn detach_head(w: &World) {
+    fs::write(
+        w.folder.join(".git/HEAD"),
+        "0123456789abcdef0123456789abcdef01234567\n",
+    )
+    .unwrap();
+}
+
+const CARRY_GOAL: &str = "Build the walrus export for ABC-12, please do it step by step";
+
+#[test]
+fn a_detached_session_starts_its_new_branchs_record_from_the_waiting_turns() {
+    let w = World::new("carry-create");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    turn(
+        &w,
+        "S",
+        "now write the tests for it, all of the edge cases too",
+        "Tests are in commit abc1234f.",
+    );
+    assert!(
+        w.record("").is_none()
+            && !w
+                .home
+                .join(".monot/repos")
+                .join(APP)
+                .join("handoffs")
+                .exists(),
+        "no record while waiting"
+    );
+
+    w.branch("codex/walrus");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("codex--walrus").unwrap();
+    assert!(
+        rec.contains("\nbranch: codex/walrus\n") && rec.contains("\naliases: ABC-12\nwriters: S\n"),
+        "{rec}"
+    );
+    assert!(
+        rec.contains(&format!(
+            "## Goal\n{CARRY_GOAL}\n## Identifiers\ntickets: ABC-12\nprs: #77\ncommits: abc1234f\n"
+        )),
+        "{rec}"
+    );
+    assert!(
+        rec.ends_with("## Last ask\ngo on\n## Last answer\nStep 2 done.\n"),
+        "{rec}"
+    );
+    assert!(
+        session_of(&w, "S").get("pending").is_none(),
+        "cleared after the first turn on a branch"
+    );
+    assert!(
+        log_of(&w, "hop").is_empty(),
+        "a detached HEAD has no task to hop from"
+    );
+}
+
+#[test]
+fn an_existing_record_gets_only_the_waiting_identifiers_behind_its_own() {
+    let w = World::new("carry-existing");
+    w.branch("feat/old");
+    start(&w, "O");
+    let goal = "Fix the otter import for ABC-90, it drops rows";
+    turn(&w, "O", goal, "Fixed in PR #55.");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+
+    w.branch("feat/old");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("feat--old").unwrap();
+    assert!(rec.contains(&format!("## Goal\n{goal}\n")), "{rec}");
+    assert!(
+        rec.contains("tickets: ABC-90, ABC-12\nprs: #55, #77\n"),
+        "{rec}"
+    );
+    assert!(
+        rec.ends_with(&format!(
+            "## Last ask\n{goal}\n## Last answer\nFixed in PR #55.\n"
+        )),
+        "{rec}"
+    );
+    assert!(session_of(&w, "S").get("pending").is_none());
+}
+
+#[test]
+fn only_the_turns_on_a_detached_head_wait_not_the_turns_on_main() {
+    let w = World::new("carry-main-after");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    w.branch("main");
+    turn(
+        &w,
+        "S",
+        "now look at the importer on main please",
+        "Opened PR #88.",
+    );
+    w.branch("feat/t");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("feat--t").unwrap();
+    assert!(
+        rec.contains(&format!("## Goal\n{CARRY_GOAL}\n"))
+            && rec.contains("prs: #77\n")
+            && !rec.contains("#88"),
+        "{rec}"
+    );
+
+    w.branch("main");
+    start(&w, "M");
+    turn(
+        &w,
+        "M",
+        "now look at the importer on main please",
+        "Opened PR #88.",
+    );
+    detach_head(&w);
+    turn(&w, "M", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    assert!(
+        w.record("main").is_none() && log_of(&w, "trunk").is_empty(),
+        "a detached turn is not a turn on trunk"
+    );
+    w.branch("feat/u");
+    turn(&w, "M", "go on", "Step 2 done.");
+    let rec = w.record("feat--u").unwrap();
+    assert!(
+        rec.contains(&format!("## Goal\n{CARRY_GOAL}\n"))
+            && rec.contains("prs: #77\n")
+            && !rec.contains("#88"),
+        "{rec}"
+    );
+}
+
+#[test]
+fn a_session_that_starts_on_main_gives_its_new_branch_nothing_from_main() {
+    let w = World::new("carry-trunk");
+    w.branch("main");
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    assert!(session_of(&w, "S").get("pending").is_none());
+    w.branch("feat/t");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("feat--t").unwrap();
+    let body = rec.split_once("\n---\n").unwrap().1;
+    assert_eq!(body, "## Last ask\ngo on\n## Last answer\nStep 2 done.\n");
+}
+
+#[test]
+fn waiting_turns_reach_no_other_session_and_no_other_repo() {
+    let w = World::new("carry-own");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+
+    w.branch("feat/x");
+    start(&w, "O");
+    assert!(w.pushed("O", "status of ABC-12?").is_none(), "never pushed");
+    turn(&w, "O", "go on", "Done.");
+    assert!(!w.record("feat--x").unwrap().contains("#77"));
+
+    let api = w.repo("api", Some("git@github.com:someone/api.git"));
+    api.branch("feat/y");
+    turn(&api, "S", "go on", "Done.");
+    let rec = w.record_in("github.com/someone/api", "feat--y").unwrap();
+    assert!(
+        !rec.contains("#77") && !rec.contains("walrus") && !rec.contains("ABC-12"),
+        "{rec}"
+    );
+}
