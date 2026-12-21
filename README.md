@@ -22,7 +22,7 @@ Full documentation and guides live at https://monot.dev/docs/ (including [Auto m
 
 ## What your assistant sees
 
-This example is made up and comes from Claude Code. In Codex the text is the same. The tool that it names is `mcp__plugin_monot_monot__recall` in Claude Code and `mcp__monot__recall` in Codex. Yesterday a session worked on ticket ABC-12, on the branch `abc-12-empty-rows`. Today you open a new session in the same repo. You type `pick up ABC-12, the Windows job still times out`. Before the assistant reads your prompt, Monot adds this text to its context:
+This example is made up and comes from Claude Code. Codex shows the same text, with the tool name `mcp__monot__recall`. Yesterday a session worked on ticket ABC-12, on the branch `abc-12-empty-rows`. Today you open a new session in the same repo. You type `pick up ABC-12, the Windows job still times out`. Before the assistant reads your prompt, Monot adds this text to its context:
 
 ```
 Handoff record for branch abc-12-empty-rows, last written 2026-09-30T17:42:08Z by an earlier session on this task (github.com/acme/exporter/handoffs/abc-12-empty-rows). It reflects what was true then; check the working tree before acting on it.
@@ -55,7 +55,7 @@ Prebuilt release binaries support **macOS on Apple silicon** (`Darwin arm64`) an
 curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
 ```
 
-The script verifies the release's SHA-256 hash and needs no Rust. Claude Code and your terminal need `~/.local/bin` on your `PATH`; Codex finds `monot` anyway. Then add the plugin to the coding agent that you use. If you use both, run both blocks.
+The script verifies the release's SHA-256 hash and needs no Rust. Claude Code and your terminal need `~/.local/bin` on your `PATH`; Codex finds `monot` anyway, because the Codex plugin's hook lines put `~/.local/bin` on `PATH` themselves. Then add the plugin to the coding agent that you use. If you use both, run both blocks.
 
 ### Claude Code
 

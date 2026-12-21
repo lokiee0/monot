@@ -39,6 +39,13 @@
     select(tabs[0]);
   }
 
+  const target = location.hash && document.getElementById(location.hash.slice(1));
+  const closed = target && target.closest('[role="tabpanel"][hidden]');
+  if (closed) {
+    document.querySelector(`[aria-controls="${closed.id}"]`).click();
+    target.scrollIntoView();
+  }
+
   const live = document.getElementById('live');
   for (const button of document.querySelectorAll('.copy')) {
     const label = button.querySelector('span');

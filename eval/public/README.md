@@ -38,7 +38,7 @@ A pick request holds the names and descriptions of the set's memories, the sessi
 python3 eval/public.py --binary "$(command -v monot)" --codex
 ```
 
-The hooks are those of `codex-plugin/hooks/hooks.json`: the replay runs their `monot` commands with `--codex`. The scratch home has Monot in Claude Code too, so the set's Claude Code memory files count. Without a logged-in `codex` the run stops and names `--no-picks`.
+The hooks are those of `codex-plugin/hooks/hooks.json`: the replay runs their `monot` commands with `--codex`. The scratch home has Monot in Claude Code too, so the set's Claude Code memory files count. This is a setting of the replay only: a Codex user does not need Claude Code. Without a logged-in `codex` the run stops and names `--no-picks`.
 
 `--codex --no-picks` needs only Python 3 and the binary. The published Codex numbers are in [RESULTS-codex.md](RESULTS-codex.md) and [result-codex.json](result-codex.json).
 
