@@ -215,6 +215,13 @@ pub fn identity_of(home: &Path, sid: &str) -> Option<String> {
     load(&home.join("extract").join(format!("{sid}.json"))).map(|e| e.identity).filter(|i| !i.is_empty())
 }
 
+/// A Codex session's `branches` list, empty for a session with no queue entry.
+pub fn branches_of(home: &Path, sid: &str) -> Vec<(i64, String)> {
+    load(&home.join("extract").join(format!("{sid}.json")))
+        .map(|e| e.branches)
+        .unwrap_or_default()
+}
+
 fn load(path: &Path) -> Option<Entry> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
