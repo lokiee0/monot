@@ -93,6 +93,12 @@ pub fn job(started: u128) -> crate::Result<()> {
 /// The result file's JSON, or None; `line` gets the usage, the picked memory and why it was skipped or dropped.
 fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Value>> {
     let home = crate::home();
+    if crate::codex()
+        && let Some(why) = extract::kept_back(input["transcript_path"].as_str().unwrap_or(""))
+    {
+        line["skip"] = json!(why);
+        return Ok(None);
+    }
     let settings = Settings::load(&home)?;
     let prompt = input["prompt"].as_str().unwrap_or("");
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
@@ -143,7 +149,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     }
     let body = json!({
         "model": settings.model,
-        "messages": [{"role": "system", "content": if sent > 0 { SYSTEM_FILE } else { SYSTEM }},
+        "messages": [{"role": "system", "content": extract::system(if sent > 0 { SYSTEM_FILE } else { SYSTEM })},
                      {"role": "user", "content": user}],
         "response_format": {"type": "json_schema", "json_schema": {"name": "pick", "strict": true, "schema":
             {"type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}},
@@ -257,7 +263,7 @@ fn message(
     };
     let room_with = |system: &str, files: &str| {
         MAX_INPUT
-            .checked_sub(system.chars().count() + frame(files, "").chars().count())
+            .checked_sub(extract::system(system).chars().count() + frame(files, "").chars().count())
             .and_then(|r| r.checked_sub(NO_TURN.chars().count()))
     };
     let mut room = room_with(SYSTEM, "")?;
