@@ -399,7 +399,9 @@ pub fn list<'a>(sessions: impl Iterator<Item = &'a Session>, k: usize) -> Vec<St
             Some(_) => first(turns_of(s, 0).ok()?)?,
             None => claude_first(&s.path)?,
         };
-        let prompt: String = index::squash(&scanner.redact(&t.ask).0).chars().take(PROMPT_CHARS).collect();
+        // A list line has room for the request only, not for the desktop app's context above it.
+        let ask = &t.ask[s.codex.as_ref().map_or(0, |_| codex::request_at(&t.ask))..];
+        let prompt: String = index::squash(&scanner.redact(ask).0).chars().take(PROMPT_CHARS).collect();
         Some(format!("{}{} {}: {prompt}", s.id, mark(&s.path), stamp(t.at, &t.branch)))
     };
     sessions.filter_map(line).take(k).collect()

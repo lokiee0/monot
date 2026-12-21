@@ -627,11 +627,30 @@ fn history_shows_a_desktop_app_prompt_without_monots_paste_marks() {
     let w = World::new("context-block");
     let prompt = "# Context from my IDE setup:\n\n## Active file: src/export.rs\n\n## My request for Codex:\nFix the walrus export.";
     let [listed, found, read] = shown(&w, "app", prompt);
-    assert!(listed.ends_with("feat/x: # Context from my IDE setup: ## Active file: src/export.rs ## My request for Codex: Fix the walrus export."), "{listed}");
+    assert!(
+        listed.ends_with("feat/x: Fix the walrus export."),
+        "{listed}"
+    );
     assert!(
         found.contains("## My request for Codex: Fix the walrus export."),
         "{found}"
     );
+    assert!(
+        read.ends_with(&format!("[user] {prompt}\n[assistant] Done.")),
+        "{read}"
+    );
+}
+
+#[test]
+fn the_list_shows_the_request_after_the_last_heading_and_a_hit_and_a_read_show_it_all() {
+    let w = World::new("request");
+    let prompt = "## My request for Codex:\nan old walrus request, quoted.\n\n## My request for Codex:\nFix the walrus export.";
+    let [listed, found, read] = shown(&w, "app", prompt);
+    assert_eq!(
+        listed,
+        "app (Codex) 2026-01-10T09:00:00Z feat/x: Fix the walrus export."
+    );
+    assert!(found.contains("an old walrus request, quoted."), "{found}");
     assert!(
         read.ends_with(&format!("[user] {prompt}\n[assistant] Done.")),
         "{read}"

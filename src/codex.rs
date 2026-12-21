@@ -14,7 +14,7 @@ const REQUEST: &str = "## My request for Codex:";
 const PASTED_CHARS: usize = 1000;
 
 /// Where the typed part of a prompt starts.
-fn request_at(prompt: &str) -> usize {
+pub fn request_at(prompt: &str) -> usize {
     prompt.rfind(REQUEST).map_or(0, |i| i + REQUEST.len())
 }
 
