@@ -38,7 +38,7 @@ fn a_pipe_gets_the_terminal_message_even_with_monot_off() {
     let (out, err, code) = dashboard("pipe", ("MONOT", "0"));
     assert_eq!(
         err,
-        "monot: dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a Claude Code tool\n"
+        "monot: dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a coding agent's tool\n"
     );
     assert_eq!((out.as_str(), code), ("", 1));
 }

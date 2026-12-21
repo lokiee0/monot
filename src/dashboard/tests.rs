@@ -1,8 +1,8 @@
 use super::overview::slices;
 use super::trends::{date, level, percent_runs};
 use super::*;
-use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::Terminal;
 use serde_json::json;
 use std::f64::consts::TAU;
 use std::io::Write;
@@ -312,7 +312,7 @@ fn month() -> Dash {
 
 const OVERVIEW: [&str; 36] = [
     " ◆ monot 0.21.0   Overview │ Live feed │ Trends                                   all repos · newest log line 2 min ago",
-    "╭ memory reached Claude · last 24 h ───────────────────────────────────────────────────────────────────────────────────╮",
+    "╭ prompts that got a memory · last 24 h ───────────────────────────────────────────────────────────────────────────────╮",
     "│       ⠄⠄⠅⠅⣿⣿⣶⣦⣄                                      64 of 128 prompts got a memory                                  │",
     "│     ⠄⠅⠅⠅⠅⠅⣿⣿⣿⣿⣿⣷⣄                                                                                                    │",
     "│    ⠅⠅⠅⠅⠁⠁  ⠈⠙⢿⣿⣿⣿⡆   ██▀▀▀▀  ██▀▀██  ▀▀  ██          ███████████████████████████████                                 │",
@@ -351,7 +351,7 @@ const OVERVIEW: [&str; 36] = [
 
 const OVERVIEW_SMALL: [&str; 24] = [
     " ◆ monot 0.21.0   Overview │ Live feed │ Trends    all repos · newest 2 min ago",
-    "╭ memory reached Claude · last 24 h ───────────────────────────────────────────╮",
+    "╭ prompts that got a memory · last 24 h ───────────────────────────────────────╮",
     "│  █████████████████████████64 of 128 prompts · 50%                            │",
     "│  ⣿ by recall 36  ⠭ by pick only 15  ⡇ handoff record 13  ⠅ no memory 64      │",
     "│    pushes 2                                                                  │",
@@ -378,7 +378,7 @@ const OVERVIEW_SMALL: [&str; 24] = [
 
 const OVERVIEW_FLOOR: [&str; 21] = [
     " ◆ monot 0.21.0   Overview │ Live feed │ Trends             all repos",
-    "╭ memory reached Claude · last 24 h ─────────────────────────────────╮",
+    "╭ prompts that got a memory · last 24 h ─────────────────────────────╮",
     "│  ████████████████████64 of 128 prompts · 50%                       │",
     "│  ⣿ by recall 36  ⠭ by pick only 15  ⡇ handoff record 13            │",
     "│  ⠅ no memory 64    pushes 2                                        │",
@@ -408,7 +408,7 @@ const LIVE: [&str; 36] = [
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "╰ 60 min ago ───────────────────────────────────────────────────────────────────────────────────────────────────── now ╯",
-    "╭ what reached Claude · 24 h ─────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
+    "╭ what Monot did · 24 h ──────────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
     "│ 13:00  app          memory  recall deploy-steps                                                                      │",
     "│ 13:01  app          memory  recall test-db-port                                                                      │",
     "│ 13:02  app          memory  recall use-pnpm                                                                          │",
@@ -447,7 +447,7 @@ const LIVE_UNFOLDED: [&str; 36] = [
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "╰ 60 min ago ───────────────────────────────────────────────────────────────────────────────────────────────────── now ╯",
-    "╭ what reached Claude · 24 h ─────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
+    "╭ what Monot did · 24 h ──────────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
     "│ 13:05  app          memory  pick deploy-steps                                                                        │",
     "│ 13:06  app          recall  75 ms · nothing injected                                                                 │",
     "│ 13:07  app          recall  84 ms · nothing injected                                                                 │",
@@ -480,7 +480,7 @@ const LIVE_UNFOLDED: [&str; 36] = [
 
 const LIVE_FLOOR: [&str; 9] = [
     " ◆ monot  Overview │ Live feed │ Trends",
-    "╭ what reached Claude · 24 h ──────────╮",
+    "╭ what Monot did · 24 h ───────────────╮",
     "│ 14:15  shop   extract 4 facts: 1 ne… │",
     "│ 14:18  -      update  to 0.21.0      │",
     "│ 14:19  shop   memory  recall use-pn… │",
@@ -630,11 +630,9 @@ fn the_calendar_colours_each_day_by_its_share() {
     assert_eq!((high.symbol(), high.bg), ("2", Color::Rgb(230, 255, 117)));
     let today = &buffer[(months[1] + 4 * 3 + 1, top + 1)];
     assert_eq!((today.symbol(), today.bg), ("3", Color::Rgb(80, 92, 44)));
-    assert!(
-        today
-            .modifier
-            .contains(Modifier::BOLD | Modifier::UNDERLINED)
-    );
+    assert!(today
+        .modifier
+        .contains(Modifier::BOLD | Modifier::UNDERLINED));
     // A day with no prompt, and a day before the window, stay dim.
     for x in [months[0] + 4 * 3, months[0]] {
         let cell = &buffer[(x + 1, top + 1)];
@@ -843,7 +841,7 @@ fn no_prompt_in_24_hours_shows_a_line_in_place_of_the_pie() {
         "{}",
         got[2]
     );
-    assert!(!got.iter().any(|r| r.contains("got a memory")));
+    assert!(!got.iter().any(|r| r.contains("by recall")));
 }
 
 #[test]
@@ -1389,7 +1387,7 @@ fn words(d: &mut Dash, tab: Tab) -> String {
 fn assert_new_install(mut d: Dash) {
     d.tick(&db(), now());
     d.home = HOME.into();
-    let message = "No log line yet. Monot writes /Users/dev/.monot/log/monot.jsonl when a Claude Code session \
+    let message = "No log line yet. Monot writes /Users/dev/.monot/log/monot.jsonl when a session \
                    starts with Monot, and each line shows here.";
     for tab in [Tab::Overview, Tab::Live] {
         let got = words(&mut d, tab);
@@ -1425,9 +1423,7 @@ fn a_quiet_home() {
     assert!(screen(&mut d, 120, 36).contains("newest log line 3 days ago"));
     assert!(got.contains("No log line in the last 24 h."));
     d.narrow = true;
-    assert!(
-        words(&mut d, Tab::Live).contains("No line from github.com/acme/app in the last 24 h.")
-    );
+    assert!(words(&mut d, Tab::Live).contains("No line from github.com/acme/app in the last 24 h."));
 }
 
 #[test]
@@ -1452,17 +1448,15 @@ fn no_daily_stats() {
     let got = words(&mut d, Tab::Trends);
     assert!(
         got.contains(
-            "No daily stats yet. The stats job writes /Users/dev/.monot/stats/daily.jsonl at the start of a Claude \
-             Code session, at most once a day. The last 24 h are on the Overview tab."
+            "No daily stats yet. The stats job writes /Users/dev/.monot/stats/daily.jsonl at the start of a \
+             session, at most once a day. The last 24 h are on the Overview tab."
         ),
         "{got}"
     );
     assert!(got.contains("30 days · no prompts"), "{got}");
     d.daily.error = Some("permission denied".into());
-    assert!(
-        words(&mut d, Tab::Trends)
-            .contains("Cannot read /Users/dev/.monot/stats/daily.jsonl: permission denied.")
-    );
+    assert!(words(&mut d, Tab::Trends)
+        .contains("Cannot read /Users/dev/.monot/stats/daily.jsonl: permission denied."));
 }
 
 #[test]
@@ -1980,7 +1974,8 @@ fn reader_11_an_unreadable_log_clears_when_a_read_works() {
 fn a_held_queue_entry_is_due_again_only_once_its_transcript_grows() {
     let mut r = Reader::new("extract-held");
     r.put("transcript.jsonl", "made-up turns\n");
-    let entry = json!({"transcript": r.path("transcript.jsonl"), "cursor": 0, "held": 14, "ended": true});
+    let entry =
+        json!({"transcript": r.path("transcript.jsonl"), "cursor": 0, "held": 14, "ended": true});
     r.put("extract/s1.json", &entry.to_string());
     r.tick(0);
     assert_eq!(r.dash.due.len(), 0);
@@ -2078,7 +2073,7 @@ fn start_checks_stop_before_the_screen() {
     );
     assert_eq!(
         check("xterm", false, Ok(())).unwrap_err(),
-        "dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a Claude Code tool"
+        "dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a coding agent's tool"
     );
     let denied = io::Error::from_raw_os_error(13);
     assert_eq!(

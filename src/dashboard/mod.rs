@@ -26,7 +26,7 @@ pub const HELP: &str = "\
 Usage: monot dashboard
 
 Opens a live screen of what Monot does. The Overview tab shows how many prompts got a memory
-in the last 24 h, with three health checks. The Live feed tab shows what reached Claude, one
+in the last 24 h, with three health checks. The Live feed tab shows what Monot did, one
 line at a time. The Trends tab shows the last 30 days. It only reads Monot's files and changes
 nothing. The keys are on its last line. Docs: https://monot.dev/docs/dashboard.html
 ";
@@ -65,7 +65,7 @@ fn start_check(
         return Err("dashboard needs a terminal that can move the cursor, and TERM is dumb".into());
     }
     if !terminals {
-        return Err("dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a Claude Code tool".into());
+        return Err("dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a coding agent's tool".into());
     }
     match listed {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
