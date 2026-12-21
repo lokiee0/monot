@@ -16,7 +16,13 @@ Use made-up text in the report, and leave out real secrets, memories and session
 
 ## Supported versions
 
-Only the latest [release](https://github.com/rajnandan1/monot/releases) gets security fixes. A release binary checks for a new release when a session starts, at most once every 24 hours, and installs it. A build from source never updates itself, so run its install command again:
+Only the latest [release](https://github.com/rajnandan1/monot/releases) gets security fixes. A release binary checks for a new release when a session starts, at most once every 24 hours, and installs it, unless you turned the update check off with `update = false` or `MONOT_UPDATE=0`. If an update fails, the old binary stays in place. To update a release binary by hand, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
+```
+
+A build from source never updates itself, so run its install command again:
 
 ```sh
 cargo install --locked --git https://github.com/rajnandan1/monot --root ~/.local
@@ -27,7 +33,7 @@ cargo install --locked --git https://github.com/rajnandan1/monot --root ~/.local
 Report it when Monot does one of these:
 
 - It sends a secret that the secret scan (the gitleaks rules plus Monot's own rule) finds, instead of replacing it with `[REDACTED:<rule-id>]`.
-- It makes a network request other than extraction, picks and the update check, or makes one of them after you turned it off with `extract = false`, `pick = false` or `update = false` in `~/.monot/extract.toml`.
+- It makes a network request other than extraction, picks and the update check, or makes one of them after you turned it off with `extract = false`, `pick = false` or `update = false` in `extract.toml`. That file is in `~/.monot/`, or in the folder that `MONOT_HOME` names when it is set.
 - Extraction or a pick sends text of a Claude Code session to OpenAI, or text of a Codex session to Anthropic.
 - It adds a memory of one repo to a session of another repo, or a handoff record to a session of a repo with another owner. Global habits, the memories that apply in every repo, reach every session by design.
 - The update check or `install.sh` (the install script at the root of this repo) installs a binary that does not match the `.sha256` file of the same Monot release.
