@@ -291,6 +291,12 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False):
         log = os.path.join(orhome, "log", "monot.jsonl")
         if not planted:  # the first call
             os.makedirs(orhome, exist_ok=True)
+            if codex:
+                # The set holds Claude Code memory files, which a Codex session reads only with Monot in Claude Code too.
+                plugins = os.path.join(env["HOME"], ".claude", "plugins", "installed_plugins.json")
+                os.makedirs(os.path.dirname(plugins), exist_ok=True)
+                with open(plugins, "w") as fh:
+                    json.dump(dict(plugins={"monot@monot": []}), fh)
             if picks:
                 notes.append(codex_plan(binary, env, codex_auth()) if codex else plan_home(binary, env, real_home))
             else:
