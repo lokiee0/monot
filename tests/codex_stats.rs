@@ -427,8 +427,8 @@ fn a_transcript_that_monot_cannot_read_gives_no_turns_and_one_unread_line() {
     assert_eq!(
         unread,
         [
-            json!({"event": "unread", "session": damaged, "version": "", "history_mode": "", "coding_agent": "codex"}),
-            json!({"event": "unread", "session": legacy, "version": "0.180.0", "history_mode": "legacy",
+            json!({"event": "unread", "session": damaged, "codex_version": "", "history_mode": "", "coding_agent": "codex"}),
+            json!({"event": "unread", "session": legacy, "codex_version": "0.180.0", "history_mode": "legacy",
                 "coding_agent": "codex"}),
         ]
     );
@@ -457,6 +457,26 @@ fn a_session_that_no_model_reads_is_no_extraction_run() {
     assert_eq!(
         (&row["extraction_runs"], &row["codex"]["extraction_runs"]),
         (&json!(1), &json!(1))
+    );
+}
+
+#[test]
+fn a_codex_turn_takes_the_branch_that_the_capture_job_noted() {
+    let h = Home::new("branches");
+    h.codex();
+    let entry =
+        json!({"coding_agent": "codex", "branches": [[ms("2026-01-10T08:00:00Z"), "feat/other"]]});
+    fs::create_dir_all(h.path(".monot/extract")).unwrap();
+    fs::write(
+        h.path(&format!(".monot/extract/{CODEX}.json")),
+        entry.to_string(),
+    )
+    .unwrap();
+    h.job();
+    // The session never was on the pushed record's branch, whatever the first line of its transcript says.
+    assert_eq!(
+        h.row()["codex"]["right_pushes"],
+        json!({"right": 0, "wrong": 1, "unjudged": 0})
     );
 }
 

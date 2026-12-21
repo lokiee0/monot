@@ -2190,9 +2190,9 @@ fn the_feed_reads_the_lines_of_codex_sessions() {
     let skip =
         json!({"event": "extract", "session": "cx000001", "to": 9, "skip": "model provider"});
     add(&mut d, "14:20:00", APP, coded(skip));
-    let unread = json!({"event": "unread", "session": "cx000002", "version": "0.180.0"});
+    let unread = json!({"event": "unread", "session": "cx000002", "codex_version": "0.180.0"});
     add(&mut d, "14:21:00", APP, coded(unread));
-    let damaged = json!({"event": "unread", "session": "cx000003", "version": ""});
+    let damaged = json!({"event": "unread", "session": "cx000003", "codex_version": ""});
     add(&mut d, "14:22:00", SHOP, coded(damaged));
     add(
         &mut d,

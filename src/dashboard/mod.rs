@@ -369,18 +369,16 @@ fn scan(home: &Path, codex_home: &Path, now: i64) -> (Vec<i64>, usize, usize) {
             if !codex::size(transcript, inherited).is_some_and(unseen) {
                 continue;
             }
-            // ken: reads the whole session at each scan (largest real file 1.4 MB); read its ends when a scan is measured over 100 ms
-            let Ok(session) = codex::read(transcript) else {
-                continue;
-            };
-            let other = codex::meta(&session.data).is_some_and(|m| {
-                m.model_provider == "openai" && codex::other_account(&m, codex_home)
-            });
+            let other = codex::locate(transcript)
+                .and_then(|path| codex::head(&path))
+                .is_some_and(|m| {
+                    m.model_provider == "openai" && codex::other_account(&m, codex_home)
+                });
             if other {
                 waiting += 1;
                 continue;
             }
-            codex::last_time(&session.data).unwrap_or_else(|| modified_ms(transcript))
+            extract::codex_quiet_clock(transcript)
         } else {
             let Ok(meta) = fs::metadata(transcript) else {
                 continue;
@@ -395,14 +393,6 @@ fn scan(home: &Path, codex_home: &Path, now: i64) -> (Vec<i64>, usize, usize) {
         }
     }
     (due, failed, waiting)
-}
-
-/// The mtime of a Codex transcript wherever it is now, for one without a finished item.
-fn modified_ms(transcript: &Path) -> i64 {
-    codex::locate(transcript)
-        .and_then(|p| fs::metadata(p).ok()?.modified().ok())
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 #[derive(Default)]

@@ -438,7 +438,10 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
         }
         "unread" => line(
             "error",
-            format!("cannot read this session of Codex {}", text("version")),
+            format!(
+                "cannot read this session of Codex {}",
+                text("codex_version")
+            ),
             Tone::Red,
         ),
         "update" if v["result"] == "updated" => Item {

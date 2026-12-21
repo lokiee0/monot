@@ -652,8 +652,8 @@ fn check_transcripts(
             continue;
         };
         if let Some((version, history_mode)) = &s.unread {
-            unread.push(json!({"event": "unread", "session": sid, "version": version, "history_mode": history_mode,
-                               "coding_agent": "codex"}));
+            unread.push(json!({"event": "unread", "session": sid, "codex_version": version,
+                               "history_mode": history_mode, "coding_agent": "codex"}));
         }
         for (day, e) in checks.remove(sid).unwrap_or_default() {
             let row = rows.get_mut(day).expect("a check only for an open day");
@@ -880,7 +880,14 @@ fn session(files: &Files, sid: &str) -> crate::Result<Option<Session>> {
     if !by_codex {
         return Ok(if_there(path, fs::read(path))?.map(|data| Session::new(&data)));
     }
-    Ok(if_there(path, codex::read(path))?.map(|joined| Session::codex(&joined.data)))
+    Ok(if_there(path, codex::read(path))?.map(|joined| Session::codex(&joined.data, &noted_branches(sid))))
+}
+
+/// The `branches` of the session's queue entry: the branch at the end of each turn, which the capture job notes.
+fn noted_branches(sid: &str) -> Vec<(i64, String)> {
+    let entry = fs::read(crate::home().join("extract").join(format!("{sid}.json"))).unwrap_or_default();
+    let entry: Value = serde_json::from_slice(&entry).unwrap_or_default();
+    serde_json::from_value(entry["branches"].clone()).unwrap_or_default()
 }
 
 /// None for a path that is gone or that Monot may not read. Any other error may pass, so it fails the run: counts without
@@ -918,11 +925,13 @@ impl Session {
     }
 
     /// A damaged packed file is read as empty, and a legacy file holds no turns.
-    fn codex(transcript: &[u8]) -> Session {
+    fn codex(transcript: &[u8], branches: &[(i64, String)]) -> Session {
+        let mut turns = codex::turns(transcript);
+        codex::on_branches(&mut turns, branches);
         let meta = codex::meta(transcript);
         let unread = (transcript.is_empty() || meta.as_ref().is_some_and(|m| m.history_mode == "legacy"))
             .then(|| meta.map_or_else(Default::default, |m| (m.cli_version, m.history_mode)));
-        Session { unread, ..Session::of(codex::turns(transcript), vec![]) }
+        Session { unread, ..Session::of(turns, vec![]) }
     }
 
     fn of(turns: Vec<(Turn, usize)>, queued: Vec<(i64, String)>) -> Session {
