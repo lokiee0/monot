@@ -1,4 +1,5 @@
 mod cli;
+mod codex;
 mod dashboard;
 mod doctor;
 mod extract;

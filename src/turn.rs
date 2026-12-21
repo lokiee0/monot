@@ -89,7 +89,7 @@ pub fn is_notification(prompt: &str) -> bool {
 /// The first words of the prompts that Orca types into a session: a coordinator's brief and a hand-over.
 const RELAYED: [&str; 2] = ["Please carry out this task from my Orca coordinator", "Continue work from the prior Orca session"];
 
-fn relayed(prompt: &Value, ask: &str) -> bool {
+pub(crate) fn relayed(prompt: &Value, ask: &str) -> bool {
     let first = ask.trim_start().lines().next().unwrap_or("");
     prompt["origin"]["kind"].as_str().is_some_and(|k| k != "human")
         || RELAYED.iter().any(|p| first.starts_with(p))
