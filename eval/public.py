@@ -2,7 +2,7 @@
 """The public eval set (eval/public/) replayed through the monot binary the way a default install behaves: the gate,
 the picks and the habit list.
 
-    python3 eval/public.py [--binary PATH] [--json OUT] [--no-picks]
+    python3 eval/public.py [--binary PATH] [--json OUT] [--no-picks] [--codex]
 
 Prints precision, false injections, carry-over and the recall hook's latency as a Markdown table, each with its count,
 for the gate alone and for the default install; --json also writes them as one JSON object. A pick needs a model, so
@@ -10,6 +10,10 @@ the run calls the `claude` of this machine through the Plan provider. --no-picks
 call and no network. When a pick job fails, times out or is missing, the first line says how many, the exit code is 1
 and --json writes no file. eval/public/README.md says what the set holds and gives each number's numerator and
 denominator.
+
+--codex writes each made-up session as a Codex transcript in a scratch CODEX_HOME and runs the hooks with --codex. A
+pick then calls the `codex` of this machine, on the account that it is logged in to, and the numbers go to
+RESULTS-codex.md and result-codex.json in eval/public/.
 """
 import argparse
 import glob
@@ -32,7 +36,11 @@ SET = os.path.join(REPO, "eval", "public")
 HOME = "/made-up/home"
 GATE_ALONE = "extract = false\npick = false\n"
 NO_LOGIN = "picks need a `claude` that is logged in, and %s. Run with --no-picks to replay the gate alone, with no model call."
+NO_CODEX = ("picks with --codex need a `codex` that is logged in, and %s. Run with --codex --no-picks to replay the gate "
+            "alone, with no model call.")
 ORIGINS = ("gate", "pick")
+# The reader of Codex transcripts needs "paginated", and the oldest Codex that Monot runs in is 0.157.0.
+CODEX_VERSION = "0.174.0"
 
 
 def load(root=SET):
@@ -54,6 +62,86 @@ def load(root=SET):
     if named - set(memories):
         sys.exit("labels name memories that the set does not hold: %s" % ", ".join(sorted(named - set(memories))))
     return memories, sorted(sessions, key=lambda s: s["first"])
+
+
+def codex_item(name, args, output, cwd, call):
+    """The Codex item of one tool call of the set."""
+    if name in ("Bash", "Read"):
+        command = args["command"] if name == "Bash" else "sed -n '1,200p' " + args["file_path"]
+        return "CommandExecution", dict(id=call, command=["/bin/zsh", "-lc", command], cwd="file://" + cwd,
+                                        source="unified_exec_startup", status="completed", exit_code=0,
+                                        aggregated_output=output if name == "Bash" else "")
+    if name not in ("Edit", "Write"):
+        sys.exit("--codex has no Codex form for the tool %s" % name)
+    old, new = args.get("old_string", ""), args.get("new_string", args.get("content", ""))
+    diff = "@@ -1 +1 @@\n-%s\n+%s\n" % (old, new)
+    change = dict(type="update", unified_diff=diff, move_path=None)
+    return "FileChange", dict(id=call, changes={args["file_path"]: change}, status="completed")
+
+
+def codex_transcript(s, account):
+    """The lines of session `s` as a Codex transcript, and its turns, each with the index of its first line. A task
+    notification is left out, and what Claude did after it stays in the turn before."""
+    with open(s["path"], encoding="utf-8") as fh:
+        raw = [json.loads(line) for line in fh]
+    outputs = {}
+    for o in raw:
+        content = o["message"]["content"]
+        for b in content if isinstance(content, list) else []:
+            if b.get("type") == "tool_result":
+                r = o.get("toolUseResult")
+                outputs[b["tool_use_id"]] = r.get("stdout", "") if isinstance(r, dict) else r if isinstance(r, str) else ""
+    meta = dict(id=s["sid"], session_id=s["sid"], timestamp=raw[0]["timestamp"], cwd=s["cwd"], originator="codex-tui",
+                cli_version=CODEX_VERSION, source="cli", thread_source="user", model_provider="openai",
+                history_mode="paginated", git=dict(branch=s["turns"][0]["branch_start"]))
+    if account:
+        meta["creator_account_id"] = account
+    lines, turns, starts = [], [], {t["line"]: t for t in s["turns"]}
+
+    def add(at, kind, payload):
+        lines.append(dict(timestamp=at, type=kind, payload=payload))
+
+    def item(at, kind, fields):
+        add(at, "event_msg", dict(type="item_completed", turn_id="t%d" % (len(turns) - 1), item=dict(type=kind, **fields)))
+
+    add(raw[0]["timestamp"], "session_meta", meta)
+    for n, o in enumerate(raw):
+        at, t = o["timestamp"], starts.get(n)
+        if t and "<task-notification>" not in t["ask"]:
+            turn_id = "t%d" % len(turns)
+            turns.append(dict(t, line=len(lines)))
+            add(at, "event_msg", dict(type="task_started", turn_id=turn_id,
+                                      turn_attribution=dict(turn_id=turn_id, turn_trigger=None)))
+            add(at, "turn_context", dict(turn_id=turn_id, cwd=s["cwd"],
+                                         model=next((g["model"] for g in t["groups"] if g["model"]), "")))
+            item(at, "UserMessage", dict(id="u%d" % n, content=[dict(type="text", text=t["ask"])]))
+        elif t:
+            before = turns[-1]
+            turns[-1] = dict(before, end=t["end"], branch_end=t["branch_end"],
+                             **{k: before[k] + t[k] for k in ("groups", "tools", "results")})
+            if "tool_at" in t:
+                turns[-1].setdefault("tool_at", t["tool_at"])
+        elif o["type"] == "assistant":
+            for i, b in enumerate(o["message"]["content"]):
+                if b["type"] == "text":
+                    item(at, "AgentMessage", dict(id="a%d-%d" % (n, i), content=[dict(type="Text", text=b["text"])],
+                                                  phase="final_answer"))
+                elif b["type"] == "tool_use":
+                    item(at, *codex_item(b["name"], b["input"], outputs.get(b["id"], ""), s["cwd"], b["id"]))
+    return lines, turns
+
+
+def as_codex(sessions, folder, account=None):
+    """The sessions of `load` with each transcript written into `folder` as a Codex one. `account` is the id of the
+    login that a pick's call goes to; a pick waits for a session of another account."""
+    out = []
+    for s in sessions:
+        lines, turns = codex_transcript(s, account)
+        path = os.path.join(folder, s["sid"] + ".jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(line) + "\n" for line in lines)
+        out.append(dict(s, path=path, turns=turns, end_line=len(lines), real=[t for t in turns if t["real"]]))
+    return out
 
 
 def scope_of(address):
@@ -91,26 +179,44 @@ def lines_in(path):
 
 
 def hook(binary, env, folder, sid, *args, **payload):
-    """One hook of plugin/hooks/hooks.json through the binary, as Claude Code calls it for session `sid` in `folder`.
-    Returns the text that the hook adds to Claude's context."""
-    out = subprocess.run((binary,) + args, input=json.dumps(dict(payload, session_id=sid, cwd=folder)).encode(),
-                         env=dict(env, CLAUDE_PROJECT_DIR=folder), capture_output=True).stdout
+    """One hook of plugin/hooks/hooks.json through the binary, as the coding agent of `env` calls it for session `sid`
+    in `folder`. Returns the text that the hook adds to the model's context."""
+    out = harness.run_hook(binary, env, folder, args, dict(payload, session_id=sid))
     return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out.strip() else ""
 
 
-def plan_home(binary, env, real_home):
-    """Makes the scratch home of `env` a default install that can reach the Plan provider. Its extract.toml is the one
-    that the binary writes at a session start in a home without one, plus `extract = false`, because the set's memories
-    stand in for extraction. It gets the login of this machine's `claude` (`harness.plan_env`), and a `claude` first on
-    PATH that notes the model of each call and then runs the real one. Returns the file of those notes. Stops the run
-    when `claude` is missing or not logged in."""
+def default_install(binary, env):
+    """Gives the scratch home of `env` the extract.toml that the binary writes at a session start in a home without
+    one, plus `extract = false`, because the set's memories stand in for extraction. Returns its text."""
     toml = os.path.join(env["MONOT_HOME"], "extract.toml")
     os.remove(toml)
-    hook(binary, env, env["HOME"], "settings", "handoff", hook_event_name="SessionStart", source="startup")
+    claude_code = {k: v for k, v in env.items() if k != "CODEX_HOME"}
+    hook(binary, claude_code, env["HOME"], "settings", "handoff", hook_event_name="SessionStart", source="startup")
     with open(toml, "a") as fh:
         fh.write("extract = false\n")
     with open(toml) as fh:
-        settings = fh.read()
+        return fh.read()
+
+
+def noting(env, program, flag):
+    """A `program` first on the PATH of `env` that notes the model after `flag` of each call and then runs the real one.
+    Returns it and the file of those notes."""
+    name = os.path.basename(program)
+    calls, shim = os.path.join(env["HOME"], name + "-models"), os.path.join(env["HOME"], "bin", name)
+    os.makedirs(os.path.dirname(shim))
+    with open(shim, "w") as fh:
+        fh.write('#!/bin/sh\nprev=\nfor a in "$@"; do\n  [ "$prev" = %s ] && echo "$a" >> %s\n  prev=$a\ndone\n'
+                 'exec %s "$@"\n' % (flag, shlex.quote(calls), shlex.quote(program)))
+    os.chmod(shim, 0o755)
+    env["PATH"] = os.path.dirname(shim) + ":" + env["PATH"]
+    return shim, calls
+
+
+def plan_home(binary, env, real_home):
+    """Makes the scratch home of `env` a default install (`default_install`) that can reach the Plan provider: it gets
+    the login of this machine's `claude` (`harness.plan_env`) and a `claude` that notes the models (`noting`). Returns
+    the file of those notes. Stops the run when `claude` is missing or not logged in."""
+    settings = default_install(binary, env)
     claude = shutil.which("claude")
     if not claude:
         sys.exit(NO_LOGIN % "PATH has no `claude`")
@@ -119,19 +225,45 @@ def plan_home(binary, env, real_home):
         env.update(harness.plan_env(env, settings))
     finally:
         harness.HOME = made_up
-    calls, shim = os.path.join(env["HOME"], "claude-models"), os.path.join(env["HOME"], "bin", "claude")
-    os.makedirs(os.path.dirname(shim))
-    with open(shim, "w") as fh:
-        fh.write('#!/bin/sh\nprev=\nfor a in "$@"; do\n  [ "$prev" = --model ] && echo "$a" >> %s\n  prev=$a\ndone\n'
-                 'exec %s "$@"\n' % (shlex.quote(calls), shlex.quote(claude)))
-    os.chmod(shim, 0o755)
-    env["PATH"] = os.path.dirname(shim) + ":" + env["PATH"]
+    shim, calls = noting(env, claude, "--model")
     if subprocess.run([shim, "auth", "status"], env=env, stdin=subprocess.DEVNULL, capture_output=True).returncode:
         sys.exit(NO_LOGIN % "`claude auth status` says that this one is not")
     return calls
 
 
-def replay(binary, memories, sessions, root=SET, picks=False):
+def codex_auth():
+    """The login file of this machine's `codex`."""
+    return os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "auth.json")
+
+
+def codex_account(auth):
+    """The account id in the login file, the one field that the binary reads too; None without the file."""
+    if not os.path.exists(auth):
+        return None
+    with open(auth) as fh:
+        return (json.load(fh).get("tokens") or {}).get("account_id")
+
+
+def codex_plan(binary, env, auth):
+    """`plan_home` for --codex: the scratch CODEX_HOME gets the login file `auth`, and MONOT_CODEX names a `codex` that
+    notes the models. Stops the run when `codex` is missing or not logged in."""
+    default_install(binary, env)
+    codex = shutil.which("codex")
+    if not codex:
+        sys.exit(NO_CODEX % "PATH has no `codex`")
+    if os.path.exists(auth):
+        os.makedirs(env["CODEX_HOME"], exist_ok=True)
+        # A link, not a copy: a login that `codex` refreshed in a copy would end the user's own.
+        os.symlink(auth, os.path.join(env["CODEX_HOME"], "auth.json"))
+    env["PATH"] = os.path.dirname(codex) + ":" + env["PATH"]
+    env["MONOT_CODEX"], calls = noting(env, codex, "-m")
+    if subprocess.run([env["MONOT_CODEX"], "login", "status"], env=env, stdin=subprocess.DEVNULL,
+                      capture_output=True).returncode:
+        sys.exit(NO_CODEX % "`codex login status` says that this one is not")
+    return calls
+
+
+def replay(binary, memories, sessions, root=SET, picks=False, codex=False):
     """Every session through `harness.replay`, in time order, in one scratch home with no update check and no
     extraction. A memory is in the home from its `source` date on, and one without a date from the start, at the
     address the binary gives it there. Each stand-in folder holds the files of trees/<repo>/, so the rot check has a
@@ -143,9 +275,12 @@ def replay(binary, memories, sessions, root=SET, picks=False):
     prompt hook starts a pick job for every prompt that it searches for, a short one too (pick::start). A turn with no
     tool call gets no `deliver`, so its pick is dropped, as in a live session.
 
+    With `codex` the sessions are those of `as_codex` and the hooks are Codex's; a default install then reaches a model
+    through the user's own `codex` (`codex_plan`).
+
     Returns `got`, the set addresses that reached Claude on each prompt by (session, turn) and by origin (gate, pick);
     `habits`, the habit list of each session; the handoff record `pushes` that `harness.replay` read; `pushed`, the
-    sessions with a push in the binary's log; the recall `timings` in ms; the binary's `errors`; and `jobs`, what the
+    sessions with a push in the binary's log; the recall `timings` in ms; the binary's `errors`; how many Stops left a transcript `unread`; and `jobs`, what the
     pick jobs did (`pick_jobs`)."""
     dated = {a: harness.fact_date(p) for a, p in memories.items()}
     real_home = harness.HOME
@@ -157,7 +292,7 @@ def replay(binary, memories, sessions, root=SET, picks=False):
         if not planted:  # the first call
             os.makedirs(orhome, exist_ok=True)
             if picks:
-                notes.append(plan_home(binary, env, real_home))
+                notes.append(codex_plan(binary, env, codex_auth()) if codex else plan_home(binary, env, real_home))
             else:
                 with open(os.path.join(orhome, "extract.toml"), "w") as fh:
                     fh.write(GATE_ALONE)
@@ -175,8 +310,9 @@ def replay(binary, memories, sessions, root=SET, picks=False):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copyfile(src, dst)
             back["builtin/%s/%s" % (harness.slug(folder), name) if scope == "builtin" else real] = address
+        transcript = dict(transcript_path=harness.rollout(env, s)) if codex else {}
         if kind == 0 and picks:
-            listed = hook(binary, env, folder, sid, "habits", hook_event_name="SessionStart", source="startup")
+            listed = hook(binary, env, folder, sid, "habits", hook_event_name="SessionStart", source="startup", **transcript)
             habits[sid] = [back[a] for a in re.findall(r"^- (\S+): ", listed, re.M)]
         if kind == 1:
             marks[sid, i] = lines_in(log)
@@ -185,7 +321,8 @@ def replay(binary, memories, sessions, root=SET, picks=False):
             if any(e.get("event") == "recall" for e in said) and not any(e.get("reason") == "empty-args" for e in said):
                 waits[sid, "t%d" % i] = harness.wait_pick(log, sid, "t%d" % i)
                 if s["turns"][i].get("tool_at"):
-                    hook(binary, env, folder, sid, "deliver", hook_event_name="PostToolUse", prompt_id="t%d" % i)
+                    hook(binary, env, folder, sid, "deliver", hook_event_name="PostToolUse", prompt_id="t%d" % i,
+                         **transcript)
             elif not said and s["turns"][i]["real"]:
                 waits[sid, "t%d" % i] = None
         if notes and os.path.exists(notes[0]):
@@ -195,7 +332,7 @@ def replay(binary, memories, sessions, root=SET, picks=False):
     keep = harness.HOME, tempfile.tempdir
     harness.HOME, tempfile.tempdir = HOME, scratch_dir()
     try:
-        pushes, timings, events, _ = harness.replay(binary, sessions, picks=picks, before=before)
+        pushes, timings, events, _ = harness.replay(binary, sessions, picks=picks, before=before, codex=codex)
     finally:
         harness.HOME, tempfile.tempdir = keep
     got, order = {}, sorted(marks.items(), key=lambda mark: mark[1])
@@ -209,6 +346,7 @@ def replay(binary, memories, sessions, root=SET, picks=False):
             got[e["session"], int(e["prompt_id"][1:])]["pick"].append(back[e["memory"]])
     return dict(got=got, habits=habits, pushes=pushes, pushed={e.get("session") for e in events if e.get("event") == "pushed"},
                 timings=timings, errors=[e.get("error", "") for e in events if e.get("event") == "error"],
+                unread=sum(e.get("event") == "unread" for e in events),
                 jobs=pick_jobs(sessions, events, notes[1:], waits) if picks else None)
 
 
@@ -351,6 +489,7 @@ def table(n):
             v["latency"]["p50_ms"], v["latency"]["p95_ms"], v["latency"]["prompts"]),
         "Binary errors": str(v["binary_errors"]),
     }
+    codex = n.get("coding_agent") == "codex"
     what = {
         "Precision": "memories that reached Claude at a prompt and are labeled useful for the case, of all that reached it",
         "False injections": "memories that reached a case labeled \"nothing should be injected\", of all that reached Claude",
@@ -373,13 +512,15 @@ def table(n):
            p["chose_none"], listed(p["dropped"]), listed(p["errors"])))
     bad = ["FAILED RUN: %d pick job%s did not end cleanly (%s), so the default install's numbers are not a result."
            % (unclean(n), "" if unclean(n) == 1 else "s", listed(p["errors"])), ""] if unclean(n) else []
-    return "\n".join(bad + [
-        "Monot %s on the public eval set, run on %s (UTC) on %s, %s."
-        % (n["version"], n["date"], n["platform"], "picks by %s" % p["model"] if p["ran"] else "no picks"),
+    text = "\n".join(bad + [
+        "Monot %s on the public eval set%s, run on %s (UTC) on %s, %s."
+        % (n["version"], " as Codex sessions" if codex else "", n["date"], n["platform"],
+           "picks by %s" % p["model"] if p["ran"] else "no picks"),
         "", "The set: %d repos, %d sessions, %d memories, %d cases, %d handoff pairs."
         % (s["repos"], s["sessions"], s["memories"], s["cases"], s["handoff_pairs"]),
         "", "| Number | Gate alone | Default install: gate, picks and habit list | What is counted |", "|---|---|---|---|"]
         + ["| %s | %s | %s | %s |" % (k, gate[k], default[k], what[k]) for k in gate] + ["", picks])
+    return text.replace("Claude", "Codex") if codex else text
 
 
 def main(argv=None, root=SET):
@@ -387,17 +528,27 @@ def main(argv=None, root=SET):
     p.add_argument("--binary", default=harness.BINARY, help="the monot binary (default: target/release/monot)")
     p.add_argument("--json", metavar="OUT", help="also write the numbers to OUT as one JSON object")
     p.add_argument("--no-picks", action="store_true", help="replay the gate alone: no model call and no network")
+    p.add_argument("--codex", action="store_true",
+                   help="replay the set as Codex sessions; picks call your own `codex`, and the numbers go to "
+                        "RESULTS-codex.md and result-codex.json in eval/public/")
     args = p.parse_args(argv)
     binary = os.path.abspath(args.binary)
     if not os.path.isfile(binary):
         sys.exit('no binary at %s; run cargo build --release --locked, or pass an installed one: --binary "$(command -v monot)"' % binary)
     version = subprocess.run([binary, "version"], capture_output=True, text=True).stdout.strip()
     memories, sessions = load(root)
-    default, began = None, time.time()
-    if not args.no_picks:
-        default = replay(binary, memories, sessions, root, picks=True)
-    seconds = round(time.time() - began)
-    n = numbers(version, memories, sessions, replay(binary, memories, sessions, root), default, seconds)
+    with tempfile.TemporaryDirectory() as folder:
+        if args.codex:
+            args.json = args.json or os.path.join(root, "result-codex.json")
+            sessions = as_codex(sessions, folder, None if args.no_picks else codex_account(codex_auth()))
+        default, began = None, time.time()
+        if not args.no_picks:
+            default = replay(binary, memories, sessions, root, picks=True, codex=args.codex)
+        seconds = round(time.time() - began)
+        gate = replay(binary, memories, sessions, root, codex=args.codex)
+        n = numbers(version, memories, sessions, gate, default, seconds)
+    if args.codex:
+        n["coding_agent"] = "codex"
     print(table(n))
     if unclean(n):
         sys.exit("%d pick job(s) did not end cleanly%s" % (unclean(n), "; wrote no file to %s" % args.json if args.json else ""))
@@ -405,6 +556,9 @@ def main(argv=None, root=SET):
         with open(args.json, "w") as fh:
             json.dump(n, fh, indent=2)
             fh.write("\n")
+    if args.codex:
+        with open(os.path.join(root, "RESULTS-codex.md"), "w") as fh:
+            fh.write(table(n) + "\n")
 
 
 if __name__ == "__main__":
