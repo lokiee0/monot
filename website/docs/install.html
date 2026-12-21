@@ -87,8 +87,8 @@ sh install.sh</code></pre></div>
       <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy doctor command"><span>Copy</span></button></div><pre><code>monot doctor
 <span class="c"># example output</span>
 ok   binary   monot &lt;version&gt; at /Users/you/.local/bin/monot
-ok   plugin   monot@monot &lt;version&gt; is installed and enabled
-ok   settings provider claude-code, model claude-sonnet-5-5, extraction on, picks on
+ok   plugin   monot@monot &lt;version&gt; is installed and enabled in Claude Code
+ok   settings model claude-sonnet-5-5, extraction on, picks on
 ok   login    claude is logged in with claude.ai
 ok   repo     github.com/acme/exporter: branch abc-12-empty-rows has a handoff record; 14 memories</code></pre></div>
 
@@ -122,12 +122,9 @@ find ~/.monot/repos ~/.monot/global -name '*.md' 2&gt;/dev/null</code></pre></di
 
       <h2 id="update">Update</h2>
       <p>A release build updates itself in the background at most once every 24 hours: it checks for a newer release, verifies its SHA-256 hash, atomically swaps the binary, and updates the plugin. Open sessions pick up the new plugin after you restart Claude Code.</p>
-      <p>To turn automatic update checks off, set <code>MONOT_UPDATE</code> in <code>~/.claude/settings.json</code>:</p>
-      <div class="code" data-copy-root><div class="code-bar"><span>json</span><button class="copy" type="button" aria-label="copy MONOT_UPDATE setting"><span>Copy</span></button></div><pre><code>{
-  <span class="k">"env"</span>: {
-    <span class="k">"MONOT_UPDATE"</span>: "0"
-  }
-}</code></pre></div>
+      <p>To turn automatic update checks off, add this line to <code>~/.monot/extract.toml</code>:</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy update setting"><span>Copy</span></button></div><pre><code><span class="k">update</span> = false</code></pre></div>
+      <p><code>MONOT_UPDATE=0</code> still works and does what <code>update = false</code> does.</p>
       <p>If you enabled Claude Code's own auto-update for the <code>monot</code> marketplace, disable it there too. To update manually:</p>
       <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy manual update commands"><span>Copy</span></button></div><pre><code><span class="c"># update the binary</span>
 curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
