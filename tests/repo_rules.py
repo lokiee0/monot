@@ -20,7 +20,7 @@ SITE = "https://monot.dev/"
 DOCS = sorted(glob.glob("website/docs/*.html"))
 PAGES = ["website/index.html"] + DOCS
 TRACKED = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
-BINARY = (".ico", ".lock", ".mp4", ".png", ".svg", ".webp")
+BINARY = (".ico", ".lock", ".mp4", ".png", ".svg", ".webp", ".zst")
 
 # Commands and MCP tools are only ever added: old plugins and old homes call them. Add a new one here.
 HOOK_COMMANDS = {"mcp", "handoff", "habits", "recall", "capture", "extract", "pick", "deliver", "update"}
