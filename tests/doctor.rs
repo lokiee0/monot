@@ -106,6 +106,10 @@ fn a_healthy_install_prints_five_ok_lines_and_exits_0() {
     assert_eq!(lines.len(), 5, "{lines:?}");
     assert!(lines.iter().all(|l| l.starts_with("ok ")), "{lines:?}");
     assert!(line(&lines, "binary").contains(env!("CARGO_PKG_VERSION")));
+    assert!(
+        line(&lines, "plugin").ends_with("is installed and enabled in Claude Code"),
+        "{lines:?}"
+    );
     assert!(line(&lines, "repo").contains("github.com/someone/app: branch main is trunk"));
     assert!(
         !install.root.join("home/.monot").exists(),
@@ -159,7 +163,10 @@ fn no_claude_on_path_does_not_crash() {
     let lines = lines(&out);
     assert_eq!(out.status.code(), Some(1), "{lines:?}");
     assert_eq!(lines.len(), 5, "{lines:?}");
-    assert!(line(&lines, "plugin").starts_with("skip "));
+    assert_eq!(
+        line(&lines, "plugin"),
+        "skip plugin   claude is not on PATH, so doctor cannot check the plugin in Claude Code"
+    );
     let login = line(&lines, "login");
     assert!(
         login.starts_with("fail ") && login.ends_with("claude auth login"),
@@ -190,7 +197,12 @@ fn help_and_unknown_arguments() {
     for flag in ["--help", "-h"] {
         let out = install.doctor(&[], &[flag]);
         assert_eq!(out.status.code(), Some(0));
-        assert!(String::from_utf8_lossy(&out.stdout).starts_with("Usage: monot doctor"));
+        let help = String::from_utf8_lossy(&out.stdout);
+        assert!(help.starts_with("Usage: monot doctor"));
+        assert!(
+            help.ends_with("It checks each coding agent that has Monot. It changes none of Monot's files and spends no tokens.\n"),
+            "{help}"
+        );
     }
     let out = install.doctor(&[], &["--json"]);
     assert_eq!(out.status.code(), Some(1));
