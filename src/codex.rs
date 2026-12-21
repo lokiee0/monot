@@ -176,18 +176,7 @@ fn files(home: &Path) -> io::Result<Vec<Rollout>> {
                 folders.push(path);
                 continue;
             }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let name = name.strip_suffix(".zst").unwrap_or(name);
-            let Some(ids) = name
-                .strip_prefix("rollout-")
-                .and_then(|n| n.strip_suffix(".jsonl"))
-            else {
-                continue;
-            };
-            // The time, `2026-01-05T10-00-00-`, is 20 characters.
-            let Some(ids) = ids.get(20..) else {
+            let Some(ids) = ids(&path) else {
                 continue;
             };
             let session = ids.split('_').next().unwrap_or(ids).to_string();
@@ -196,6 +185,21 @@ fn files(home: &Path) -> io::Result<Vec<Rollout>> {
         }
     }
     Ok(out)
+}
+
+/// The `<session>[_<new id>]` of a `rollout-<time>-<ids>.jsonl[.zst]` path.
+fn ids(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let name = name.strip_suffix(".zst").unwrap_or(name);
+    // The time, `2026-01-05T10-00-00-`, is 20 characters.
+    name.strip_prefix("rollout-")?
+        .strip_suffix(".jsonl")?
+        .get(20..)
+}
+
+/// The session that a transcript's name holds.
+pub fn session_of(path: &Path) -> Option<&str> {
+    ids(path)?.split('_').next()
 }
 
 /// The Codex home of a transcript path.
