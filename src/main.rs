@@ -331,7 +331,7 @@ fn handoff() -> Result<Value> {
 
 /// The Codex session start hook keeps the path of `codex` for `monot doctor`, rewritten only when it changed.
 fn codex_path() -> Result<()> {
-    let Some(program) = codex().then(codex_program).flatten() else {
+    let Some(program) = codex().then(codex::program).flatten() else {
         return Ok(());
     };
     let file = home().join("codex-path");
@@ -372,63 +372,6 @@ fn codex_unread() -> Option<String> {
          stored before still works. An update of Monot will fix this.",
         version.trim()
     ))
-}
-
-/// The `codex` that runs this session: `MONOT_CODEX`, else, in a hook, the first parent process called `codex`.
-fn codex_program() -> Option<std::ffi::OsString> {
-    static PROGRAM: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
-    PROGRAM
-        .get_or_init(|| {
-            std::env::var_os("MONOT_CODEX")
-                .filter(|p| !p.is_empty())
-                .or_else(|| {
-                    (CODEX.get() == Some(&Codex::Hook))
-                        .then(parent_codex)
-                        .flatten()
-                        .map(Into::into)
-                })
-        })
-        .clone()
-}
-
-fn parent_codex() -> Option<PathBuf> {
-    let mut pid = std::os::unix::process::parent_id();
-    while pid > 1 {
-        let (parent, path) = process(pid)?;
-        if path.file_name().is_some_and(|n| n == "codex") {
-            return Some(path);
-        }
-        pid = parent;
-    }
-    None
-}
-
-/// A process's parent and the path of its program. Linux's `ps` prints only a short name.
-#[cfg(target_os = "linux")]
-fn process(pid: u32) -> Option<(u32, PathBuf)> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let parent = stat
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    Some((
-        parent,
-        fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default(),
-    ))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn process(pid: u32) -> Option<(u32, PathBuf)> {
-    let out = Command::new("/bin/ps")
-        .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
-    let line = String::from_utf8_lossy(&out.stdout);
-    let (parent, path) = line.trim().split_once(' ')?;
-    Some((parent.parse().ok()?, PathBuf::from(path.trim())))
 }
 
 /// Stays under Claude Code's 10,000-character hook cap.
@@ -1132,7 +1075,7 @@ fn detach(args: &[&str], stdin: Stdio) -> Result<std::process::Child> {
         {
             cmd.env_remove(key);
         }
-        if let Some(program) = codex_program() {
+        if let Some(program) = codex::program() {
             cmd.env("MONOT_CODEX", program);
         }
     }
