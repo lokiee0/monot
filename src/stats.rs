@@ -122,7 +122,7 @@ struct Typed {
     push_used: BTreeMap<String, Used>,
 }
 
-/// One local day's row (spec section 4): every field, in this order.
+/// One local day's row: every field, in the order the rows file stores them.
 #[derive(Serialize, Default)]
 pub(crate) struct Row {
     day: String,
@@ -461,7 +461,7 @@ fn day_end_ms(day: &str) -> crate::Result<u64> {
     Ok(end as u64 * 1000)
 }
 
-/// One value from the SQLite the binary bundles, which knows the machine's local time (spec section 6.1).
+/// One value from the bundled SQLite, which knows the machine's local time.
 fn sql<T: rusqlite::types::FromSql>(query: &str, v: impl rusqlite::ToSql) -> crate::Result<T> {
     thread_local!(static DB: rusqlite::Result<rusqlite::Connection> = rusqlite::Connection::open_in_memory());
     DB.with(|db| {
@@ -607,7 +607,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
     r
 }
 
-/// The transcript numbers of the open days (spec section 5), one session's transcript at a time; the cache share and
+/// The transcript numbers of the open days, one session's transcript at a time; the cache share and
 /// the split by model read each session with a line on an open day, by the turns that started on it.
 fn check_transcripts(
     lines: &[(String, Value)],
@@ -1117,7 +1117,7 @@ enum Cell {
     Text(String),
 }
 
-/// The `stats` tool's text (spec section 8.6) of a rows file's bytes: the line on their age, the header, one line per row
+/// The `stats` tool's text of a rows file's bytes: the line on their age, the header, one line per row
 /// from `from` to `to`, and the totals line.
 fn table(from: &str, to: &str, rows: &[u8]) -> crate::Result<String> {
     let rows: Vec<Value> = String::from_utf8_lossy(rows).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
