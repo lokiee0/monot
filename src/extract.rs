@@ -1195,7 +1195,7 @@ pub fn picks_on(home: &Path) -> bool {
 const PICK_CAP: u64 = 50;
 const PLAN_MODEL: &str = "claude-sonnet-5-5";
 /// What SessionStart writes to a home with no `extract.toml`: extraction is on by default, through the Plan provider.
-const DEFAULT_SETTINGS: &str = "provider = \"claude-code\"\npick = true\npick_cap = 50\n";
+const DEFAULT_SETTINGS: &str = "pick = true\npick_cap = 50\n";
 
 /// Writes `DEFAULT_SETTINGS` unless `extract.toml` exists, so a user's own file is never replaced. The queue is
 /// marked as read first: a worker that finds no file sends nothing, so none sends an old turn in between.
@@ -1270,6 +1270,11 @@ fn setting(toml: &str, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// The update check is off only when `extract.toml` holds `update = false`.
+pub fn update_off(toml: &str) -> bool {
+    setting(toml, "update").as_deref() == Some("false")
+}
+
 /// The hot cache is on only when `extract.toml` holds `hot = true`; it needs no provider.
 pub fn hot_on(toml: &str) -> bool {
     setting(toml, "hot").as_deref() == Some("true")
@@ -1281,7 +1286,7 @@ pub fn demote_on(toml: &str) -> bool {
 }
 
 impl Settings {
-    /// Ticket 24: `extract.toml` names the Plan provider and may set `model`, `extract`, `pick` and `pick_cap`;
+    /// Ticket 24: `extract.toml` may name the Plan provider and may set `model`, `extract`, `pick` and `pick_cap`;
     /// `model` defaults to `PLAN_MODEL`. `Err` says why Monot calls no model; `extract = false` stops the worker only.
     pub fn load(home: &Path) -> Result<Settings, String> {
         let toml = fs::read_to_string(home.join("extract.toml"))

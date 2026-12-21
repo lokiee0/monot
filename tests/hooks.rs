@@ -3574,7 +3574,7 @@ fn session_start_turns_extraction_on_with_the_plan_provider_and_keeps_an_existin
     w.branch("feat/x");
     let toml = w.home.join(".monot/extract.toml");
     w.hook(&["handoff"], "S", json!({"source": "startup"}));
-    assert_eq!(fs::read_to_string(&toml).unwrap(), "provider = \"claude-code\"\npick = true\npick_cap = 50\n");
+    assert_eq!(fs::read_to_string(&toml).unwrap(), "pick = true\npick_cap = 50\n");
     let own = "provider = \"claude-code\"\nmodel = \"claude-opus-5-5\"\npick = true\n";
     fs::write(&toml, own).unwrap();
     w.hook(&["handoff"], "T", json!({"source": "startup"}));
@@ -3830,7 +3830,7 @@ fn session_start_adds_the_most_used_memories_once_per_context_window_with_hot_on
     let lines: Vec<&str> = ctx.lines().collect();
     assert_eq!(
         lines[0],
-        "Memories that Claude used in the most earlier sessions (Monot). They reflect what was true when written. Full \
+        "Memories used in the most earlier sessions (Monot). They reflect what was true when written. Full \
          text: mcp__plugin_monot_monot__recall with `query` set to the address."
     );
     assert_eq!(lines.len(), 4, "the first line and three memories: {ctx}");
