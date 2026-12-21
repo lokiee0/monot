@@ -12,7 +12,7 @@ Usage: monot doctor
 Checks this install and prints one line per check: ok, fail or skip. skip means the check could not run.
 The checks run in this order: the monot binary on PATH, the Claude Code plugin, extract.toml, the Claude Code login,
 and the repo of the current folder. A fail line ends with the fix. The command exits 1 when a check fails.
-It checks each coding agent that has Monot. It changes none of Monot's files and spends no tokens.
+It checks each coding agent that has Monot. It changes no memory or setting and spends no tokens.
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
