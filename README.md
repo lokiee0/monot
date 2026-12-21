@@ -112,7 +112,7 @@ Codex sessions go to OpenAI through your own `codex` program, and Claude Code se
 
 For Codex sessions, with a ChatGPT plan, the calls count against your plan's limits. With an API key login, they are billed as API usage. The text of your global `AGENTS.md` goes along with each call. A Codex session that uses another model provider, such as a local model, gets no extraction and no picks.
 
-Monot reads your account id from Codex's `auth.json`, so that a session never goes through another ChatGPT account than the one it ran under. If Codex keeps your login in the system keychain, Monot cannot compare the accounts, so it makes the call.
+Before each call, Monot compares the session's account with the account id in Codex's `auth.json`, and makes no call for a session of another account. If Codex keeps your login in the system keychain, Monot cannot compare the accounts, so it makes the call.
 
 Before Monot sends session text or a document, it replaces each secret it finds with `[REDACTED:<rule-id>]`. It finds secrets with the rules of gitleaks, a secret scanner, and with a rule of its own for passwords in URLs, and for passwords and tokens in `NAME=value`. A secret that no rule matches is sent as it is. Extraction and picks need no API key. For Claude Code sessions, if your `claude` program is logged in with a Claude plan, their calls count against the usage limits of your plan, and `monot stats` shows the tokens they used. If it is logged in with an Anthropic Console account, the calls are billed as API usage. Nothing else leaves your machine.
 
