@@ -76,6 +76,20 @@ impl Repo {
             })
     }
 
+    pub fn head(&self, branch: &str) -> Option<String> {
+        self.git(&["rev-parse", &format!("refs/heads/{branch}")])
+    }
+
+    fn git(&self, args: &[&str]) -> Option<String> {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&self.folder)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    }
+
     /// A task branch whose work is already on local or origin trunk.
     /// Fail open when Git cannot establish both that the branch has work and that it was integrated.
     pub fn merged_task(&self, branch: &str) -> bool {
@@ -83,15 +97,7 @@ impl Repo {
             return false;
         }
         let branch_ref = format!("refs/heads/{branch}");
-        let run = |args: &[&str]| {
-            std::process::Command::new("git")
-                .args(args)
-                .current_dir(&self.folder)
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        };
+        let run = |args: &[&str]| self.git(args);
         let has_work = run(&["reflog", "show", "--format=%gs", &branch_ref]).is_some_and(|log| {
             log.lines()
                 .any(|line| line.starts_with("commit") || line.starts_with("cherry-pick"))

@@ -466,6 +466,67 @@ fn a_session_can_finish_its_record_after_the_branch_is_merged() {
     );
 }
 
+#[test]
+fn a_merged_branch_is_checked_once_until_its_head_moves() {
+    let w = World::new("merged-cached");
+    fs::remove_dir_all(w.folder.join(".git")).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(&w.folder)
+                .status()
+                .unwrap()
+                .success(),
+            "git {args:?}"
+        );
+    };
+    let commit = |file: &str| {
+        fs::write(w.folder.join(file), file).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", file]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["remote", "add", "origin", "git@github.com:someone/app.git"]);
+    commit("base");
+    git(&["checkout", "-qb", "feat/x"]);
+    commit("task");
+    start(&w, "E");
+    turn(&w, "E", "Finish ABC-12", "Done.");
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "--no-ff", "-qm", "merged", "feat/x"]);
+    git(&["checkout", "-q", "feat/x"]);
+
+    let (counted, calls) = counted_git(&w);
+    let checks = || {
+        fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .filter(|l| l.starts_with("reflog "))
+            .count()
+    };
+    start(&counted, "S");
+    turn(&counted, "S", "Start unrelated work", "Working on it.");
+    for prompt in [
+        "continue unrelated work",
+        "and the next part of it",
+        "one more change please",
+    ] {
+        assert!(counted.pushed("S", prompt).is_none(), "{prompt}");
+    }
+    turn(&counted, "S", "Keep going", "Still working on it.");
+    assert_eq!(checks(), 1, "one merged check for the session");
+
+    commit("more");
+    assert!(
+        counted.pushed("S", "continue unrelated work").is_some(),
+        "a new commit makes the branch live again"
+    );
+    assert_eq!(checks(), 2);
+}
+
 fn start(w: &World, sid: &str) {
     w.hook(&["handoff"], sid, json!({"source": "startup"}));
 }
