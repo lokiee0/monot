@@ -683,3 +683,56 @@ fn a_codex_server_outside_a_repository_has_none() {
             .starts_with("no git repository here")
     );
 }
+
+#[test]
+fn history_shows_the_branches_that_the_queue_entry_keeps() {
+    let w = World::new("branches");
+    w.codex("moved", json!({}), &["Find the heron."], 0);
+    fs::create_dir_all(w.monot().join("extract")).unwrap();
+    fs::write(
+        w.monot().join("extract/moved.json"),
+        json!({"coding_agent": "codex", "branches": [[0, "feat/later"]]}).to_string(),
+    )
+    .unwrap();
+    let mut m = Mcp::codex(&w);
+    let listed = m.tool("history", json!({}));
+    let found = m.tool("history", json!({"query": "heron"}));
+    let read = m.tool("history", json!({"session": "moved"}));
+    for text in [listed, found, read] {
+        assert!(
+            text.contains("feat/later") && !text.contains("feat/x"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn the_recall_tool_reads_a_builtin_address_in_codex_only_with_monot_in_claude_code() {
+    for claude in [false, true] {
+        let w = World::new(&format!("builtin-{claude}"));
+        if claude {
+            w.installed_in_claude_code();
+        }
+        let slug: String = w
+            .folder
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let memory = w.home.join(".claude/projects").join(&slug).join("memory");
+        fs::create_dir_all(&memory).unwrap();
+        fs::write(
+            memory.join("walrus.md"),
+            "---\nname: walrus\ndescription: The exporter keeps empty rows\n---\nThe finance team asked for that.\n",
+        )
+        .unwrap();
+        let read =
+            |m: &mut Mcp| m.tool("recall", json!({"query": format!("builtin/{slug}/walrus")}));
+        let in_codex = read(&mut Mcp::codex(&w));
+        assert_eq!(in_codex.contains("finance team"), claude, "{in_codex}");
+        let in_claude = read(&mut Mcp::claude(&w));
+        assert!(in_claude.contains("finance team"), "as before: {in_claude}");
+    }
+}

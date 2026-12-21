@@ -102,6 +102,21 @@ pub(crate) enum Kind {
     Handoff,
 }
 
+impl Server {
+    /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
+    fn reaches_builtin(&self, path: &Path) -> bool {
+        if !crate::codex() {
+            return true;
+        }
+        let repo = self.repo();
+        let identity = repo.as_ref().map(|r| r.identity.as_str());
+        let main = repo.as_ref().and_then(git::Repo::main_checkout);
+        index::scopes(&self.home, &self.user_home, identity, main)
+            .iter()
+            .any(|s| path.parent() == Some(s.dir.as_path()))
+    }
+}
+
 #[tool_router]
 impl Server {
     #[tool(
@@ -110,8 +125,9 @@ impl Server {
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
         let query = p.query.trim();
-        if let Some((path, _)) = file_of(query, &self.home, &self.user_home)
+        if let Some((path, kind)) = file_of(query, &self.home, &self.user_home)
             && path.is_file()
+            && (!matches!(kind, Kind::Builtin) || self.reaches_builtin(&path))
         {
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
             self.log("recall", json!({"address": query}));

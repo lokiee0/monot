@@ -878,3 +878,34 @@ fn the_codex_workers_restart_after_an_update_keeps_the_flag() {
         "extract --job --codex\n"
     );
 }
+
+#[test]
+fn a_keychain_login_that_the_call_cannot_use_says_so_in_the_stop_line() {
+    const KEYCHAIN: &str = "codex keeps its login in the system keychain (cli_auth_credentials_store = auto), which \
+                            Monot's background calls cannot use";
+    const NO_LOGIN: &str =
+        "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header";
+    let auto = "cli_auth_credentials_store = \"auto\"\n";
+    let cases = [
+        ("auto", auto, NO_LOGIN, true),
+        ("file", "", NO_LOGIN, false),
+        (
+            "auto-other-failure",
+            auto,
+            "You've hit your usage limit.",
+            false,
+        ),
+    ];
+    for (name, config, message, said) in cases {
+        let w = World::new(&format!("keychain-{name}"));
+        fs::write(w.root.join("codex/config.toml"), config).unwrap();
+        let event = json!({"type": "turn.failed", "error": {"message": message}});
+        w.reply(&format!("cat <<'EOF'\n{event}\nEOF\nexit 1\n"));
+        w.queue("S1", "codex", &session(), 0);
+        w.work_codex();
+        let line = &w.log("extract")[0];
+        let stop = line["stop"].as_str().unwrap_or("");
+        assert!(stop.starts_with("codex exit 1: "), "{name}: {line}");
+        assert_eq!(stop.ends_with(KEYCHAIN), said, "{name}: {line}");
+    }
+}
