@@ -14,7 +14,7 @@ const REQUEST: &str = "## My request for Codex:";
 const PASTED_CHARS: usize = 1000;
 
 /// Where the typed part of a prompt starts.
-fn request_at(prompt: &str) -> usize {
+pub fn request_at(prompt: &str) -> usize {
     prompt.rfind(REQUEST).map_or(0, |i| i + REQUEST.len())
 }
 
@@ -34,6 +34,13 @@ pub fn marked(prompt: &str) -> String {
         "<pasted_content>{body}</pasted_content>{}",
         &prompt[pasted..]
     )
+}
+
+/// The prompt as Codex holds it: `marked` undone, for a reader that shows it.
+pub fn unmarked(ask: &str) -> String {
+    ask.strip_prefix("<pasted_content>")
+        .and_then(|a| a.split_once("</pasted_content>"))
+        .map_or_else(|| ask.to_string(), |(pasted, typed)| format!("{pasted}{typed}"))
 }
 
 /// A prompt that no person typed and that only wakes the session. The prompt hook has no trigger and passes "".
@@ -219,19 +226,6 @@ fn unpack(path: &Path) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// `meta` of the transcript at `path`, wherever it is now; of a plain file only the first line is read.
-pub fn head(path: &Path) -> Option<Meta> {
-    let path = locate(path)?;
-    if packed(&path) {
-        return meta(&unpack(&path).ok()?);
-    }
-    let mut line = vec![];
-    io::BufReader::new(fs::File::open(path).ok()?)
-        .read_until(b'\n', &mut line)
-        .ok()?;
-    meta(&line)
-}
-
 /// What the first line of a transcript says about its session.
 pub struct Meta {
     pub id: String,
@@ -250,6 +244,19 @@ pub struct Meta {
     pub branch: String,
     pub repository_url: String,
     pub history_mode: String,
+}
+
+/// `meta` of the file at `path`, packed or not, without reading the rest of it.
+pub fn head(path: &Path) -> Option<Meta> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = vec![];
+    if packed(path) {
+        let unpacked = ruzstd::decoding::StreamingDecoder::new(file).ok()?;
+        io::BufReader::new(unpacked).read_until(b'\n', &mut line).ok()?;
+    } else {
+        io::BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+    }
+    meta(&line)
 }
 
 /// The first line, or None when the bytes do not start with a whole one.
@@ -365,6 +372,16 @@ pub fn last_time(transcript: &[u8]) -> Option<i64> {
             )
         })
         .find_map(|l| l["timestamp"].as_str().and_then(ms_of))
+}
+
+/// Each turn's branch from the queue entry's `branches`: the last pair at or before the turn's time. A turn before
+/// every pair keeps the branch of the file's first line.
+pub fn on_branches(turns: &mut [(Turn, usize)], branches: &[(i64, String)]) {
+    for (turn, _) in turns {
+        if let Some((_, branch)) = branches.iter().rev().find(|(at, _)| *at <= turn.at) {
+            turn.branch = branch.clone();
+        }
+    }
 }
 
 /// Every turn of a Codex transcript, oldest first, each with the byte offset just past its last content line.
@@ -800,6 +817,22 @@ mod tests {
     }
 
     #[test]
+    fn each_turn_takes_the_last_branch_noted_at_or_before_its_time() {
+        let turn = |at: i64| {
+            let t = Turn {
+                at,
+                branch: "feat/first-line".into(),
+                ..Default::default()
+            };
+            (t, 0)
+        };
+        let mut turns = vec![turn(5), turn(10), turn(15), turn(20)];
+        on_branches(&mut turns, &[(10, "feat/x".into()), (20, String::new())]);
+        let branches: Vec<&str> = turns.iter().map(|(t, _)| t.branch.as_str()).collect();
+        assert_eq!(branches, ["feat/first-line", "feat/x", "feat/x", ""]);
+    }
+
+    #[test]
     fn a_legacy_file_gives_no_turns() {
         let meta = |mode: &str| json!({"type": "session_meta", "payload": {"history_mode": mode}});
         assert_eq!(
@@ -1005,10 +1038,9 @@ mod tests {
     #[test]
     fn the_first_line_is_read_from_a_plain_a_packed_and_an_archived_file() {
         for id in ["000000000100", "000000000800", "000000000700"] {
-            let meta = head(&recorded(id)).unwrap();
+            let meta = head(&locate(&recorded(id)).unwrap()).unwrap();
             assert_eq!((meta.id.ends_with(id), meta.model_provider.as_str()), (true, "stub"), "{id}");
         }
-        assert!(head(&recorded("000000000999")).is_none());
     }
 
     #[test]

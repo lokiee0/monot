@@ -1,7 +1,9 @@
 use crate::{git, history, index, record, scan, stats};
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::service::{RequestContext, RoleServer};
+use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -13,6 +15,10 @@ const MAX_K: usize = 20;
 const DESCRIPTION_CHARS: usize = 150;
 const TAIL_BYTES: u64 = 64 * 1024;
 const NOTE_CHARS: usize = 300;
+/// Codex shows the model only the first line of a server's instructions, cut at 250 characters.
+const CODEX_INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`: stored decisions, preferences, pointers. \
+    `history`: search earlier conversations. `remember`: the user says to remember something. `flag`, `forget`: a \
+    memory is wrong. `stats`: how Monot did.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RecallParams {
@@ -363,6 +369,9 @@ impl Server {
     /// Claude Code writes a tool call to the transcript before it runs the call, so the running session is the newest
     /// transcript in the server's project folder; the session ID read at start names the cleared session after `/clear`.
     fn running(&self, all: &[history::Session]) -> String {
+        if crate::codex() {
+            return self.session.clone();
+        }
         let at_slug = self.user_home.join(".claude/projects").join(index::slug(Path::new(&self.cwd)));
         let folder = match at_slug.is_dir() {
             true => Some(at_slug),
@@ -376,6 +385,9 @@ impl Server {
     // ken: the session ID is read once, so a server that outlives `/clear` reads the older transcript; re-read it when a stale ID is measured.
     fn repo(&self) -> Option<git::Repo> {
         git::Repo::find(&self.cwd).or_else(|| {
+            if crate::codex() {
+                return None;
+            }
             let projects = self.user_home.join(".claude/projects");
             let name = format!("{}.jsonl", self.session);
             let at_slug = projects.join(index::slug(Path::new(&self.cwd))).join(&name);
@@ -400,14 +412,29 @@ impl Server {
 #[tool_handler]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("monot", env!("CARGO_PKG_VERSION")))
+        let info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("monot", env!("CARGO_PKG_VERSION")));
+        match crate::codex() {
+            true => info.with_instructions(CODEX_INSTRUCTIONS),
+            false => info,
+        }
+    }
+
+    /// Codex names the session in each call, Claude Code once, in the server's environment.
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+        let mut server = self.clone();
+        if crate::codex()
+            && let Some(session) = context.meta.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty())
+        {
+            server.session = session.to_string();
+        }
+        Self::tool_router().call(ToolCallContext::new(&server, request, context)).await
     }
 }
 
 /// Runs until stdin closes (ticket 06), so the server dies with its session.
 pub fn serve() -> crate::Result<()> {
-    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty() && !crate::codex());
     let server = Server {
         home: crate::home(),
         user_home: crate::user_home(),
