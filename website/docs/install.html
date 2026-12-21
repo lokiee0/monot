@@ -153,7 +153,7 @@ find ~/.monot/repos ~/.monot/global -name '*.md' 2&gt;/dev/null</code></pre></di
       <h2 id="troubleshooting">Troubleshooting</h2>
       <ul>
         <li><strong>Not sure what is wrong:</strong> Run <code>monot doctor</code>. It checks the binary, the plugin, the settings, the login, and the repo, and in Codex also the hook approval and the session files. Each <code>fail</code> line ends with the fix.</li>
-        <li><strong>“Monot is off: no monot on PATH” (Claude Code):</strong> Add <code>export PATH="$HOME/.local/bin:$PATH"</code> to <code>~/.zshrc</code> or <code>~/.bashrc</code>, open a new terminal, and confirm <code>monot version</code> prints a version number.</li>
+        <li><strong>“Monot is off: no monot on PATH” (Claude Code):</strong> Add <code>export PATH="$HOME/.local/bin:$PATH"</code> to <code>~/.zshrc</code> or <code>~/.bashrc</code> (in fish, run <code>fish_add_path ~/.local/bin</code> instead), open a new terminal, and confirm <code>monot version</code> prints a version number.</li>
         <li><strong>“Monot is off in Codex. Install or update it”:</strong> The <code>monot</code> binary is missing or older than the plugin. Run <code>curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh</code>. Codex may also warn that the MCP client for <code>monot</code> failed to start.</li>
         <li><strong>Codex shows “Hooks need review”:</strong> Choose <strong>Trust all and continue</strong> or <strong>Review hooks</strong>. Monot does nothing until then. If you turned a hook off, start <code>codex</code>, type <code>/hooks</code> and turn it on.</li>
         <li><strong>“Monot needs Codex 0.157.0 or later. Update Codex to turn it on.”:</strong> Codex itself is too old. Update Codex.</li>
