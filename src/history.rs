@@ -1,5 +1,6 @@
-use crate::{extract, git, index, mcp, record, scan, turn};
+use crate::{codex, extract, git, index, mcp, record, scan, turn};
 use rusqlite::{Connection, TransactionBehavior, params};
+use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -21,8 +22,17 @@ const TURN_BITS: u32 = 20;
 pub struct Session {
     pub id: String,
     pub path: PathBuf,
+    /// The first line of a Codex transcript; None for a Claude Code one.
+    codex: Option<codex::Meta>,
     mtime: i64,
     size: i64,
+}
+
+impl Session {
+    fn new(id: String, path: PathBuf, file: &fs::Metadata, codex: Option<codex::Meta>) -> Session {
+        let changed = file.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+        Session { id, path, codex, mtime: changed.map_or(0, |d| d.as_nanos() as i64), size: file.len() as i64 }
+    }
 }
 
 struct Row {
@@ -32,35 +42,69 @@ struct Row {
     text: String,
 }
 
-/// Every `~/.claude/projects/*/<session>.jsonl`, the last changed first.
+/// The sessions of the coding agent that asks, and the other one's when Monot is installed in both, the last changed first.
 pub fn transcripts(user_home: &Path) -> Vec<Session> {
+    let codex_home = codex::home(user_home);
+    let both = codex::installed_in_claude_code(user_home) && codex::installed_in_codex(&codex_home);
     let mut out = vec![];
-    for dir in fs::read_dir(user_home.join(".claude/projects")).into_iter().flatten().flatten() {
-        for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
-            let path = file.path();
-            let id = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "jsonl"));
-            if let (Some(id), Ok(meta)) = (id, file.metadata()) {
-                let changed = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-                out.push(Session {
-                    id: id.to_string(),
-                    mtime: changed.map_or(0, |d| d.as_nanos() as i64),
-                    size: meta.len() as i64,
-                    path,
-                });
-            }
-        }
+    if both || !crate::codex() {
+        claude_transcripts(user_home, &mut out);
+    }
+    if both || crate::codex() {
+        codex_transcripts(&codex_home, &mut out);
     }
     out.sort_by(|a, b| (b.mtime, &b.path).cmp(&(a.mtime, &a.path)));
     out
 }
 
-/// The queue entry names a session's repo even after its worktree is deleted; the transcript's last folder is the fallback.
+/// Every `~/.claude/projects/*/<session>.jsonl`.
+fn claude_transcripts(user_home: &Path, out: &mut Vec<Session>) {
+    for dir in fs::read_dir(user_home.join(".claude/projects")).into_iter().flatten().flatten() {
+        for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+            let path = file.path();
+            let id = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "jsonl"));
+            if let (Some(id), Ok(meta)) = (id, file.metadata()) {
+                out.push(Session::new(id.to_string(), path, &meta, None));
+            }
+        }
+    }
+}
+
+/// The sessions that a person or a script started: a subagent's and Codex's own are left out.
+fn codex_transcripts(codex_home: &Path, out: &mut Vec<Session>) {
+    let paths = codex::list(codex_home).unwrap_or_else(|e| {
+        crate::log(json!({"event": "error", "cmd": "history", "error": e.to_string()}));
+        vec![]
+    });
+    for path in paths {
+        let Some(head) = codex::head(&path) else {
+            continue;
+        };
+        if head.source.get("subagent").is_some() || head.source.get("internal").is_some() {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(&path) {
+            out.push(Session::new(head.id.clone(), path, &meta, Some(head)));
+        }
+    }
+}
+
+/// The queue entry names a session's repo even after its worktree is deleted. The fallback is the transcript's folder,
+/// the last one of Claude Code and the first one of Codex, and then the remote that Codex wrote down.
 fn identity_of(home: &Path, s: &Session, folders: &mut HashMap<String, Option<String>>) -> Option<String> {
-    extract::identity_of(home, &s.id).or_else(|| {
-        let cwd = mcp::last_cwd(&s.path)?;
-        let find = || git::Repo::find(&cwd).map(|r| r.identity);
-        folders.entry(cwd.clone()).or_insert_with(find).clone()
-    })
+    extract::identity_of(home, &s.id)
+        .or_else(|| {
+            let cwd = match &s.codex {
+                Some(head) => Some(head.cwd.clone()).filter(|c| !c.is_empty())?,
+                None => mcp::last_cwd(&s.path)?,
+            };
+            let find = || git::Repo::find(&cwd).map(|r| r.identity);
+            folders.entry(cwd.clone()).or_insert_with(find).clone()
+        })
+        .or_else(|| {
+            let url = &s.codex.as_ref()?.repository_url;
+            (!url.is_empty()).then(|| git::normalize(url))
+        })
 }
 
 /// The history cache: redacted turns of the transcripts that the coding agents keep, deletable at any time.
@@ -122,7 +166,8 @@ impl Cache {
         Ok(out)
     }
 
-    /// A transcript only grows, so every turn before its last one is final and the next call reads on from there.
+    /// A Claude Code transcript only grows, so every turn before its last one is final and the next call reads on from
+    /// there. A changed Codex transcript is read whole: going back starts another file.
     // ken: the first call for a scope parses its transcripts whole, 7.5 s for 9.2 GB of every repo here; index in a job if that wait is reported.
     pub fn index(&mut self, sessions: &[Session]) -> rusqlite::Result<()> {
         let state: HashMap<String, (i64, i64, i64, i64, i64)> = self
@@ -134,7 +179,7 @@ impl Cache {
             .iter()
             .filter_map(|s| {
                 let (id, mtime, size, offset, done) = *state.get(s.path.to_string_lossy().as_ref())?;
-                let grown = s.size >= size;
+                let grown = s.codex.is_none() && s.size >= size;
                 (mtime != s.mtime || size != s.size).then_some((s, id, if grown { offset } else { 0 }, if grown { done } else { 0 }))
             })
             .collect();
@@ -150,10 +195,9 @@ impl Cache {
                 let Some((s, _, offset, done)) = work.get(job) else {
                     return out;
                 };
-                let Ok(data) = tail(&s.path, *offset as u64) else {
+                let Ok(turns) = turns_of(s, *offset as u64) else {
                     continue;
                 };
-                let turns = turn::turns(&data);
                 let rows: Vec<Row> = turns
                     .iter()
                     .zip(*done..)
@@ -199,26 +243,26 @@ impl Cache {
             return Ok(vec![]);
         }
         let matcher = terms.iter().map(|t| index::phrase(t)).collect::<Vec<_>>().join(" OR ");
-        let hits: Vec<(String, i64)> = self
+        let hits: Vec<(String, i64, String)> = self
             .conn
             .prepare(
-                "SELECT f.session, m.id
+                "SELECT f.session, m.id, f.path
                  FROM (SELECT rowid AS id, bm25(turns) AS rank FROM turns WHERE turns MATCH ?1) m
                  JOIN files f ON f.id = m.id >> ?5
                  WHERE (?2 IS NULL OR f.identity = ?2) AND (?3 IS NULL OR f.session = ?3) AND (?6 IS NULL OR f.session != ?6)
                  ORDER BY m.rank, m.id DESC LIMIT ?4",
             )?
-            .query_map(params![matcher, identity, session, k as i64, TURN_BITS, not], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map(params![matcher, identity, session, k as i64, TURN_BITS, not], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<Result<_, _>>()?;
         let mut out = vec![];
-        for (session, id) in hits {
+        for (session, id, path) in hits {
             let r = self.conn.query_row("SELECT rowid, at, branch, text FROM turns WHERE rowid = ?1", [id], row)?;
             let low = r.text.to_lowercase();
             let found = terms.iter().find_map(|t| low.find(&t.to_lowercase()));
             let skip = found.map_or(0, |at| low[..at].chars().count()).saturating_sub(SNIPPET_CHARS / 4);
             let snippet = index::squash(&r.text.chars().skip(skip).take(SNIPPET_CHARS).collect::<String>());
             let skip = if skip > 0 { format!(" skip {skip}") } else { String::new() };
-            out.push(format!("{session} {}{skip}: {snippet}", label(&r)));
+            out.push(format!("{session}{} {}{skip}: {snippet}", mark(Path::new(&path)), label(&r)));
         }
         Ok(out)
     }
@@ -260,7 +304,7 @@ impl Cache {
         }
         blocks.sort_by_key(|b| b.0);
         let (first, end) = (blocks[0].0, blocks[blocks.len() - 1].0);
-        let mut note = format!("Session {}: turns {first} to {end} of {}, numbered 0 to {last}.", s.id, last + 1);
+        let mut note = format!("Session {}{}: turns {first} to {end} of {}, numbered 0 to {last}.", s.id, mark(&s.path), last + 1);
         match (cut, at) {
             (Some(cut), _) => note.push_str(&format!(" Turn {first} is cut: read on with from = {first} and skip = {cut}.")),
             (None, Some(_)) if blocks.len() < order.len() => note.push_str(&format!(" The turns before these end at turn {}.", first - 1)),
@@ -298,6 +342,29 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     })
 }
 
+/// Codex names a transcript `rollout-<time>-<session>`, Claude Code by its session alone.
+fn mark(path: &Path) -> &'static str {
+    let codex = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rollout-"));
+    if codex { " (Codex)" } else { "" }
+}
+
+/// The turns from `offset` on. A Codex transcript is always read from its start, over all its files.
+fn turns_of(s: &Session, offset: u64) -> std::io::Result<Vec<(turn::Turn, usize)>> {
+    if s.codex.is_none() {
+        return Ok(turn::turns(&tail(&s.path, offset)?));
+    }
+    let joined = codex::read(&s.path)?;
+    if joined.missing {
+        crate::log(json!({"event": "missing", "cmd": "history", "session": s.id}));
+    }
+    let mut turns = codex::turns(&joined.data);
+    // The paste marks are for extraction; Codex's own transcript has none.
+    for (turn, _) in &mut turns {
+        turn.ask = codex::unmarked(&turn.ask);
+    }
+    Ok(turns)
+}
+
 fn tail(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
     let mut file = fs::File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
@@ -317,17 +384,25 @@ fn label(r: &Row) -> String {
 
 pub fn list<'a>(sessions: impl Iterator<Item = &'a Session>, k: usize) -> Vec<String> {
     let scanner = scan::Scanner::new();
-    let first = |data: &[u8]| turn::turns(data).into_iter().map(|(t, _)| t).find(|t| t.real && t.answered);
-    let line = |s: &Session| {
+    let first = |turns: Vec<(turn::Turn, usize)>| turns.into_iter().map(|(t, _)| t).find(|t| t.real && t.answered);
+    let claude_first = |path: &Path| {
         let mut data = vec![];
-        let mut file = fs::File::open(&s.path).ok()?;
+        let mut file = fs::File::open(path).ok()?;
         (&mut file).take(HEAD_BYTES).read_to_end(&mut data).ok()?;
-        let t = first(&data).or_else(|| {
+        first(turn::turns(&data)).or_else(|| {
             file.read_to_end(&mut data).ok().filter(|more| *more > 0)?;
-            first(&data)
-        })?;
-        let prompt: String = index::squash(&scanner.redact(&t.ask).0).chars().take(PROMPT_CHARS).collect();
-        Some(format!("{} {}: {prompt}", s.id, stamp(t.at, &t.branch)))
+            first(turn::turns(&data))
+        })
+    };
+    let line = |s: &Session| {
+        let t = match s.codex {
+            Some(_) => first(turns_of(s, 0).ok()?)?,
+            None => claude_first(&s.path)?,
+        };
+        // A list line has room for the request only, not for the desktop app's context above it.
+        let ask = &t.ask[s.codex.as_ref().map_or(0, |_| codex::request_at(&t.ask))..];
+        let prompt: String = index::squash(&scanner.redact(ask).0).chars().take(PROMPT_CHARS).collect();
+        Some(format!("{}{} {}: {prompt}", s.id, mark(&s.path), stamp(t.at, &t.branch)))
     };
     sessions.filter_map(line).take(k).collect()
 }

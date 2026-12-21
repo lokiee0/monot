@@ -5,7 +5,7 @@ use crate::turn::{self, ms_of, Event, Turn};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 /// The desktop app puts its own context above this heading, so only the text after the last one was typed.
@@ -14,7 +14,7 @@ const REQUEST: &str = "## My request for Codex:";
 const PASTED_CHARS: usize = 1000;
 
 /// Where the typed part of a prompt starts.
-fn request_at(prompt: &str) -> usize {
+pub fn request_at(prompt: &str) -> usize {
     prompt.rfind(REQUEST).map_or(0, |i| i + REQUEST.len())
 }
 
@@ -34,6 +34,13 @@ pub fn marked(prompt: &str) -> String {
         "<pasted_content>{body}</pasted_content>{}",
         &prompt[pasted..]
     )
+}
+
+/// The prompt as Codex holds it: `marked` undone, for a reader that shows it.
+pub fn unmarked(ask: &str) -> String {
+    ask.strip_prefix("<pasted_content>")
+        .and_then(|a| a.split_once("</pasted_content>"))
+        .map_or_else(|| ask.to_string(), |(pasted, typed)| format!("{pasted}{typed}"))
 }
 
 /// A prompt that no person typed and that only wakes the session. The prompt hook has no trigger and passes "".
@@ -243,6 +250,19 @@ pub struct Meta {
     pub history_mode: String,
 }
 
+/// `meta` of the file at `path`, packed or not, without reading the rest of it.
+pub fn head(path: &Path) -> Option<Meta> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = vec![];
+    if packed(path) {
+        let unpacked = ruzstd::decoding::StreamingDecoder::new(file).ok()?;
+        io::BufReader::new(unpacked).read_until(b'\n', &mut line).ok()?;
+    } else {
+        io::BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+    }
+    meta(&line)
+}
+
 /// The first line, or None when the bytes do not start with a whole one.
 pub fn meta(transcript: &[u8]) -> Option<Meta> {
     let first = transcript.split(|&b| b == b'\n').next()?;
@@ -356,6 +376,16 @@ pub fn last_time(transcript: &[u8]) -> Option<i64> {
             )
         })
         .find_map(|l| l["timestamp"].as_str().and_then(ms_of))
+}
+
+/// Each turn's branch from the queue entry's `branches`: the last pair at or before the turn's time. A turn before
+/// every pair keeps the branch of the file's first line.
+pub fn on_branches(turns: &mut [(Turn, usize)], branches: &[(i64, String)]) {
+    for (turn, _) in turns {
+        if let Some((_, branch)) = branches.iter().rev().find(|(at, _)| *at <= turn.at) {
+            turn.branch = branch.clone();
+        }
+    }
 }
 
 /// Every turn of a Codex transcript, oldest first, each with the byte offset just past its last content line.
@@ -788,6 +818,22 @@ mod tests {
             (true, true, ANSWER.to_string())
         );
         assert!(!t[0].relayed && !t[2].relayed);
+    }
+
+    #[test]
+    fn each_turn_takes_the_last_branch_noted_at_or_before_its_time() {
+        let turn = |at: i64| {
+            let t = Turn {
+                at,
+                branch: "feat/first-line".into(),
+                ..Default::default()
+            };
+            (t, 0)
+        };
+        let mut turns = vec![turn(5), turn(10), turn(15), turn(20)];
+        on_branches(&mut turns, &[(10, "feat/x".into()), (20, String::new())]);
+        let branches: Vec<&str> = turns.iter().map(|(t, _)| t.branch.as_str()).collect();
+        assert_eq!(branches, ["feat/first-line", "feat/x", "feat/x", ""]);
     }
 
     #[test]
