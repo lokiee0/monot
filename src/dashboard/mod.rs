@@ -5,7 +5,7 @@ mod tests;
 mod trends;
 mod ui;
 
-use crate::{extract, git, record, update};
+use crate::{codex, extract, git, record, update};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -136,7 +136,8 @@ struct Log {
     lines: Vec<Entry>,
     newest_at: Option<i64>,
     updates: [Option<(i64, Value)>; 2],
-    extract: Option<(i64, Value)>,
+    /// The newest extraction line of Claude Code's worker and of Codex's.
+    extract: [Option<(i64, Value)>; 2],
     extract_arrived: bool,
     installed: Option<String>,
     error: Option<String>,
@@ -222,8 +223,10 @@ impl Log {
             }
             Some("extract") => {
                 self.extract_arrived = true;
-                if newer(&self.extract) {
-                    self.extract = Some((at, v.clone()));
+                let worker = usize::from(v["coding_agent"] == "codex");
+                // A skipped session says nothing about the worker, so it does not hide why the worker stopped.
+                if v["skip"].is_null() && newer(&self.extract[worker]) {
+                    self.extract[worker] = Some((at, v.clone()));
                 }
             }
             Some("recall") => {
@@ -336,8 +339,10 @@ fn injected(v: &Value) -> impl Iterator<Item = &str> {
 }
 
 // ken: whole queue read at start, every 60 s and after an extract line; keep parsed entries by mtime and stat only transcripts when the median scan is measured over 100 ms
-fn scan(home: &Path, now: i64) -> (Vec<i64>, usize) {
-    let (mut due, mut failed) = (vec![], 0);
+/// The quiet clocks of the due sessions, the count of failed ones, and the count of Codex sessions that wait for their
+/// account.
+fn scan(home: &Path, codex_home: &Path, now: i64) -> (Vec<i64>, usize, usize) {
+    let (mut due, mut failed, mut waiting) = (vec![], 0, 0);
     let queue = fs::read_dir(home.join("extract"))
         .into_iter()
         .flatten()
@@ -357,18 +362,47 @@ fn scan(home: &Path, now: i64) -> (Vec<i64>, usize) {
             continue;
         }
         let transcript = Path::new(e["transcript"].as_str().unwrap_or(""));
-        let Ok(meta) = fs::metadata(transcript) else {
-            continue;
+        let cursor = e["cursor"].as_u64().unwrap_or(0);
+        let unseen = |size: u64| size > cursor && e["held"].as_u64() != Some(size);
+        let quiet_since = if e["coding_agent"] == "codex" {
+            let inherited = e["inherited"].as_u64().unwrap_or(0);
+            if !codex::size(transcript, inherited).is_some_and(unseen) {
+                continue;
+            }
+            // ken: reads the whole session at each scan (largest real file 1.4 MB); read its ends when a scan is measured over 100 ms
+            let Ok(session) = codex::read(transcript) else {
+                continue;
+            };
+            let other = codex::meta(&session.data).is_some_and(|m| {
+                m.model_provider == "openai" && codex::other_account(&m, codex_home)
+            });
+            if other {
+                waiting += 1;
+                continue;
+            }
+            codex::last_time(&session.data).unwrap_or_else(|| modified_ms(transcript))
+        } else {
+            let Ok(meta) = fs::metadata(transcript) else {
+                continue;
+            };
+            if !unseen(meta.len()) {
+                continue;
+            }
+            extract::quiet_clock(transcript, &meta)
         };
-        if meta.len() <= e["cursor"].as_u64().unwrap_or(0) || e["held"].as_u64() == Some(meta.len()) {
-            continue;
-        }
-        let quiet_since = extract::quiet_clock(transcript, &meta);
         if e["ended"] == true || now - quiet_since >= extract::QUIET.as_millis() as i64 {
             due.push(quiet_since);
         }
     }
-    (due, failed)
+    (due, failed, waiting)
+}
+
+/// The mtime of a Codex transcript wherever it is now, for one without a finished item.
+fn modified_ms(transcript: &Path) -> i64 {
+    codex::locate(transcript)
+        .and_then(|p| fs::metadata(p).ok()?.modified().ok())
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 #[derive(Default)]
@@ -444,6 +478,11 @@ struct Dash {
     log: Log,
     due: Vec<i64>,
     failed: usize,
+    /// Codex sessions that wait for their account.
+    waiting: usize,
+    codex_home: PathBuf,
+    /// The Codex version whose session files Monot cannot read.
+    unread: Option<String>,
     scanned_at: i64,
     daily: Daily,
     tab: Tab,
@@ -469,6 +508,9 @@ impl Dash {
             log: Log::default(),
             due: vec![],
             failed: 0,
+            waiting: 0,
+            codex_home: codex::home(&crate::user_home()),
+            unread: None,
             scanned_at: 0,
             daily: Daily::default(),
             tab: Tab::Overview,
@@ -521,7 +563,9 @@ impl Dash {
         );
         self.log.attach(&self.home, seq);
         if self.log.extract_arrived || now.abs_diff(self.scanned_at) >= SCAN_MS {
-            (self.due, self.failed) = scan(&self.home, now);
+            (self.due, self.failed, self.waiting) = scan(&self.home, &self.codex_home, now);
+            let unread = fs::read_to_string(self.home.join("codex-unread")).ok();
+            self.unread = unread.map(|version| version.trim().to_string());
             self.scanned_at = now;
         }
         self.read_daily();
@@ -660,7 +704,9 @@ impl Dash {
             .iter()
             .filter(|e| e.v["event"] == "extract" && e.v["failed"] == true)
             .count();
-        let newest = self.log.extract.as_ref();
+        let workers = || self.log.extract.iter().flatten();
+        // `extract.toml` turns both workers off, so only the newest line of either says whether it still does.
+        let newest = workers().max_by_key(|(at, _)| *at);
         let turned_off = newest.is_some_and(|(_, v)| v["off"] == extract::OFF);
         let oldest = self
             .due
@@ -673,14 +719,26 @@ impl Dash {
             text += &format!(", oldest quiet for {}", age(quiet));
         }
         text += &format!(" · {failed_today} failed in 24 h, {} in all", self.failed);
-        if let Some((at, v)) = newest {
-            for (key, word) in [("stop", "stopped"), ("off", "off")] {
-                if let Some(why) = v[key].as_str() {
-                    text += &format!(" · {word} {} ago: {why}", age(now - at));
-                }
+        for (at, v) in workers() {
+            if let Some(why) = v["stop"].as_str() {
+                let word = if v["coding_agent"] == "codex" {
+                    "Codex stopped"
+                } else {
+                    "stopped"
+                };
+                text += &format!(" · {word} {} ago: {why}", age(now - at));
             }
         }
-        let late = oldest.is_some() && !turned_off || failed_today > 0;
+        if let Some((at, why)) = newest.and_then(|(at, v)| Some((at, v["off"].as_str()?))) {
+            text += &format!(" · off {} ago: {why}", age(now - at));
+        }
+        if self.waiting > 0 && !turned_off {
+            text += &format!(" · {}", feed::waiting(self.waiting as u64));
+        }
+        if let Some(version) = &self.unread {
+            text += &format!(" · cannot read the session files of Codex {version}");
+        }
+        let late = oldest.is_some() && !turned_off || failed_today > 0 || self.unread.is_some();
 
         let mut binary = format!("binary {}", self.version);
         if let Some(to) = &self.log.installed {
