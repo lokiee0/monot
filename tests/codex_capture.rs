@@ -233,7 +233,7 @@ impl World {
     /// Runs the extraction worker until `done`: the worker that a Stop started may hold the lock, and then a run exits.
     fn work_until(&self, what: &str, mut done: impl FnMut() -> bool) {
         wait_for(what, || {
-            self.run(&["extract", "--job"], "");
+            self.run(&["extract", "--job", "--codex"], "");
             done()
         });
     }
