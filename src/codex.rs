@@ -5,7 +5,7 @@ use crate::turn::{self, ms_of, Event, Turn};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 /// The desktop app puts its own context above this heading, so only the text after the last one was typed.
@@ -217,6 +217,19 @@ fn unpack(path: &Path) -> io::Result<Vec<u8>> {
         out.clear();
     }
     Ok(out)
+}
+
+/// `meta` of the transcript at `path`, wherever it is now; of a plain file only the first line is read.
+pub fn head(path: &Path) -> Option<Meta> {
+    let path = locate(path)?;
+    if packed(&path) {
+        return meta(&unpack(&path).ok()?);
+    }
+    let mut line = vec![];
+    io::BufReader::new(fs::File::open(path).ok()?)
+        .read_until(b'\n', &mut line)
+        .ok()?;
+    meta(&line)
 }
 
 /// What the first line of a transcript says about its session.
@@ -977,6 +990,15 @@ mod tests {
         let fork = read(&recorded("000000000600")).unwrap();
         assert_eq!(asks_of(&fork.data), ["T:PLAIN in the fork"]);
         assert_eq!((fork.inherited, fork.missing), (0, false));
+    }
+
+    #[test]
+    fn the_first_line_is_read_from_a_plain_a_packed_and_an_archived_file() {
+        for id in ["000000000100", "000000000800", "000000000700"] {
+            let meta = head(&recorded(id)).unwrap();
+            assert_eq!((meta.id.ends_with(id), meta.model_provider.as_str()), (true, "stub"), "{id}");
+        }
+        assert!(head(&recorded("000000000999")).is_none());
     }
 
     #[test]
