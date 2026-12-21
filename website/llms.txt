@@ -46,7 +46,7 @@ codex plugin marketplace add rajnandan1/monot
 codex plugin add monot@monot
 ```
 
-Start `codex` and choose **Trust all and continue** (this also approves waiting hooks of other tools), or **Review hooks**. Codex runs a plugin's hooks only after this hook approval. Extraction and picks are on by default.
+Start `codex` and choose **Trust all and continue** (this also approves waiting hooks of other tools), or **Review hooks**. In the Codex desktop app, open **Settings > Coding > Hooks** and choose **Trust all**. Codex runs a plugin's hooks only after this hook approval. Extraction and picks are on by default.
 
 Verify the install, in your own terminal:
 
