@@ -259,7 +259,7 @@ fn hooks_that_wait_for_approval_or_are_off_fail_with_their_counts() {
         (line(&lines, "hooks").to_string(), code)
     };
     let six = |trust: &str| (0..6).map(|_| hooks(trust, true)).collect::<Vec<_>>();
-    let wait = "fail hooks    6 of 6 hooks wait for your approval in Codex, and a hook without it does not run. Run codex and choose Trust all and continue, or Review hooks to read them first";
+    let wait = "fail hooks    6 of 6 hooks wait for your approval in Codex, and a hook without it does not run. Run codex and choose Trust all and continue, or Review hooks to read them first; in the Codex app, open Settings > Coding > Hooks and choose Trust all";
     assert_eq!(listed(six("untrusted"), json!([])), (wait.into(), 1));
     assert_eq!(listed(six("modified"), json!([])), (wait.into(), 1));
 

@@ -140,9 +140,18 @@ fn path_line(exe: &Path) -> String {
 
 fn binary(env: &Env) -> Check {
     let Some(found) = find("monot", env.path) else {
+        let shell = std::env::var_os("SHELL").unwrap_or_default();
+        let fix = match Path::new(&shell).file_name() {
+            Some(name) if name == "fish" => {
+                " and open a new terminal: fish_add_path ~/.local/bin".into()
+            }
+            _ => format!(
+                " in ~/.zshrc or ~/.bashrc and open a new terminal: {}",
+                path_line(env.exe)
+            ),
+        };
         return fail(format!(
-            "monot is not on PATH, and the plugin's hooks call monot through PATH. Add its folder to PATH in ~/.zshrc or ~/.bashrc and open a new terminal: {}",
-            path_line(env.exe)
+            "monot is not on PATH, and the plugin's hooks call monot through PATH. Add its folder to PATH{fix}"
         ));
     };
     match (found.canonicalize().ok(), env.exe.canonicalize().ok()) {
@@ -334,7 +343,7 @@ fn codex_plugin(asked: &Asked) -> Vec<(&'static str, Check)> {
             "Codex runs no hook of Monot. Look for hooks = false under [features] in Codex's config.toml and remove it",
         ),
         _ if waiting > 0 => fail(format!(
-            "{waiting} of {n} hooks wait for your approval in Codex, and a hook without it does not run. Run codex and choose Trust all and continue, or Review hooks to read them first"
+            "{waiting} of {n} hooks wait for your approval in Codex, and a hook without it does not run. Run codex and choose Trust all and continue, or Review hooks to read them first; in the Codex app, open Settings > Coding > Hooks and choose Trust all"
         )),
         _ if off > 0 => fail(format!(
             "hooks turned off in Codex: {off} of {n}. Run codex, type /hooks and turn them on"
