@@ -1,7 +1,7 @@
 use crate::index::{self, Candidate, Memory};
 use crate::turn::{self, Event, Turn};
 use crate::update::RunError;
-use crate::{git, record, scan};
+use crate::{codex, git, record, scan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::OnceCell;
@@ -144,6 +144,22 @@ struct Entry {
     /// `codex` for a Codex session; a missing field means Claude Code.
     #[serde(skip_serializing_if = "String::is_empty")]
     coding_agent: String,
+    /// The bytes of a Codex session that come from older files, which going back left behind.
+    #[serde(skip_serializing_if = "is_zero")]
+    inherited: u64,
+    /// A Codex session's branch at the end of its turns: the prompt time in ms and the branch, one pair for each change.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    branches: Vec<(i64, String)>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Entry {
+    fn codex(&self) -> bool {
+        self.coding_agent == "codex"
+    }
 }
 
 fn entry_path(sid: &str) -> PathBuf {
@@ -204,6 +220,29 @@ pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo) -> crate::Result<(
             ..Default::default()
         },
     )
+}
+
+/// A Codex Stop: the entry follows the file that the hook names, with the cursor no later than the bytes kept from
+/// older files, and notes the branch at the end of the turn when it changed.
+pub fn follow(
+    sid: &str,
+    transcript: &str,
+    inherited: u64,
+    turn: Option<(i64, &str)>,
+) -> crate::Result<()> {
+    change_entry(&entry_path(sid), |e| {
+        if e.transcript != transcript || e.inherited != inherited {
+            e.transcript = transcript.into();
+            e.inherited = inherited;
+            e.cursor = e.cursor.min(inherited);
+            e.held = 0;
+        }
+        if let Some((at, branch)) = turn
+            && e.branches.last().is_none_or(|(_, kept)| kept != branch)
+        {
+            e.branches.push((at, branch.into()));
+        }
+    })
 }
 
 /// SessionEnd sets `ended`; a resumed session clears it, so it waits for its end or a quiet half hour again.
@@ -309,21 +348,37 @@ fn next_due(
         let Some(e) = load(&path).filter(|e| !e.failed) else {
             continue;
         };
-        let meta = match fs::metadata(&e.transcript) {
-            Ok(m) => m,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::remove_file(&path);
-                continue;
+        let transcript = Path::new(&e.transcript);
+        let (size, meta) = if e.codex() {
+            match codex::size(transcript, e.inherited) {
+                Some(size) => (size, None),
+                None => {
+                    if codex::locate(transcript).is_none() {
+                        let _ = fs::remove_file(&path);
+                    }
+                    continue;
+                }
             }
-            Err(_) => continue,
+        } else {
+            match fs::metadata(transcript) {
+                Ok(m) => (m.len(), Some(m)),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let _ = fs::remove_file(&path);
+                    continue;
+                }
+                Err(_) => continue,
+            }
         };
-        if meta.len() <= e.cursor || meta.len() == e.held || tried.get(&sid) == Some(&meta.len()) {
+        if size <= e.cursor || size == e.held || tried.get(&sid) == Some(&size) {
             continue;
         }
         waiting = true;
-        let clock = quiet_clock(Path::new(&e.transcript), &meta);
+        let clock = match &meta {
+            Some(meta) => quiet_clock(transcript, meta),
+            None => codex_quiet_clock(transcript),
+        };
         if e.ended || crate::now_ms() as i64 - clock >= QUIET.as_millis() as i64 {
-            due.push((clock, path, sid, e, meta.len()));
+            due.push((clock, path, sid, e, size));
         }
     }
     let first = due
@@ -346,12 +401,27 @@ pub(crate) fn quiet_clock(transcript: &Path, meta: &fs::Metadata) -> i64 {
     let from = meta.len().saturating_sub(TAIL);
     last(from)
         .or_else(|| (from > 0).then(|| last(0)).flatten())
-        .unwrap_or_else(|| {
-            meta.modified()
-                .ok()
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as i64)
+        .unwrap_or_else(|| modified_ms(meta))
+}
+
+/// A Codex session's quiet clock: `codex::last_time` over the whole session, then the newest file's mtime.
+pub(crate) fn codex_quiet_clock(transcript: &Path) -> i64 {
+    // ken: reads the whole session at each poll (largest real file 1.4 MB); read the newest file's tail past ~50 MB.
+    codex::read(transcript)
+        .ok()
+        .and_then(|j| codex::last_time(&j.data))
+        .or_else(|| {
+            let meta = fs::metadata(codex::locate(transcript)?).ok()?;
+            Some(modified_ms(&meta))
         })
+        .unwrap_or(0)
+}
+
+fn modified_ms(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 /// Ticket 24's two failure classes: a strike is the session's fault; a stop is not (auth, network, money, a retired
@@ -408,14 +478,31 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     if !plain {
         return Err(Fail::Strike("no repo identity".into()));
     }
-    let mut data =
-        fs::read(&e.transcript).map_err(|err| Fail::Strike(format!("transcript: {err}")))?;
+    let unread = |err: std::io::Error| Fail::Strike(format!("transcript: {err}"));
+    let mut data = if e.codex() {
+        let joined = codex::read(Path::new(&e.transcript)).map_err(unread)?;
+        if joined.missing {
+            crate::log(
+                json!({"event": "older_file_missing", "session": sid, "transcript": e.transcript}),
+            );
+        }
+        joined.data
+    } else {
+        fs::read(&e.transcript).map_err(unread)?
+    };
     data.truncate(data.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1));
-    let turns = turn::turns(&data);
+    let turns = if e.codex() {
+        let mut turns = codex::turns(&data);
+        codex::on_branches(&mut turns, &e.branches);
+        turns
+    } else {
+        turn::turns(&data)
+    };
     let split = first_new(&turns, e.cursor);
     let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": data.len(), "model": s.model});
     if turns[split..].iter().all(|(t, _)| !t.real) {
-        if split < turns.len() {
+        // A Codex file that gives no turn at all may be one that Monot cannot read yet, so its cursor waits.
+        if split < turns.len() || e.codex() && turns.is_empty() {
             detail["to"] = json!(e.cursor);
             detail["held"] = json!(true);
         }
@@ -492,6 +579,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         .any(|ev| matches!(ev, Event::Tool(name, _) if name.strip_prefix(OWN_TOOL) == Some("remember")));
     let since = match e.cursor {
         0 => Some(0),
+        cursor if e.codex() => data.get(..cursor as usize).and_then(codex::last_time),
         cursor => data.get(..cursor as usize).and_then(turn::last_time),
     };
     let today = &record::iso(crate::now_secs())[..10];

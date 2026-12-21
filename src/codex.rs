@@ -344,6 +344,16 @@ pub fn last_time(transcript: &[u8]) -> Option<i64> {
         .find_map(|l| l["timestamp"].as_str().and_then(ms_of))
 }
 
+/// Each turn's branch from the queue entry's `branches`: the last pair at or before the turn's time. A turn before
+/// every pair keeps the branch of the file's first line.
+pub fn on_branches(turns: &mut [(Turn, usize)], branches: &[(i64, String)]) {
+    for (turn, _) in turns {
+        if let Some((_, branch)) = branches.iter().rev().find(|(at, _)| *at <= turn.at) {
+            turn.branch = branch.clone();
+        }
+    }
+}
+
 /// Every turn of a Codex transcript, oldest first, each with the byte offset just past its last content line.
 pub fn turns(transcript: &[u8]) -> Vec<(Turn, usize)> {
     // Before Codex 0.151.0, and on request after it, a file holds no completed items.
@@ -774,6 +784,22 @@ mod tests {
             (true, true, ANSWER.to_string())
         );
         assert!(!t[0].relayed && !t[2].relayed);
+    }
+
+    #[test]
+    fn each_turn_takes_the_last_branch_noted_at_or_before_its_time() {
+        let turn = |at: i64| {
+            let t = Turn {
+                at,
+                branch: "feat/first-line".into(),
+                ..Default::default()
+            };
+            (t, 0)
+        };
+        let mut turns = vec![turn(5), turn(10), turn(15), turn(20)];
+        on_branches(&mut turns, &[(10, "feat/x".into()), (20, String::new())]);
+        let branches: Vec<&str> = turns.iter().map(|(t, _)| t.branch.as_str()).collect();
+        assert_eq!(branches, ["feat/first-line", "feat/x", "feat/x", ""]);
     }
 
     #[test]
