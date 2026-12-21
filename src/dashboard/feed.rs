@@ -1,6 +1,6 @@
 use super::ui::{
-    BORDER, CYAN, DIM, GREEN, RED, SLATE, TEAL, TEXT, VIOLET, YELLOW, bold, counted, cut,
-    cut_whole, fit, keyed, panel, short_name, span, spread,
+    BORDER, CYAN, DIM, GREEN, LIME, PEACH, RED, SLATE, TEXT, VIOLET, bold, counted, cut, cut_whole,
+    fit, keyed, panel, short_name, span, spread,
 };
 use super::{Dash, Entry, injected, last_part};
 use crate::{extract, stats};
@@ -17,7 +17,7 @@ pub(super) enum Tone {
     Plain,
     Dim,
     Red,
-    Yellow,
+    Peach,
 }
 
 impl Tone {
@@ -26,7 +26,7 @@ impl Tone {
             Tone::Plain => TEXT,
             Tone::Dim => DIM,
             Tone::Red => RED,
-            Tone::Yellow => YELLOW,
+            Tone::Peach => PEACH,
         }
     }
 }
@@ -70,7 +70,7 @@ impl Item<'_> {
             return vec![span(text, self.tone.color())];
         }
         let parts = [
-            (self.head.as_str(), TEAL, names),
+            (self.head.as_str(), LIME, names),
             (HANDOFF, VIOLET, Self::list(&self.handoffs)),
             (PICK, CYAN, Self::list(&self.picks)),
         ];
@@ -97,7 +97,14 @@ impl Item<'_> {
         let addresses = [&self.addresses, &self.handoffs, &self.picks]
             .map(|a| a.join(" "))
             .join(" ");
+        // No row shows the coding agent; the filter finds it.
+        let agent = match (e.v["coding_agent"] == "codex", sid.is_empty()) {
+            (true, _) => "codex",
+            (false, false) => "claude code",
+            (false, true) => "",
+        };
         let parts = [
+            agent,
             e.repo.as_deref().unwrap_or(""),
             e.branch.as_deref().unwrap_or(""),
             &sid,
@@ -129,16 +136,16 @@ impl Item<'_> {
         let e = self.first;
         let name = e.repo.as_deref().map_or("-", last_part);
         let color = match self.kind {
-            "memory" => TEAL,
+            "memory" => LIME,
             "extract" | "update" => GREEN,
             "tool" | "pick" => CYAN,
             "hot" => VIOLET,
-            "secret" => YELLOW,
+            "secret" => PEACH,
             "error" => RED,
             _ => DIM,
         };
         let color = match self.tone {
-            Tone::Red | Tone::Yellow => self.tone.color(),
+            Tone::Red | Tone::Peach => self.tone.color(),
             _ => color,
         };
         // A narrow feed gives the repo less room, so a memory name still shows.
@@ -389,16 +396,12 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
             if v["off"].is_string() {
                 Item {
                     machine: true,
-                    ..line("extract", format!("off: {}", text("off")), Tone::Yellow)
+                    ..line("extract", format!("off: {}", text("off")), Tone::Peach)
                 }
             } else if v["stop"].is_string() {
                 Item {
                     machine: true,
-                    ..line(
-                        "extract",
-                        format!("stopped: {}", text("stop")),
-                        Tone::Yellow,
-                    )
+                    ..line("extract", format!("stopped: {}", text("stop")), Tone::Peach)
                 }
             } else if v["strike"].is_string() && v["failed"] == true {
                 line(
@@ -419,12 +422,28 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
                         extract::STRIKES,
                         text("strike")
                     ),
-                    Tone::Yellow,
+                    Tone::Peach,
                 )
+            } else if v["skip"] == "model provider" {
+                line(
+                    "extract",
+                    "no facts: the session uses another model provider".into(),
+                    Tone::Dim,
+                )
+            } else if v["skip"] == "account" {
+                line("extract", waiting(n("sessions")), Tone::Dim)
             } else {
                 line("extract", run_detail(v), Tone::Plain)
             }
         }
+        "unread" => line(
+            "error",
+            format!(
+                "cannot read this session of Codex {}",
+                text("codex_version")
+            ),
+            Tone::Red,
+        ),
         "update" if v["result"] == "updated" => Item {
             machine: true,
             ..line(
@@ -443,6 +462,19 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
         },
         _ => return None,
     })
+}
+
+/// The words of `monot doctor` for Codex sessions that wait for their account.
+pub(super) fn waiting(n: u64) -> String {
+    match n {
+        1 => {
+            "1 Codex session waits: it did not run under the ChatGPT account that is signed in now"
+                .into()
+        }
+        n => format!(
+            "{n} Codex sessions wait: they did not run under the ChatGPT account that is signed in now"
+        ),
+    }
 }
 
 fn run_detail(v: &Value) -> String {
@@ -522,7 +554,7 @@ impl Dash {
 
         let total = self.feed(lines, false).len();
         let view = self.feed(lines, true);
-        let mut title = "what reached Claude · 24 h".to_string();
+        let mut title = "what Monot did · 24 h".to_string();
         if !self.filter.is_empty() {
             title += &format!(
                 " · /{} · {} of {}",
@@ -538,7 +570,7 @@ impl Dash {
         }
         let block = keyed(
             &title,
-            &[("recall", TEAL), ("handoff", VIOLET), ("pick", CYAN)],
+            &[("recall", LIME), ("handoff", VIOLET), ("pick", CYAN)],
             list.width,
         )
         .padding(Padding::horizontal(1));
@@ -577,7 +609,7 @@ impl Dash {
         quiet.then(|| match (&self.log.error, newest_at, &self.here) {
             (Some(e), None, _) => format!("Cannot read {}: {e}. The dashboard tries again every second.", path.display()),
             (None, None, _) => format!(
-                "No log line yet. Monot writes {} when a Claude Code session starts with Monot, and each line shows here.",
+                "No log line yet. Monot writes {} when a session starts with Monot, and each line shows here.",
                 path.display()
             ),
             (_, _, Some(here)) if self.narrow => format!("No line from {here} in the last 24 h."),
@@ -619,7 +651,7 @@ impl Dash {
                 .data(spread(&minutes, inner.width))
                 .max(peak.max(1))
                 .absent_value_style(super::ui::fg(BORDER))
-                .style(super::ui::fg(TEAL)),
+                .style(super::ui::fg(LIME)),
             area,
         );
     }

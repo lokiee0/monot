@@ -1,5 +1,5 @@
 use crate::extract::{self, Fail, Settings};
-use crate::{git, index, scan, turn};
+use crate::{codex, git, index, scan, turn};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs;
@@ -93,6 +93,15 @@ pub fn job(started: u128) -> crate::Result<()> {
 /// The result file's JSON, or None; `line` gets the usage, the picked memory and why it was skipped or dropped.
 fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Value>> {
     let home = crate::home();
+    if crate::codex()
+        && let Some(why) = extract::kept_back(
+            Path::new(input["transcript_path"].as_str().unwrap_or("")),
+            &codex::home(&crate::user_home()),
+        )
+    {
+        line["skip"] = json!(why);
+        return Ok(None);
+    }
     let settings = Settings::load(&home)?;
     let prompt = input["prompt"].as_str().unwrap_or("");
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
@@ -143,7 +152,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     }
     let body = json!({
         "model": settings.model,
-        "messages": [{"role": "system", "content": if sent > 0 { SYSTEM_FILE } else { SYSTEM }},
+        "messages": [{"role": "system", "content": extract::system(if sent > 0 { SYSTEM_FILE } else { SYSTEM })},
                      {"role": "user", "content": user}],
         "response_format": {"type": "json_schema", "json_schema": {"name": "pick", "strict": true, "schema":
             {"type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}},
@@ -174,20 +183,29 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     }
     let picked = index::line(c, index::MAX_CHARS - index::FRAME.chars().count() - 1);
     line["identifiers"] = json!(index::identifiers(c, &picked));
-    let text = format!("{}\n{picked}", index::FRAME);
+    let text = format!("{}\n{picked}", crate::said(index::FRAME));
     Ok(Some(json!({"address": c.address, "text": text})))
 }
 
 /// The session's turns, task notifications aside, oldest first, without the transcript's copy of the prompt.
 fn turns(input: &Value, prompt: &str) -> Vec<turn::Turn> {
+    let path = Path::new(input["transcript_path"].as_str().unwrap_or(""));
     // ken: parses the whole transcript (p90 5 MB); read it from the end if pick ms grows with transcript size.
-    let data = fs::read(input["transcript_path"].as_str().unwrap_or("")).unwrap_or_default();
-    let mut turns: Vec<turn::Turn> = turn::turns(&data)
+    if crate::codex() {
+        let data = codex::read(path).map(|j| j.data).unwrap_or_default();
+        return earlier(codex::turns(&data), &codex::marked(prompt));
+    }
+    earlier(turn::turns(&fs::read(path).unwrap_or_default()), prompt)
+}
+
+/// The turns before the prompt: the transcript may already hold the prompt as its last turn's ask.
+fn earlier(turns: Vec<(turn::Turn, usize)>, ask: &str) -> Vec<turn::Turn> {
+    let mut turns: Vec<turn::Turn> = turns
         .into_iter()
         .map(|(t, _)| t)
         .filter(|t| !turn::is_notification(&t.ask))
         .collect();
-    if turns.last().is_some_and(|t| t.ask == prompt) {
+    if turns.last().is_some_and(|t| t.ask == ask) {
         turns.pop();
     }
     turns
@@ -248,7 +266,7 @@ fn message(
     };
     let room_with = |system: &str, files: &str| {
         MAX_INPUT
-            .checked_sub(system.chars().count() + frame(files, "").chars().count())
+            .checked_sub(extract::system(system).chars().count() + frame(files, "").chars().count())
             .and_then(|r| r.checked_sub(NO_TURN.chars().count()))
     };
     let mut room = room_with(SYSTEM, "")?;
@@ -373,8 +391,14 @@ fn claim(running: &Path, sid: &str) -> crate::Result<bool> {
     Ok(fs::File::create_new(running).is_ok())
 }
 
+/// Codex hook input has no `prompt_id`; its `turn_id` names the prompt's turn.
 fn prompt_id(input: &Value) -> Option<&str> {
-    input["prompt_id"].as_str().filter(|id| crate::plain(id))
+    let key = if crate::codex() {
+        "turn_id"
+    } else {
+        "prompt_id"
+    };
+    input[key].as_str().filter(|id| crate::plain(id))
 }
 
 /// The result goes into `.running`, opened without create, which then becomes `.json`: a `.running` that the Stop or
@@ -385,4 +409,38 @@ fn publish(running: &Path, result: &Value) -> std::io::Result<()> {
         .open(running)?
         .write_all(result.to_string().as_bytes())?;
     fs::rename(running, running.with_extension("json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_codex_prompt_that_the_transcript_holds_marked_is_not_an_earlier_turn() {
+        let prompt = "# Context from my IDE setup:\n\n## My request for Codex:\nadd the CSV header";
+        let line = |id: &str, item: Value| {
+            json!({"timestamp": "2026-01-05T10:00:01.000Z", "type": "event_msg",
+                   "payload": {"type": "item_completed", "turn_id": id, "item": item}})
+            .to_string()
+        };
+        let data = [
+            json!({"type": "session_meta", "payload": {"history_mode": "paginated"}}).to_string(),
+            line("t1", json!({"type": "UserMessage", "content": [{"type": "text", "text": "make the export retry"}]})),
+            line("t2", json!({"type": "UserMessage", "content": [{"type": "text", "text": prompt}]})),
+        ]
+        .join("\n")
+            + "\n";
+        let asks = |ask: &str| -> Vec<String> {
+            earlier(codex::turns(data.as_bytes()), ask)
+                .into_iter()
+                .map(|t| t.ask)
+                .collect()
+        };
+        assert_eq!(asks(&codex::marked(prompt)), ["make the export retry"]);
+        assert_eq!(
+            asks(prompt).len(),
+            2,
+            "the hook's prompt alone does not match the marked ask"
+        );
+    }
 }

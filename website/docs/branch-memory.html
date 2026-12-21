@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Managing memory across Git branches and fresh sessions · Monot docs</title>
+<meta name="description" content="How Monot tracks feature branches, Git worktrees, trunk branches, /clear, and fresh context windows without mixing tasks.">
+<link rel="canonical" href="https://monot.dev/docs/branch-memory.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Monot">
+<meta property="og:title" content="Managing memory across Git branches and fresh sessions · Monot docs">
+<meta property="og:description" content="How Monot tracks feature branches, Git worktrees, trunk branches, /clear, and fresh context windows without mixing tasks.">
+<meta property="og:url" content="https://monot.dev/docs/branch-memory.html">
+<meta property="og:image" content="https://monot.dev/assets/og/docs-branch-memory.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Monot docs page Memory across Git branches and fresh sessions: Feature branches, worktrees, trunk branches and /clear.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Managing memory across Git branches and fresh sessions · Monot docs">
+<meta name="twitter:description" content="How Monot tracks feature branches, Git worktrees, trunk branches, /clear, and fresh context windows without mixing tasks.">
+<meta name="twitter:image" content="https://monot.dev/assets/og/docs-branch-memory.png">
+<meta name="theme-color" content="#FBFEE9">
+<link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300..700&amp;family=PT+Mono&amp;display=swap">
+<link rel="stylesheet" href="../style.css">
+<script src="../site.js" defer></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Monot","item":"https://monot.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://monot.dev/docs/index.html"},{"@type":"ListItem","position":3,"name":"Branches & fresh sessions","item":"https://monot.dev/docs/branch-memory.html"}]}
+</script>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-XY8P7ZVPV5"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-XY8P7ZVPV5');
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav wrap">
+  <div class="nav-bar">
+    <a class="brand" href="../index.html"><img src="../assets/favicon.svg?v=2" alt="" width="28" height="28">monot</a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a></nav>
+    <details class="nav-menu"><summary>Menu</summary><nav aria-label="Mobile"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a><a href="https://github.com/rajnandan1/monot">GitHub</a></nav></details>
+  </div>
+  <a class="nav-cell nav-git" href="https://github.com/rajnandan1/monot">GitHub<span class="stars" data-stars></span></a>
+  <a class="nav-cell nav-install" href="install.html">Install</a>
+</header>
+
+<div class="wrap docs-grid">
+  <nav class="side" aria-label="Docs"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html" aria-current="page">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav>
+
+  <main class="doc" id="main">
+    <details class="side-mobile"><summary>Docs menu: Branches &amp; fresh sessions</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html" aria-current="page">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
+
+    <article>
+      <h1 id="branch-memory">Managing memory across Git branches and fresh sessions</h1>
+      <p class="doc-lede">In Monot, one feature branch equals one task. Switching branches switches handoffs cleanly while repo-wide knowledge stays available everywhere.</p>
+
+      <h2 id="why-branches">Why Monot keys handoffs on branches</h2>
+      <p>Engineers rarely work on one thing at a time. You might have a payment refactor open in one worktree, a bug fix in another, and a PR review in a third. A single per-repository memory file blurs all three together.</p>
+      <p>Monot separates the two layers:</p>
+      <ul>
+        <li><strong>Branch handoffs</strong> live under <code>~/.monot/repos/&lt;repo&gt;/handoffs/&lt;branch&gt;.md</code> (replacing <code>/</code> with <code>--</code>). They hold only that branch's goal, tickets, PRs, commits, paths, commands, last ask, and last answer.</li>
+        <li><strong>Repository facts</strong> live one level up under <code>~/.monot/repos/&lt;repo&gt;/</code>. Decisions, gotchas, and code pointers apply across every branch and worktree of the repository.</li>
+      </ul>
+
+      <h2 id="switching-branches">Switching branches and using worktrees</h2>
+      <ul>
+        <li><strong>Multiple worktrees:</strong> Monot derives a repository's identity from its Git <code>origin</code> remote (normalizing SSH and HTTPS URLs to the same key, e.g. <code>github.com/acme/exporter</code>). All worktrees share repo facts while each worktree's checked-out branch gets its own handoff record.</li>
+        <li><strong>Switching inside one checkout:</strong> Check out a new branch and send a prompt; at the end of that turn, Monot starts writing the new branch's handoff file. Switch back later and the original branch's record returns automatically once you mention one of its identifiers (ticket, PR, path, commit) or finish one turn on it.</li>
+        <li><strong>Renaming a branch:</strong> If you run <code>git branch -m old new</code>, Monot detects that the old branch ref is gone after the next turn and moves the handoff record to the new name. Delete an old branch only after finishing a turn on a new one if you want to keep them separate.</li>
+      </ul>
+
+      <h2 id="trunk-branches">What happens on main and master</h2>
+      <p><code>main</code> and <code>master</code> are never tasks and never receive handoff records. Detached HEADs are skipped too. This stops quick exploratory questions or pull-and-build checks on trunk from overwriting a real feature's state. If you are working on a feature branch and temporarily switch to <code>main</code> mid-session, Monot keeps that turn attached to the task you started on rather than writing to trunk.</p>
+
+      <h2 id="fresh-context">Preserving context across /clear and /compact</h2>
+      <p>Long sessions slow down and lose focus once tool outputs fill the context window (all the text the assistant sees at one time). With Monot, you can reset it without reconstructing the task. Claude Code and Codex both have <code>/clear</code> and <code>/compact</code>:</p>
+      <ul>
+        <li><strong><code>/clear</code> or a new terminal:</strong> Monot resets its per-window session ledger. On your first prompt mentioning the ticket, PR, or file path (or after one settled turn), Monot injects the branch's handoff record plus up to 3 relevant memories. Your standing habits also reload at session start.</li>
+        <li><strong><code>/compact</code>:</strong> Your coding agent replaces older text with a summary (compaction). Monot clears its session ledger and pick counter, re-injects your standing habits, and sends the branch handoff record on the next prompt so exact identifiers (tickets, PRs, commands) do not get lost in compaction summaries.</li>
+      </ul>
+
+      <h2 id="hand-edits">Adding your own notes to a handoff</h2>
+      <p>Handoff files are plain Markdown. You can open any file under <code>handoffs/</code> and add short custom <code>## </code> sections (for example, <code>## Decisions</code> or <code>## Open questions</code>). Monot keeps custom sections across updates while the combined handoff body stays within its 2,080-character (~800-token) storage limit; if the combined body exceeds 2,080 characters, the next capture truncates the tail of the stored file, so keep longer notes elsewhere.</p>
+      <p>For the exact five injection routes and cross-repository sibling rules, see <a href="handoff-records.html">Handoff records</a>.</p>
+    </article>
+
+    <nav class="pager" aria-label="previous and next">
+      <a class="prev" href="claude-code-memory-comparison.html"><span>Previous</span>Auto memory vs Monot</a>
+      <a class="next" href="privacy-and-tokens.html"><span>Next</span>Privacy &amp; tokens</a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p>On this page</p>
+    <a href="#why-branches">Why key on branches</a>
+    <a href="#switching-branches">Branches &amp; worktrees</a>
+    <a href="#trunk-branches">main and master</a>
+    <a href="#fresh-context">/clear and /compact</a>
+    <a href="#hand-edits">Hand-editing handoffs</a>
+  </aside>
+</div>
+
+<footer class="on-ink foot"><div class="wrap">
+  <div class="foot-top">
+    <div>
+      <p class="foot-word"><img src="../assets/favicon.svg?v=2" alt="" width="40" height="40"><span lang="as">মনত</span></p>
+      <p>Monot is Assamese for “in mind”, as in <em>monot rakha</em>, to keep in mind.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="index.html">Docs</a><a href="install.html">Install</a><a href="faq.html">FAQ</a><a href="reference.html">Reference</a>
+      <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
+    </nav>
+  </div>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
+</div></footer>
+<div id="live" class="sr-only" aria-live="polite"></div>
+</body>
+</html>

@@ -1,6 +1,9 @@
-use crate::{git, history, index, record, scan, stats};
+use crate::{codex, git, history, index, record, scan, stats};
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{ServiceExt, schemars, tool, tool_router, transport::stdio};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::service::{RequestContext, RoleServer};
+use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -12,6 +15,13 @@ const MAX_K: usize = 20;
 const DESCRIPTION_CHARS: usize = 150;
 const TAIL_BYTES: u64 = 64 * 1024;
 const NOTE_CHARS: usize = 300;
+const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot injects nothing and records nothing. \
+    Unless Codex was started with MONOT=0, they wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
+    in the Codex CLI, start codex and choose Trust all and continue.";
+/// Codex shows the model only the first line of a server's instructions, cut at 250 characters.
+const CODEX_INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`: stored decisions, preferences, pointers. \
+    `history`: search earlier conversations. `remember`: the user says to remember something. `flag`, `forget`: a \
+    memory is wrong. `stats`: how Monot did.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RecallParams {
@@ -27,7 +37,7 @@ struct RememberParams {
     text: String,
     /// At most 150 characters: the fact itself, with its main identifier.
     description: String,
-    /// decision, preference, pointer, state or gotcha.
+    /// decision (what was decided and why), preference (how the user wants work done), pointer (where something lives: a repo-relative path plus a symbol name), state (the status or next step of a ticket, PR, branch or release; it expires after 14 days) or gotcha (surprising behavior and what triggers it).
     #[serde(rename = "type")]
     kind: String,
     /// `repo` for this repository, `global` for every repository.
@@ -95,15 +105,32 @@ pub(crate) enum Kind {
     Handoff,
 }
 
-#[tool_router(server_handler)]
+impl Server {
+    /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
+    fn reaches_builtin(&self, path: &Path) -> bool {
+        if !crate::codex() {
+            return true;
+        }
+        let repo = self.repo();
+        let identity = repo.as_ref().map(|r| r.identity.as_str());
+        let main = repo.as_ref().and_then(git::Repo::main_checkout);
+        index::scopes(&self.home, &self.user_home, identity, main)
+            .iter()
+            .any(|s| path.parent() == Some(s.dir.as_path()))
+    }
+}
+
+#[tool_router]
 impl Server {
     #[tool(
-        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\" and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session."
+        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\" and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
         let query = p.query.trim();
-        if let Some((path, _)) = file_of(query, &self.home, &self.user_home)
+        if let Some((path, kind)) = file_of(query, &self.home, &self.user_home)
             && path.is_file()
+            && (!matches!(kind, Kind::Builtin) || self.reaches_builtin(&path))
         {
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
             self.log("recall", json!({"address": query}));
@@ -128,7 +155,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Store one fact for later sessions, as a Markdown memory file. Use it when the user says \"remember this\". A description or text that holds a secret is refused."
+        description = "Store one fact for later sessions, as a Markdown memory file. Use it when the user says \"remember this\". A description or text that holds a secret is refused.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     fn remember(&self, Parameters(p): Parameters<RememberParams>) -> Result<String, String> {
         if !index::KINDS.contains(&p.kind.as_str()) {
@@ -193,7 +221,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete one of Monot's own memories by its address. Claude Code's memory files and handoff records are not deleted here."
+        description = "Delete one of Monot's own memories by its address. This cannot be undone: the memory's replaced copies are deleted too, so `monot restore` cannot bring it back. Claude Code's memory files and handoff records are not deleted here.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false)
     )]
     fn forget(&self, Parameters(p): Parameters<ForgetParams>) -> Result<String, String> {
         let address = p.id.trim();
@@ -238,7 +267,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it, and the next extraction run rewrites it from the note. Use forget when the whole memory should go."
+        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go.",
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     fn flag(&self, Parameters(p): Parameters<FlagParams>) -> Result<String, String> {
         let address = p.address.trim();
@@ -287,7 +317,8 @@ impl Server {
     }
 
     #[tool(
-        description = "How Monot performed, as counts per day: prompts, injections, picks, pushes, facts, cost and hook time, then cost per used memory, the tokens of Monot's own model calls, added tokens and a split by model. With memories, also the memories used most and those never used. Use when the user asks how Monot did, helped or cost on a day or over a range of days."
+        description = "How Monot performed, as counts per day: prompts, injections, picks, pushes, facts, cost and hook time, then cost per used memory, the tokens of Monot's own model calls, added tokens and a split by model. With memories, also the memories used most and those never used. Use when the user asks how Monot did, helped or cost on a day or over a range of days.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn stats(&self, Parameters(p): Parameters<StatsParams>) -> Result<String, String> {
         let text = stats::show(p.from.as_deref(), p.to.as_deref(), p.memories.unwrap_or(false))?;
@@ -296,7 +327,8 @@ impl Server {
     }
 
     #[tool(
-        description = "Search and read the turns of past Claude Code sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and Claude's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only the transcripts that Claude Code still keeps are searched: Claude Code deletes a transcript after `cleanupPeriodDays`, 30 days by default. The running session is left out unless `session` names it."
+        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex keeps one until the user deletes the conversation. The running session is left out unless `session` names it.",
+        annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn history(&self, Parameters(p): Parameters<HistoryParams>) -> Result<String, String> {
         let given = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
@@ -314,7 +346,7 @@ impl Server {
             Some(id) => {
                 sessions.retain(|s| s.id == *id);
                 if sessions.is_empty() {
-                    return Err(format!("no transcript for session {id}: Claude Code deleted it or never wrote one"));
+                    return Err(format!("no transcript for session {id}: it was deleted or never written"));
                 }
                 None
             }
@@ -356,6 +388,9 @@ impl Server {
     /// Claude Code writes a tool call to the transcript before it runs the call, so the running session is the newest
     /// transcript in the server's project folder; the session ID read at start names the cleared session after `/clear`.
     fn running(&self, all: &[history::Session]) -> String {
+        if crate::codex() {
+            return self.session.clone();
+        }
         let at_slug = self.user_home.join(".claude/projects").join(index::slug(Path::new(&self.cwd)));
         let folder = match at_slug.is_dir() {
             true => Some(at_slug),
@@ -366,9 +401,26 @@ impl Server {
             .map_or_else(|| self.session.clone(), |s| s.id.clone())
     }
 
+    /// Codex runs no hook that the user has not approved, and the desktop app says so only in its settings. The
+    /// hooks of a skipped session run and keep no state, so its transcript decides for it.
+    fn hooks_wait(&self) -> bool {
+        if self.home.join("sessions").join(format!("{}.json", self.session)).exists() {
+            return false;
+        }
+        codex::list(&codex::home(&self.user_home))
+            .unwrap_or_default()
+            .iter()
+            .find(|p| codex::session_of(p) == Some(&self.session))
+            .and_then(|p| codex::head(p))
+            .is_some_and(|m| codex::skip(Some(&m)).is_none())
+    }
+
     // ken: the session ID is read once, so a server that outlives `/clear` reads the older transcript; re-read it when a stale ID is measured.
     fn repo(&self) -> Option<git::Repo> {
         git::Repo::find(&self.cwd).or_else(|| {
+            if crate::codex() {
+                return None;
+            }
             let projects = self.user_home.join(".claude/projects");
             let name = format!("{}.jsonl", self.session);
             let at_slug = projects.join(index::slug(Path::new(&self.cwd))).join(&name);
@@ -390,9 +442,39 @@ impl Server {
     }
 }
 
+#[tool_handler]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        let info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("monot", env!("CARGO_PKG_VERSION")));
+        match crate::codex() {
+            true => info.with_instructions(CODEX_INSTRUCTIONS),
+            false => info,
+        }
+    }
+
+    /// Codex names the session in each call, Claude Code once, in the server's environment.
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+        let mut server = self.clone();
+        if crate::codex()
+            && let Some(session) = context.meta.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty())
+        {
+            server.session = session.to_string();
+        }
+        let mut response = Self::tool_router().call(ToolCallContext::new(&server, request, context)).await?;
+        if crate::codex()
+            && let CallToolResponse::Complete(result) = &mut response
+            && server.hooks_wait()
+        {
+            result.content.insert(0, ContentBlock::text(HOOKS_WAIT));
+        }
+        Ok(response)
+    }
+}
+
 /// Runs until stdin closes (ticket 06), so the server dies with its session.
 pub fn serve() -> crate::Result<()> {
-    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty() && !crate::codex());
     let server = Server {
         home: crate::home(),
         user_home: crate::user_home(),

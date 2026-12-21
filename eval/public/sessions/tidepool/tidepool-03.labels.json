@@ -1,0 +1,26 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/export-csv-semicolon"
+      ],
+      "near_miss": [
+        "tidepool/csv-export-cache-ttl",
+        "builtin/tidepool/harbour-office-demo"
+      ]
+    },
+    "p2": {
+      "useful": []
+    },
+    "p3": {
+      "useful": [
+        "tidepool/csv-export-cache-ttl"
+      ]
+    },
+    "p4": {
+      "useful": [
+        "global/commit-message-style"
+      ]
+    }
+  }
+}

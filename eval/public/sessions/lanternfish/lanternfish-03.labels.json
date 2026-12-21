@@ -1,0 +1,19 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/email-templates-plain-text",
+        "lanternfish/waitlist-flag-staff-only"
+      ]
+    },
+    "p2": {
+      "useful": [],
+      "near_miss": [
+        "lanternfish/booking-cancel-window"
+      ]
+    },
+    "p3": {
+      "useful": []
+    }
+  }
+}

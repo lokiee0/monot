@@ -1,0 +1,36 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/waitlist-flag-staff-only",
+        "lanternfish/email-templates-plain-text"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "lanternfish/waitlist-flag-staff-only"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "lanternfish/e2e-needs-seeded-db"
+      ]
+    }
+  },
+  "handoff": {
+    "earlier": "lanternfish-03",
+    "receives": {
+      "tickets": [
+        "LAN-77"
+      ],
+      "commits": [
+        "e07b5a9"
+      ],
+      "paths": [
+        "lib/email/templates.ts",
+        "app/booking/waitlist.ts",
+        "docs/waitlist-handoff.md"
+      ]
+    }
+  }
+}

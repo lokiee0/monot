@@ -5,7 +5,7 @@ mod tests;
 mod trends;
 mod ui;
 
-use crate::{extract, git, record, update};
+use crate::{codex, extract, git, record, update};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -20,13 +20,13 @@ use std::io::{self, IsTerminal, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
-use ui::{BORDER, DIM, TEAL, age, bold, cut, fg, span};
+use ui::{BORDER, DIM, LIME, age, bold, cut, fg, span};
 
 pub const HELP: &str = "\
 Usage: monot dashboard
 
 Opens a live screen of what Monot does. The Overview tab shows how many prompts got a memory
-in the last 24 h, with three health checks. The Live feed tab shows what reached Claude, one
+in the last 24 h, with three health checks. The Live feed tab shows what Monot did, one
 line at a time. The Trends tab shows the last 30 days. It only reads Monot's files and changes
 nothing. The keys are on its last line. Docs: https://monot.dev/docs/dashboard.html
 ";
@@ -65,7 +65,7 @@ fn start_check(
         return Err("dashboard needs a terminal that can move the cursor, and TERM is dumb".into());
     }
     if !terminals {
-        return Err("dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a Claude Code tool".into());
+        return Err("dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a coding agent's tool".into());
     }
     match listed {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -136,7 +136,8 @@ struct Log {
     lines: Vec<Entry>,
     newest_at: Option<i64>,
     updates: [Option<(i64, Value)>; 2],
-    extract: Option<(i64, Value)>,
+    /// The newest extraction line of Claude Code's worker and of Codex's.
+    extract: [Option<(i64, Value)>; 2],
     extract_arrived: bool,
     installed: Option<String>,
     error: Option<String>,
@@ -222,8 +223,9 @@ impl Log {
             }
             Some("extract") => {
                 self.extract_arrived = true;
-                if newer(&self.extract) {
-                    self.extract = Some((at, v.clone()));
+                let worker = usize::from(v["coding_agent"] == "codex");
+                if v["skip"].is_null() && newer(&self.extract[worker]) {
+                    self.extract[worker] = Some((at, v.clone()));
                 }
             }
             Some("recall") => {
@@ -336,8 +338,10 @@ fn injected(v: &Value) -> impl Iterator<Item = &str> {
 }
 
 // ken: whole queue read at start, every 60 s and after an extract line; keep parsed entries by mtime and stat only transcripts when the median scan is measured over 100 ms
-fn scan(home: &Path, now: i64) -> (Vec<i64>, usize) {
-    let (mut due, mut failed) = (vec![], 0);
+/// The quiet clocks of the due sessions, the count of failed ones, and the count of Codex sessions that wait for their
+/// account.
+fn scan(home: &Path, codex_home: &Path, now: i64) -> (Vec<i64>, usize, usize) {
+    let (mut due, mut failed, mut waiting) = (vec![], 0, 0);
     let queue = fs::read_dir(home.join("extract"))
         .into_iter()
         .flatten()
@@ -357,18 +361,32 @@ fn scan(home: &Path, now: i64) -> (Vec<i64>, usize) {
             continue;
         }
         let transcript = Path::new(e["transcript"].as_str().unwrap_or(""));
-        let Ok(meta) = fs::metadata(transcript) else {
-            continue;
+        let cursor = e["cursor"].as_u64().unwrap_or(0);
+        let unseen = |size: u64| size > cursor && e["held"].as_u64() != Some(size);
+        let quiet_since = if e["coding_agent"] == "codex" {
+            let inherited = e["inherited"].as_u64().unwrap_or(0);
+            if !codex::size(transcript, inherited).is_some_and(unseen) {
+                continue;
+            }
+            if extract::kept_back(transcript, codex_home) == Some("account") {
+                waiting += 1;
+                continue;
+            }
+            extract::codex_quiet_clock(transcript)
+        } else {
+            let Ok(meta) = fs::metadata(transcript) else {
+                continue;
+            };
+            if !unseen(meta.len()) {
+                continue;
+            }
+            extract::quiet_clock(transcript, &meta)
         };
-        if meta.len() <= e["cursor"].as_u64().unwrap_or(0) || e["held"].as_u64() == Some(meta.len()) {
-            continue;
-        }
-        let quiet_since = extract::quiet_clock(transcript, &meta);
         if e["ended"] == true || now - quiet_since >= extract::QUIET.as_millis() as i64 {
             due.push(quiet_since);
         }
     }
-    (due, failed)
+    (due, failed, waiting)
 }
 
 #[derive(Default)]
@@ -444,6 +462,11 @@ struct Dash {
     log: Log,
     due: Vec<i64>,
     failed: usize,
+    /// Codex sessions that wait for their account.
+    waiting: usize,
+    codex_home: PathBuf,
+    /// The Codex version whose session files Monot cannot read.
+    unread: Option<String>,
     scanned_at: i64,
     daily: Daily,
     tab: Tab,
@@ -469,6 +492,9 @@ impl Dash {
             log: Log::default(),
             due: vec![],
             failed: 0,
+            waiting: 0,
+            codex_home: codex::home(&crate::user_home()),
+            unread: None,
             scanned_at: 0,
             daily: Daily::default(),
             tab: Tab::Overview,
@@ -521,7 +547,9 @@ impl Dash {
         );
         self.log.attach(&self.home, seq);
         if self.log.extract_arrived || now.abs_diff(self.scanned_at) >= SCAN_MS {
-            (self.due, self.failed) = scan(&self.home, now);
+            (self.due, self.failed, self.waiting) = scan(&self.home, &self.codex_home, now);
+            let unread = fs::read_to_string(self.home.join("codex-unread")).ok();
+            self.unread = unread.map(|version| version.trim().to_string());
             self.scanned_at = now;
         }
         self.read_daily();
@@ -660,7 +688,9 @@ impl Dash {
             .iter()
             .filter(|e| e.v["event"] == "extract" && e.v["failed"] == true)
             .count();
-        let newest = self.log.extract.as_ref();
+        let workers = || self.log.extract.iter().flatten();
+        // `extract.toml` turns both workers off, so only the newest line of either says whether it still does.
+        let newest = workers().max_by_key(|(at, _)| *at);
         let turned_off = newest.is_some_and(|(_, v)| v["off"] == extract::OFF);
         let oldest = self
             .due
@@ -673,14 +703,26 @@ impl Dash {
             text += &format!(", oldest quiet for {}", age(quiet));
         }
         text += &format!(" · {failed_today} failed in 24 h, {} in all", self.failed);
-        if let Some((at, v)) = newest {
-            for (key, word) in [("stop", "stopped"), ("off", "off")] {
-                if let Some(why) = v[key].as_str() {
-                    text += &format!(" · {word} {} ago: {why}", age(now - at));
-                }
+        for (at, v) in workers() {
+            if let Some(why) = v["stop"].as_str() {
+                let word = if v["coding_agent"] == "codex" {
+                    "Codex stopped"
+                } else {
+                    "stopped"
+                };
+                text += &format!(" · {word} {} ago: {why}", age(now - at));
             }
         }
-        let late = oldest.is_some() && !turned_off || failed_today > 0;
+        if let Some((at, why)) = newest.and_then(|(at, v)| Some((at, v["off"].as_str()?))) {
+            text += &format!(" · off {} ago: {why}", age(now - at));
+        }
+        if self.waiting > 0 && !turned_off {
+            text += &format!(" · {}", feed::waiting(self.waiting as u64));
+        }
+        if let Some(version) = &self.unread {
+            text += &format!(" · cannot read the session files of Codex {version}");
+        }
+        let late = oldest.is_some() && !turned_off || failed_today > 0 || self.unread.is_some();
 
         let mut binary = format!("binary {}", self.version);
         if let Some(to) = &self.log.installed {
@@ -723,13 +765,13 @@ impl Dash {
         } else {
             String::new()
         };
-        let mut left = vec![Span::styled(name, bold(TEAL)), span(version, DIM)];
+        let mut left = vec![Span::styled(name, bold(LIME)), span(version, DIM)];
         for (i, (tab, label)) in Tab::ALL.into_iter().zip(tabs).enumerate() {
             if i > 0 {
                 left.push(span("│", BORDER));
             }
             let style = if tab == self.tab {
-                bold(TEAL).add_modifier(Modifier::REVERSED)
+                bold(LIME).add_modifier(Modifier::REVERSED)
             } else {
                 fg(DIM)
             };
@@ -812,7 +854,7 @@ impl Dash {
         for (key, what) in keys {
             let before = if spans.is_empty() { 1 } else { gap };
             spans.push(Span::raw(" ".repeat(before)));
-            spans.push(Span::styled(key, bold(TEAL)));
+            spans.push(Span::styled(key, bold(LIME)));
             spans.push(span(format!(" {what}"), DIM));
         }
         if cut {

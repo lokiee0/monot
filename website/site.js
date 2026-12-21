@@ -1,27 +1,18 @@
 (() => {
-  const live = document.getElementById('live');
-  for (const button of document.querySelectorAll('.copy')) {
-    let timer;
-    button.addEventListener('click', async () => {
-      const code = button.closest('[data-copy-root]').querySelector('code');
-      let copied = true;
-      try {
-        await navigator.clipboard.writeText(code.textContent);
-      } catch {
-        copied = false;
-      }
-      button.querySelector('.copy-b').textContent = copied ? 'copied' : 'failed: copy by hand';
-      button.toggleAttribute('data-failed', !copied);
-      button.dataset.copied = '';
-      if (live) live.textContent = copied ? 'copied' : 'copy failed: select the text and copy it by hand';
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        delete button.dataset.copied;
-        if (live) live.textContent = '';
-      }, copied ? 1600 : 4000);
-    });
+  // One mark for each case. The text ("35 of 42") is the only source of the numbers.
+  for (const row of document.querySelectorAll('.unit')) {
+    const [part, total] = row.querySelector('.num [data-eval$=":of"]').textContent.split(' of ').map(Number);
+    if (!total) continue;
+    const marks = row.querySelector('.marks');
+    const good = marks.dataset.good === 'first' ? part : total - part;
+    for (let i = 0; i < total; i++) {
+      const m = document.createElement('i');
+      m.className = i < good ? 'm' : 'm m-miss';
+      marks.append(m);
+    }
   }
 
+  // Without JavaScript every panel shows.
   for (const list of document.querySelectorAll('[role="tablist"]')) {
     const tabs = [...list.querySelectorAll('[role="tab"]')];
     const select = (tab, focus) => {
@@ -29,48 +20,76 @@
         const on = t === tab;
         t.setAttribute('aria-selected', String(on));
         t.tabIndex = on ? 0 : -1;
-        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+        const panel = document.getElementById(t.getAttribute('aria-controls'));
+        panel.hidden = !on;
+        panel.removeAttribute('data-later');
       }
       if (focus) tab.focus();
     };
     tabs.forEach((tab, i) => {
-      tab.addEventListener('click', () => select(tab, false));
+      tab.addEventListener('click', () => select(tab));
       tab.addEventListener('keydown', (e) => {
-        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-        if (e.key === 'Home' || e.key === 'End' || step) {
-          e.preventDefault();
-          const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + step + tabs.length) % tabs.length;
-          select(tabs[next], true);
-        }
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : step && (i + step + tabs.length) % tabs.length;
+        if (next === undefined) return;
+        e.preventDefault();
+        select(tabs[next], true);
       });
     });
-    if (tabs.length) select(tabs[0], false);
+    select(tabs[0]);
   }
 
-  const starSlots = document.querySelectorAll('[data-stars]');
-  if (!starSlots.length) return;
-  const show = (n) => {
-    const text = n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
-    for (const slot of starSlots) {
-      slot.textContent = '★ ' + text;
-      const label = document.createElement('span');
-      label.className = 'sr-only';
-      label.textContent = ' stars';
-      slot.append(label);
+  const target = location.hash && document.getElementById(location.hash.slice(1));
+  const hidden = [];
+  for (let p = target && target.closest('[role="tabpanel"][hidden]'); p; p = p.parentElement && p.parentElement.closest('[role="tabpanel"][hidden]')) hidden.unshift(p);
+  for (const panel of hidden) document.querySelector(`[aria-controls="${panel.id}"]`).click();
+  if (hidden.length) target.scrollIntoView();
+
+  const live = document.getElementById('live');
+  for (const button of document.querySelectorAll('.copy')) {
+    const label = button.querySelector('span');
+    let timer;
+    button.addEventListener('click', async () => {
+      const code = button.closest('[data-copy-root]').querySelector('code');
+      let ok = true;
+      try { await navigator.clipboard.writeText(code.textContent); } catch {
+        ok = false;
+        getSelection().selectAllChildren(code);
+      }
+      label.textContent = ok ? 'Copied' : 'Selected';
+      live.textContent = ok ? 'Copied to clipboard' : 'Copy failed. The text is selected, so you can copy it yourself.';
+      clearTimeout(timer);
+      timer = setTimeout(() => { label.textContent = 'Copy'; live.textContent = ''; }, 2000);
+    });
+  }
+
+  const film = document.getElementById('film');
+  if (film) {
+    const dialog = document.getElementById('film-dialog');
+    const video = dialog.querySelector('video');
+    const openFilm = () => { video.poster = video.dataset.poster; dialog.showModal(); };
+    film.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      openFilm();
+    });
+    dialog.addEventListener('close', () => video.pause());
+    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+    if (location.hash === '#film') openFilm();
+  }
+
+  // Boxes that scroll take the keyboard focus, so the arrow keys can scroll them.
+  const boxes = new ResizeObserver((entries) => {
+    for (const { target: box } of entries) {
+      if (box.scrollWidth > box.clientWidth) box.tabIndex = 0;
+      else box.removeAttribute('tabindex');
     }
-  };
-  const KEY = 'monot-stars';
-  try {
-    const cached = JSON.parse(localStorage.getItem(KEY));
-    if (cached && Date.now() - cached.at < 3600000) return show(cached.n);
-  } catch {}
-  fetch('https://api.github.com/repos/rajnandan1/monot')
-    .then((r) => (r.ok ? r.json() : Promise.reject()))
-    .then((repo) => {
-      const n = repo.stargazers_count;
-      if (typeof n !== 'number') return;
-      try { localStorage.setItem(KEY, JSON.stringify({ n, at: Date.now() })); } catch {}
-      show(n);
-    })
-    .catch(() => {});
+  });
+  for (const box of document.querySelectorAll('.code pre, .table')) boxes.observe(box);
+
+  const menu = document.querySelector('.nav-menu');
+  menu.addEventListener('click', (e) => { if (e.target.closest('a')) menu.open = false; });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); }
+  });
 })();

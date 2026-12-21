@@ -1362,6 +1362,18 @@ impl Mcp {
 }
 
 #[test]
+fn mcp_tools_say_whether_they_only_read() {
+    let w = World::new("mcp-hints");
+    let mut m = Mcp::start(&w);
+    let tools = m.call("tools/list", json!({}));
+    let hints: Value = tools["result"]["tools"].as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap(), t["annotations"].clone())).collect();
+    let reads = json!({"readOnlyHint": true, "openWorldHint": false});
+    let adds = json!({"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false});
+    let deletes = json!({"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false});
+    assert_eq!(hints, json!({"recall": reads, "history": reads, "stats": reads, "remember": adds, "flag": adds, "forget": deletes}));
+}
+
+#[test]
 fn mcp_tools_remember_recall_and_forget() {
     let w = World::new("mcp");
     w.branch("feat/x");
@@ -1639,7 +1651,7 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
     let range = json!({"from": "2026-01-09", "to": "2026-01-10"});
     let (text, err) = m.tool("stats", range.clone());
     let table = format!(
-        "{}: the newest row was written at 2026-01-16 05:30:00 local time.\n{STATS_HEADER}\n\
+        "The newest row was counted at 2026-01-16 05:30:00 local time. The stats job keeps the rows in {}.\n{STATS_HEADER}\n\
          2026-01-09 0.8.0,0.9.0 3 12 4 2/4 - 1 - - 1 1/1 0/1 2 3 0 - 0 0.33 35/90 1\n\
          2026-01-10 0.9.0 2 10 3 1/3 1/3 2 1/2 - 3 2/3 1/3 5 7 1 2 1 1.81 40/70 0\n\
          total - - 22 7 3/7 - 3 - - 4 3/4 1/4 7 10 1 - 1 2.14 - 1\n\
@@ -1688,72 +1700,31 @@ fn stats_world(name: &str, back: &[u64]) -> World {
     w
 }
 
-fn stats_lock(w: &World) -> fs::File {
-    let lock = fs::File::create(w.home.join(".monot/stats/lock")).unwrap();
-    lock.try_lock().unwrap();
-    lock
-}
-
 /// The prompts column of a table line.
 fn prompts(line: &str) -> &str {
     line.split(' ').nth(3).unwrap()
 }
 
-/// Spec tests 9 and 10, the tool's half: inside the job's 24 hours, the tool waits for the lock, then recomputes the
-/// open days. Without `from` and `to` it shows the 7 days up to today.
+/// Inside the job's 24 hours and while a job holds the lock, the tool counts the open days at once and writes no row.
+/// Without `from` and `to` it shows the 7 days up to today.
 #[test]
-fn the_stats_tool_waits_for_the_lock_then_recomputes_the_open_days() {
-    let w = stats_world("stats-wait", &[7, 6]);
+fn the_stats_tool_counts_the_open_days_without_the_lock_or_a_write() {
+    let w = stats_world("stats-open", &[7, 6]);
+    let rows = w.home.join(".monot/stats/daily.jsonl");
+    let before = fs::read(&rows).unwrap();
     let mut m = Mcp::start(&w);
-    let lock = stats_lock(&w);
-    let started = Instant::now();
-    let freed = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(1));
-        drop(lock);
-    });
-    let (text, err) = m.tool("stats", json!({}));
-    let waited = started.elapsed();
-    freed.join().unwrap();
-    assert!(waited >= Duration::from_millis(900) && waited < Duration::from_secs(10), "{waited:?}");
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(!err && !lines[0].contains("lock"), "{text}");
-    assert_eq!(lines.len(), 10, "6 days back is in the range, 7 days back is not, then 5 summary lines: {text}");
-    assert_eq!((prompts(lines[3]), prompts(lines[4])), ("2", "3"), "{text}");
-    m.close();
-}
-
-/// Spec test 10, the tool's half: while the job keeps the lock, the tool shows the old rows after 10 s and says so.
-#[test]
-fn the_stats_tool_shows_the_old_rows_when_the_lock_stays_held() {
-    let w = stats_world("stats-locked", &[]);
-    let mut m = Mcp::start(&w);
-    let lock = stats_lock(&w);
+    let lock = fs::File::create(w.home.join(".monot/stats/lock")).unwrap();
+    lock.try_lock().unwrap();
     let started = Instant::now();
     let (text, err) = m.tool("stats", json!({}));
     let waited = started.elapsed();
     drop(lock);
-    assert!(waited >= Duration::from_secs(10) && waited < Duration::from_secs(12), "{waited:?}");
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(!err && lines[0].ends_with(" local time. The stats job held the lock for 10 s, so today and the other open days were not recomputed."), "{text}");
-    assert_eq!(prompts(lines[2]), "1", "the old row: {text}");
-    m.close();
-}
-
-/// Spec sections 7.7 and 8.5: a lock file the tool cannot make is an error, returned at once before the old rows.
-#[test]
-fn the_stats_tool_returns_a_lock_file_error_at_once_then_the_old_rows() {
-    let w = stats_world("stats-lock-failed", &[]);
-    let lock = w.home.join(".monot/stats/lock");
-    fs::remove_file(&lock).unwrap();
-    fs::create_dir(&lock).unwrap();
-    let mut m = Mcp::start(&w);
-    let started = Instant::now();
-    let (text, err) = m.tool("stats", json!({}));
-    let waited = started.elapsed();
-    let lines: Vec<&str> = text.lines().collect();
     assert!(waited < Duration::from_secs(2), "{waited:?}");
-    assert!(!err && lines[0].starts_with("The stats lock failed: ") && lines[1].ends_with(" local time."), "{text}");
-    assert_eq!(prompts(lines[3]), "1", "the old row: {text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(!err, "{text}");
+    assert_eq!(lines.len(), 10, "6 days back is in the range, 7 days back is not, then 5 summary lines: {text}");
+    assert_eq!((prompts(lines[3]), prompts(lines[4])), ("2", "3"), "{text}");
+    assert_eq!(fs::read(&rows).unwrap(), before);
     m.close();
 }
 
@@ -3694,7 +3665,7 @@ fn session_start_turns_extraction_on_with_the_plan_provider_and_keeps_an_existin
     w.branch("feat/x");
     let toml = w.home.join(".monot/extract.toml");
     w.hook(&["handoff"], "S", json!({"source": "startup"}));
-    assert_eq!(fs::read_to_string(&toml).unwrap(), "provider = \"claude-code\"\npick = true\npick_cap = 50\n");
+    assert_eq!(fs::read_to_string(&toml).unwrap(), "pick = true\npick_cap = 50\n");
     let own = "provider = \"claude-code\"\nmodel = \"claude-opus-5-5\"\npick = true\n";
     fs::write(&toml, own).unwrap();
     w.hook(&["handoff"], "T", json!({"source": "startup"}));
@@ -3950,7 +3921,7 @@ fn session_start_adds_the_most_used_memories_once_per_context_window_with_hot_on
     let lines: Vec<&str> = ctx.lines().collect();
     assert_eq!(
         lines[0],
-        "Memories that Claude used in the most earlier sessions (Monot). They reflect what was true when written. Full \
+        "Memories used in the most earlier sessions (Monot). They reflect what was true when written. Full \
          text: mcp__plugin_monot_monot__recall with `query` set to the address."
     );
     assert_eq!(lines.len(), 4, "the first line and three memories: {ctx}");
@@ -4056,6 +4027,49 @@ fn the_habit_list_holds_global_preferences_then_the_repos_own_on_startup_clear_a
          Put the answer first\n- global/small-commits: Keep commits small",
         "outside a repo the list holds global preferences only"
     );
+}
+
+#[test]
+fn the_habit_list_stays_under_the_hook_cap_with_the_newest_repo_habits_first() {
+    let w = World::new("habit-cap");
+    let home = w.home.join(".monot");
+    let (global, repo) = (home.join("global"), home.join("repos").join(APP));
+    w.memory(&global, "small-commits", "preference", OLD, "Keep commits small", "The user wants small commits.");
+    w.memory(&global, "answer-first", "preference", OLD, "Put the answer first", "Replies start with the answer.");
+    for i in 0..100 {
+        let (month, day) = (1 + i / 28, 1 + i % 28);
+        w.memory(
+            &repo,
+            &format!("habit-{i:03}"),
+            "preference",
+            &format!("source: E0 2026-{month:02}-{day:02}T00:00:00.000Z\n"),
+            &format!("Habit {i:03} for this repo, written out in full so that the list grows past the hook cap"),
+            &format!("Habit {i:03} body."),
+        );
+    }
+
+    w.memory(&repo, "habit-zzz", "preference", "source: E0 2026-04-16T09:00:00.000Z\n", "Habit zzz changed later that day", "Habit zzz body.");
+    w.memory(&repo, "habit-aaa", "preference", "source: E0 2026-04-16T08:00:00.000Z\n", "Habit aaa changed earlier that day", "Habit aaa body.");
+
+    let text = habit_list(&w, "S", "startup").unwrap();
+    let logged = log_of(&w, "habits");
+    let left = logged[0]["left_out"].as_u64().unwrap() as usize;
+    let shown: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
+    let last = text.lines().last().unwrap();
+    assert!(text.chars().count() <= 9_900, "{}", text.chars().count());
+    assert!(
+        shown[0].starts_with("- global/answer-first:") && shown[1].starts_with("- global/small-commits:"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("- {APP}/habit-099: ")), "the newest repo line is in");
+    assert!(!text.contains(&format!("- {APP}/habit-000: ")), "the oldest repo line is out");
+    assert!(left > 0 && last.starts_with(&format!("{left} more habits did not fit")), "{last}");
+    assert!(
+        text.find(&format!("- {APP}/habit-zzz: ")) < text.find(&format!("- {APP}/habit-aaa: ")),
+        "the later change of the same day comes first"
+    );
+    assert_eq!(shown.len() + left, 104, "shown plus left out is the total");
+    assert_eq!(logged[0]["lines"], json!(shown.len()), "{}", logged[0]);
 }
 
 #[test]
@@ -4233,4 +4247,209 @@ fn the_habit_list_and_the_hot_cache_both_arrive_when_the_two_session_start_hooks
         }
     }
     assert!(lost.is_empty(), "{lost:?}\n{:?}", log_of(&w, "error"));
+}
+
+#[test]
+fn the_history_tool_describes_the_sessions_of_both_coding_agents() {
+    let w = World::new("mcp-history-description");
+    let mut m = Mcp::start(&w);
+    let tools = m.call("tools/list", json!({}));
+    m.close();
+    let history = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "history").unwrap();
+    let text = history["description"].as_str().unwrap();
+    assert!(text.contains("A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both."), "{text}");
+    assert_eq!(text.chars().count(), 1171);
+}
+
+#[test]
+fn history_says_an_unknown_sessions_transcript_was_deleted_or_never_written() {
+    let w = World::new("mcp-history-unknown");
+    let mut m = Mcp::start(&w);
+    let answer = m.tool("history", json!({"session": "nope"}));
+    m.close();
+    assert_eq!(answer, ("no transcript for session nope: it was deleted or never written".to_string(), true));
+}
+
+#[test]
+fn the_mcp_server_calls_itself_monot_with_the_builds_version() {
+    let w = World::new("mcp-server-name");
+    let mut child = w.spawn(&["mcp"]);
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let mut m = Mcp { child, out, next: 0 };
+    let answer = m.call("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
+    m.close();
+    assert_eq!(answer["result"]["serverInfo"], json!({"name": "monot", "version": env!("CARGO_PKG_VERSION")}), "{answer}");
+}
+
+fn detach_head(w: &World) {
+    fs::write(
+        w.folder.join(".git/HEAD"),
+        "0123456789abcdef0123456789abcdef01234567\n",
+    )
+    .unwrap();
+}
+
+const CARRY_GOAL: &str = "Build the walrus export for ABC-12, please do it step by step";
+
+#[test]
+fn a_detached_session_starts_its_new_branchs_record_from_the_waiting_turns() {
+    let w = World::new("carry-create");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    turn(
+        &w,
+        "S",
+        "now write the tests for it, all of the edge cases too",
+        "Tests are in commit abc1234f.",
+    );
+    assert!(
+        w.record("").is_none()
+            && !w
+                .home
+                .join(".monot/repos")
+                .join(APP)
+                .join("handoffs")
+                .exists(),
+        "no record while waiting"
+    );
+
+    w.branch("codex/walrus");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("codex--walrus").unwrap();
+    assert!(
+        rec.contains("\nbranch: codex/walrus\n") && rec.contains("\naliases: ABC-12\nwriters: S\n"),
+        "{rec}"
+    );
+    assert!(
+        rec.contains(&format!(
+            "## Goal\n{CARRY_GOAL}\n## Identifiers\ntickets: ABC-12\nprs: #77\ncommits: abc1234f\n"
+        )),
+        "{rec}"
+    );
+    assert!(
+        rec.ends_with("## Last ask\ngo on\n## Last answer\nStep 2 done.\n"),
+        "{rec}"
+    );
+    assert!(
+        session_of(&w, "S").get("waiting").is_none(),
+        "cleared after the first turn on a branch"
+    );
+    assert!(
+        log_of(&w, "hop").is_empty(),
+        "a detached HEAD has no task to hop from"
+    );
+}
+
+#[test]
+fn an_existing_record_gets_only_the_waiting_identifiers_behind_its_own() {
+    let w = World::new("carry-existing");
+    w.branch("feat/old");
+    start(&w, "O");
+    let goal = "Fix the otter import for ABC-90, it drops rows";
+    turn(&w, "O", goal, "Fixed in PR #55.");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+
+    w.branch("feat/old");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("feat--old").unwrap();
+    assert!(rec.contains(&format!("## Goal\n{goal}\n")), "{rec}");
+    assert!(
+        rec.contains("tickets: ABC-90, ABC-12\nprs: #55, #77\n"),
+        "{rec}"
+    );
+    assert!(
+        rec.ends_with(&format!(
+            "## Last ask\n{goal}\n## Last answer\nFixed in PR #55.\n"
+        )),
+        "{rec}"
+    );
+    assert!(session_of(&w, "S").get("waiting").is_none());
+}
+
+#[test]
+fn only_the_turns_on_a_detached_head_wait_not_the_turns_on_main() {
+    let w = World::new("carry-main-after");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    w.branch("main");
+    turn(
+        &w,
+        "S",
+        "now look at the importer on main please",
+        "Opened PR #88.",
+    );
+    w.branch("feat/t");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("feat--t").unwrap();
+    assert!(
+        rec.contains(&format!("## Goal\n{CARRY_GOAL}\n"))
+            && rec.contains("prs: #77\n")
+            && !rec.contains("#88"),
+        "{rec}"
+    );
+
+    w.branch("main");
+    start(&w, "M");
+    turn(
+        &w,
+        "M",
+        "now look at the importer on main please",
+        "Opened PR #88.",
+    );
+    detach_head(&w);
+    turn(&w, "M", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    assert!(
+        w.record("main").is_none() && log_of(&w, "trunk").is_empty(),
+        "a detached turn is not a turn on trunk"
+    );
+    w.branch("feat/u");
+    turn(&w, "M", "go on", "Step 2 done.");
+    let rec = w.record("feat--u").unwrap();
+    assert!(
+        rec.contains(&format!("## Goal\n{CARRY_GOAL}\n"))
+            && rec.contains("prs: #77\n")
+            && !rec.contains("#88"),
+        "{rec}"
+    );
+}
+
+#[test]
+fn a_session_that_starts_on_main_gives_its_new_branch_nothing_from_main() {
+    let w = World::new("carry-trunk");
+    w.branch("main");
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    assert!(session_of(&w, "S").get("waiting").is_none());
+    w.branch("feat/t");
+    turn(&w, "S", "go on", "Step 2 done.");
+    let rec = w.record("feat--t").unwrap();
+    let body = rec.split_once("\n---\n").unwrap().1;
+    assert_eq!(body, "## Last ask\ngo on\n## Last answer\nStep 2 done.\n");
+}
+
+#[test]
+fn waiting_turns_reach_no_other_session_and_no_other_repo() {
+    let w = World::new("carry-own");
+    detach_head(&w);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+
+    w.branch("feat/x");
+    start(&w, "O");
+    assert!(w.pushed("O", "status of ABC-12?").is_none(), "never pushed");
+    turn(&w, "O", "go on", "Done.");
+    assert!(!w.record("feat--x").unwrap().contains("#77"));
+
+    let api = w.repo("api", Some("git@github.com:someone/api.git"));
+    api.branch("feat/y");
+    turn(&api, "S", "go on", "Done.");
+    let rec = w.record_in("github.com/someone/api", "feat--y").unwrap();
+    assert!(
+        !rec.contains("#77") && !rec.contains("walrus") && !rec.contains("ABC-12"),
+        "{rec}"
+    );
 }

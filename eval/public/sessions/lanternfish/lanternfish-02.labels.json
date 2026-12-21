@@ -1,0 +1,38 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/lan-90-ics-tzid"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "lanternfish/lan-90-ics-tzid"
+      ],
+      "near_miss": [
+        "lanternfish/calendar-week-starts-monday"
+      ]
+    },
+    "p3": {
+      "useful": []
+    }
+  },
+  "handoff": {
+    "earlier": "lanternfish-01",
+    "receives": {
+      "tickets": [
+        "LAN-90"
+      ],
+      "prs": [
+        "318"
+      ],
+      "commits": [
+        "c41d7e2"
+      ],
+      "paths": [
+        "lib/calendar/ics.ts",
+        "e2e/booking.spec.ts"
+      ]
+    }
+  }
+}

@@ -19,13 +19,16 @@
 <meta name="twitter:title" content="Extraction and picks · Monot docs">
 <meta name="twitter:description" content="A short introduction to the two features that call a model.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-extraction-and-picks.png">
-<meta name="theme-color" content="#1f1e1c">
-<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#FBFEE9">
+<link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300..700&amp;family=PT+Mono&amp;display=swap">
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Monot","item":"https://monot.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://monot.dev/docs/index.html"},{"@type":"ListItem","position":3,"name":"Extraction and picks","item":"https://monot.dev/docs/extraction-and-picks.html"}]}
+</script>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-XY8P7ZVPV5"></script>
 <script>
   window.dataLayer = window.dataLayer || [];
@@ -34,49 +37,47 @@
   gtag('config', 'G-XY8P7ZVPV5');
 </script>
 </head>
-<body class="docs">
-<a class="skip" href="#main">skip to content</a>
-<header class="nav"><div class="wrap">
-  <a class="brand" href="../index.html"><img src="../assets/monot-symbol.svg" alt="" width="26" height="26">monot</a>
-  <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
-  <nav class="nav-links" aria-label="main">
-    <a href="../docs/index.html" aria-current="page">docs</a>
-    <a href="../index.html#how">how it works</a>
-    <a class="nav-sponsor" href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
-    <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
-  </nav>
-  <a class="btn btn-cta" href="../docs/install.html">install</a>
-</div></header>
-<div class="docs-grid">
-  <nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html" aria-current="page">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav wrap">
+  <div class="nav-bar">
+    <a class="brand" href="../index.html"><img src="../assets/favicon.svg?v=2" alt="" width="28" height="28">monot</a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a></nav>
+    <details class="nav-menu"><summary>Menu</summary><nav aria-label="Mobile"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a><a href="https://github.com/rajnandan1/monot">GitHub</a></nav></details>
+  </div>
+  <a class="nav-cell nav-git" href="https://github.com/rajnandan1/monot">GitHub<span class="stars" data-stars></span></a>
+  <a class="nav-cell nav-install" href="install.html">Install</a>
+</header>
+<div class="wrap docs-grid">
+  <nav class="side" aria-label="Docs"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html" aria-current="page">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav>
   <main class="doc" id="main">
-    <details class="side-mobile"><summary>docs menu · extraction and picks</summary><nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html" aria-current="page">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav></details>
+    <details class="side-mobile"><summary>Docs menu: Extraction and picks</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html" aria-current="page">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
     <article>
-      <p class="eyebrow"># how it works</p>
       <h1 id="extraction-and-picks">Extraction and picks</h1>
       <p class="doc-lede">A short introduction to the two features that call a model.</p>
-<p>Extraction is a background worker that reads a session after it ends, or after 30 minutes without a new line in its transcript, and writes the facts that a later session would still need. A pick is one extra memory that an LLM (a large language model, such as Claude) chooses for your prompt in the background. Both are on by default for a new install. Both send text to Anthropic through your own <code>claude</code> program: extraction sends your session and some stored memories, and a pick sends your prompt, the session so far, the names and descriptions of stored memories, and sometimes a document that your prompt names. <a href="configuration.html">Configuration</a> has the keys that turn them off, and all the details.</p>
+<p>Extraction is a background worker that reads a session after it ends, or after 30 minutes without a new line in its transcript, and writes the facts that a later session would still need. A pick is one extra memory that an LLM (a large language model, such as Claude or GPT) chooses for your prompt in the background. Both are on by default for a new install. Both send text through the session's own program, to Anthropic through <code>claude</code> or to OpenAI through <code>codex</code>: extraction sends your session and some stored memories, and a pick sends your prompt, the session so far, the names and descriptions of stored memories, and sometimes a document that your prompt names. <a href="configuration.html">Configuration</a> has the keys that turn them off, and all the details.</p>
 <h2 id="global-habits">Global habits</h2>
 <p>Extraction gives each fact a scope. A preference that you state in your own words and that would hold in any repo, such as how you want commits written, goes to <code>~/.monot/global/</code>, so sessions in every repo get it. Every other fact stays with its repo, and so does a rule that only appears in text you pasted or in a prompt that a tool such as Orca typed for you.</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ example ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code><span class="c"># a session in github.com/acme/exporter ends; extraction writes</span>
+<div class="code" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># a session in github.com/acme/exporter ends; extraction writes</span>
 ~/.monot/global/small-commits.md
 ~/.monot/repos/github.com/acme/exporter/windows-runner-timeout.md</code></pre></div>
     </article>
-    <nav class="pager" aria-label="previous and next"><a class="prev" href="mcp-tools.html"><span>← previous</span>MCP tools</a><a class="next" href="configuration.html"><span>next →</span>Configuration</a></nav>
+    <nav class="pager" aria-label="previous and next"><a class="prev" href="mcp-tools.html"><span>Previous</span>MCP tools</a><a class="next" href="claude-code-memory-comparison.html"><span>Next</span>Auto memory vs Monot</a></nav>
   </main>
-  <aside class="toc" aria-label="on this page"></aside>
+  <aside class="toc" aria-label="On this page"></aside>
 </div>
-<footer class="foot"><div class="wrap">
-  <div class="foot-name"><img src="../assets/monot-symbol.svg" alt="" width="22" height="22"><span>monot is Assamese for “remember”. MIT license.</span></div>
-  <nav aria-label="footer">
-    <a href="../docs/index.html">docs</a>
-    <a href="../docs/install.html">install</a>
-    <a href="../docs/reference.html">reference</a>
-    <a href="https://github.com/rajnandan1/monot">github</a>
-    <a href="https://github.com/rajnandan1/monot/releases">releases</a>
-    <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
-  </nav>
-  <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+<footer class="on-ink foot"><div class="wrap">
+  <div class="foot-top">
+    <div>
+      <p class="foot-word"><img src="../assets/favicon.svg?v=2" alt="" width="40" height="40"><span lang="as">মনত</span></p>
+      <p>Monot is Assamese for “in mind”, as in <em>monot rakha</em>, to keep in mind.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="index.html">Docs</a><a href="install.html">Install</a><a href="faq.html">FAQ</a><a href="reference.html">Reference</a>
+      <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
+    </nav>
+  </div>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

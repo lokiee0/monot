@@ -27,6 +27,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check the rules of the repo
+        run: python3 tests/repo_rules.py
+
       - name: Read the version and look for its release
         id: check
         run: |
@@ -81,6 +84,12 @@ jobs:
         env:
           MONOT_RELEASE: "1"
         run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Test the eval scripts with the release binary
+        if: runner.os == 'macOS'
+        env:
+          MONOT_BINARY: ${{ github.workspace }}/target/${{ matrix.target }}/release/monot
+        run: cd eval && python3 -m unittest
 
       - name: Check that the binary prints the version
         run: test "$(target/${{ matrix.target }}/release/monot version)" = "$VERSION"

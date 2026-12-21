@@ -1,0 +1,137 @@
+{
+  "version": "0.29.0",
+  "date": "2026-12-21",
+  "platform": "Darwin arm64",
+  "set": {
+    "repos": 3,
+    "sessions": 18,
+    "memories": 55,
+    "cases": 59,
+    "nothing_cases": 16,
+    "near_miss_cases": 14,
+    "handoff_pairs": 9,
+    "other_task_pairs": 3
+  },
+  "picks": {
+    "jobs": 59,
+    "model_calls": 59,
+    "model": "gpt-6-luna",
+    "tokens_in": 204304,
+    "tokens_out": 6431,
+    "delivered": 38,
+    "chose_none": 19,
+    "dropped": {
+      "no_tool_call": 2
+    },
+    "errors": {},
+    "ran": true,
+    "seconds": 359
+  },
+  "gate_alone": {
+    "precision": {
+      "numerator": 7,
+      "denominator": 9,
+      "gate": {
+        "numerator": 7,
+        "denominator": 9
+      },
+      "pick": {
+        "numerator": 0,
+        "denominator": 0
+      }
+    },
+    "false_injections": {
+      "numerator": 1,
+      "denominator": 9,
+      "gate": 1,
+      "pick": 0
+    },
+    "nothing_cases_injected": {
+      "numerator": 1,
+      "denominator": 16
+    },
+    "near_miss_injections": {
+      "numerator": 0,
+      "denominator": 17,
+      "gate": 0,
+      "pick": 0
+    },
+    "useful_not_delivered": {
+      "numerator": 48,
+      "denominator": 56
+    },
+    "deliveries": {
+      "gate": 9,
+      "pick": 0,
+      "habit_list": 0
+    },
+    "carry_over": {
+      "numerator": 25,
+      "denominator": 29
+    },
+    "other_task_pushes": {
+      "numerator": 1,
+      "denominator": 3
+    },
+    "latency": {
+      "p50_ms": 9.7,
+      "p95_ms": 11.1,
+      "prompts": 59
+    },
+    "binary_errors": 0
+  },
+  "default_install": {
+    "precision": {
+      "numerator": 37,
+      "denominator": 46,
+      "gate": {
+        "numerator": 7,
+        "denominator": 8
+      },
+      "pick": {
+        "numerator": 30,
+        "denominator": 38
+      }
+    },
+    "false_injections": {
+      "numerator": 5,
+      "denominator": 46,
+      "gate": 0,
+      "pick": 5
+    },
+    "nothing_cases_injected": {
+      "numerator": 5,
+      "denominator": 16
+    },
+    "near_miss_injections": {
+      "numerator": 1,
+      "denominator": 17,
+      "gate": 0,
+      "pick": 1
+    },
+    "useful_not_delivered": {
+      "numerator": 10,
+      "denominator": 56
+    },
+    "deliveries": {
+      "gate": 8,
+      "pick": 38,
+      "habit_list": 36
+    },
+    "carry_over": {
+      "numerator": 25,
+      "denominator": 29
+    },
+    "other_task_pushes": {
+      "numerator": 1,
+      "denominator": 3
+    },
+    "latency": {
+      "p50_ms": 10.3,
+      "p95_ms": 20.5,
+      "prompts": 59
+    },
+    "binary_errors": 0
+  },
+  "coding_agent": "codex"
+}

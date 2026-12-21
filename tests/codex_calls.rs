@@ -1,0 +1,911 @@
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+// macOS sets close-on-exec on a new pipe in a second step, so a parallel test's spawn can inherit it.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+const APP: &str = "github.com/someone/app";
+const AGENTS_RULE: &str =
+    "A message that starts with \"# AGENTS.md instructions\" is not your input.";
+const NO_FACTS: &str = r#"{"facts": [], "claude_md_rules": []}"#;
+const ONE_FACT: &str = r#"{"facts": [{"type": "gotcha", "name": "walrus-dump-blank", "description": "The walrus dump in src/walrus.py is blank without a flush", "body": "The walrus dump in src/walrus.py is blank without a flush.", "scope": "repo", "said": ""}], "claude_md_rules": []}"#;
+
+/// A fake `claude` or `codex`: it keeps each call's arguments, environment, stdin and files under `$CALLS/<n>`, then runs
+/// `$CALLS/reply`.
+const RECORD: &str = r#"#!/bin/sh
+if [ "$1" = login ]; then echo "$*" >> "$CALLS/login"; [ ! -e "$CALLS/logged-out" ]; exit; fi
+i=1; while ! mkdir "$CALLS/$i" 2>/dev/null; do i=$((i+1)); done
+c="$CALLS/$i"
+printf '%s\0' "$@" > "$c/args"
+env > "$c/env"
+cat > "$c/stdin"
+prev=
+for a in "$@"; do
+  case "$a" in model_instructions_file=*) f=${a#*=}; f=${f#\"}; f=${f%\"}; cp "$f" "$c/system";; esac
+  [ "$prev" = --output-schema ] && cp "$a" "$c/schema"
+  [ "$prev" = --system-prompt ] && printf '%s' "$a" > "$c/system"
+  [ "$prev" = --json-schema ] && printf '%s' "$a" > "$c/schema"
+  prev="$a"
+done
+. "$CALLS/reply"
+"#;
+
+fn codex_says(answer: &str) -> String {
+    let item = json!({"type": "item.completed", "item": {"type": "agent_message", "text": answer}});
+    let done = json!({"type": "turn.completed", "usage": {"input_tokens": 11, "output_tokens": 7, "reasoning_output_tokens": 3}});
+    format!("cat <<'EOF'\n{item}\n{done}\nEOF\n")
+}
+
+fn claude_says(answer: &str) -> String {
+    let reply = json!({"type": "result", "is_error": false, "result": answer, "structured_output": {"ids": []}});
+    format!("cat <<'EOF'\n{reply}\nEOF\n")
+}
+
+/// The answers of one run by call number; a later call repeats the last one.
+fn in_turn(answers: &[String]) -> String {
+    let arms: String = answers
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let at = if i + 1 == answers.len() {
+                "*".to_string()
+            } else {
+                (i + 1).to_string()
+            };
+            format!("{at})\n{a};;\n")
+        })
+        .collect();
+    format!("case $i in\n{arms}esac\n")
+}
+
+struct World {
+    root: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+impl World {
+    fn new(name: &str) -> World {
+        let tmp = std::env::temp_dir();
+        // Monot drops a path under /tmp/ as scratch, and Linux keeps its temp folder there.
+        let tmp = if tmp.starts_with("/tmp") {
+            PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache/monot-tests")
+        } else {
+            tmp
+        };
+        let root = tmp.join(format!("monot-calls-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for dir in [
+            "w/.git",
+            "w/docs",
+            "bin",
+            "calls",
+            "codex",
+            "home/.monot/extract",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(
+            root.join("w/.git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:someone/app.git\n",
+        )
+        .unwrap();
+        fs::write(root.join("w/.git/HEAD"), "ref: refs/heads/feat/x\n").unwrap();
+        for program in ["codex", "claude"] {
+            let path = root.join("bin").join(program);
+            fs::write(&path, RECORD).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let at = |p: &str| root.join(p).display().to_string();
+        let env = vec![
+            ("HOME".into(), at("home")),
+            ("MONOT_HOME".into(), at("home/.monot")),
+            ("CODEX_HOME".into(), at("codex")),
+            ("MONOT_CODEX".into(), at("bin/codex")),
+            ("CALLS".into(), at("calls")),
+            ("MONOT_UPDATE".into(), "0".into()),
+            ("MONOT_POLL".into(), "0".into()),
+            ("PATH".into(), format!("{}:/usr/bin:/bin", at("bin"))),
+        ];
+        let w = World { root, env };
+        w.settings("pick = true\n");
+        w.reply(&codex_says(NO_FACTS));
+        w
+    }
+
+    fn set(&mut self, key: &str, value: &str) {
+        self.env.retain(|(k, _)| k != key);
+        self.env.push((key.into(), value.into()));
+    }
+
+    fn monot(&self, path: &str) -> PathBuf {
+        self.root.join("home/.monot").join(path)
+    }
+
+    fn settings(&self, toml: &str) {
+        fs::write(self.monot("extract.toml"), toml).unwrap();
+    }
+
+    fn reply(&self, script: &str) {
+        fs::write(self.root.join("calls/reply"), script).unwrap();
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_monot"));
+        cmd.args(args)
+            .env_clear()
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        cmd
+    }
+
+    fn start(&self, mut cmd: Command, input: &str) -> std::process::Child {
+        let guard = SPAWN.lock().unwrap();
+        let mut child = cmd.spawn().unwrap();
+        drop(guard);
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        child
+    }
+
+    fn run(&self, args: &[&str], input: &str) {
+        let status = self.start(self.command(args), input).wait().unwrap();
+        assert_eq!(status.code(), Some(0));
+    }
+
+    fn work_codex(&self) {
+        self.run(&["extract", "--job", "--codex"], "");
+    }
+
+    /// A queued session over a transcript of made-up bytes.
+    fn queue(&self, sid: &str, coding_agent: &str, transcript: &str, cursor: usize) {
+        let path = self.root.join(format!("{sid}.jsonl"));
+        fs::write(&path, transcript).unwrap();
+        let mut entry = json!({"transcript": path, "identity": APP, "folder": self.root.join("w"), "cursor": cursor,
+                               "ended": true});
+        if !coding_agent.is_empty() {
+            entry["coding_agent"] = json!(coding_agent);
+        }
+        fs::write(
+            self.monot(&format!("extract/{sid}.json")),
+            entry.to_string(),
+        )
+        .unwrap();
+    }
+
+    fn entry(&self, sid: &str) -> Value {
+        serde_json::from_str(
+            &fs::read_to_string(self.monot(&format!("extract/{sid}.json"))).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn memory(&self, stem: &str, text: &str) {
+        let dir = self.monot(&format!("repos/{APP}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(format!("{stem}.md")),
+            format!(
+                "---\nname: {stem}\ndescription: {text}\nmetadata:\n  type: gotcha\n---\n\n{text}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn calls(&self) -> usize {
+        (1..)
+            .take_while(|i| self.root.join(format!("calls/{i}")).is_dir())
+            .count()
+    }
+
+    fn call(&self, i: usize, file: &str) -> String {
+        fs::read_to_string(self.root.join(format!("calls/{i}/{file}")))
+            .unwrap_or_else(|e| panic!("call {i} {file}: {e}"))
+    }
+
+    fn args(&self, i: usize) -> Vec<String> {
+        self.call(i, "args")
+            .split_terminator('\0')
+            .map(String::from)
+            .collect()
+    }
+
+    fn log_text(&self) -> String {
+        fs::read_to_string(self.monot("log/monot.jsonl")).unwrap_or_default()
+    }
+
+    fn log(&self, event: &str) -> Vec<Value> {
+        self.log_text()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["event"] == event)
+            .collect()
+    }
+
+    fn pick(&self, coding_agent: &str, prompt: &str, transcript: &str) {
+        let path = self.root.join("picked.jsonl");
+        fs::write(&path, transcript).unwrap();
+        let mut input = json!({"session_id": "P", "prompt_id": "p1", "turn_id": "p1", "prompt": prompt,
+                               "cwd": self.root.join("w"), "transcript_path": path});
+        if !coding_agent.is_empty() {
+            input["coding_agent"] = json!(coding_agent);
+        }
+        self.run(&["pick", "--job"], &input.to_string());
+    }
+}
+
+fn line(kind: &str, payload: Value) -> String {
+    format!(
+        "{}\n",
+        json!({"timestamp": "2026-01-05T10:00:00.000Z", "type": kind, "payload": payload})
+    )
+}
+
+fn first_line(provider: &str, account: Option<&str>) -> String {
+    let mut meta = json!({"id": "s", "source": "cli", "cli_version": "0.174.0", "model_provider": provider,
+                          "history_mode": "paginated", "git": {"branch": "feat/x"}});
+    if let Some(account) = account {
+        meta["creator_account_id"] = json!(account);
+    }
+    line("session_meta", meta)
+}
+
+fn asked(text: &str) -> String {
+    line(
+        "event_msg",
+        json!({"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": text}]}}),
+    )
+}
+
+fn answered(text: &str) -> String {
+    line(
+        "event_msg",
+        json!({"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "Text", "text": text}]}}),
+    )
+}
+
+fn session() -> String {
+    first_line("openai", None)
+        + &asked("Why is the walrus dump blank?")
+        + &answered("src/walrus.py never flushes.")
+}
+
+fn claude_session() -> String {
+    let at = "2026-01-05T10:00:00.000Z";
+    format!(
+        "{}\n{}\n",
+        json!({"type": "user", "timestamp": at, "message": {"role": "user", "content": "Why is the walrus dump blank?"}}),
+        json!({"type": "assistant", "timestamp": at, "message": {"content": [{"type": "text", "text": "src/walrus.py never flushes."}]}}),
+    )
+}
+
+/// The four system texts of one home, in the order facts, decisions, pick, pick with a named file.
+fn system_texts(w: &World, coding_agent: &str, says: fn(&str) -> String) -> Vec<String> {
+    let transcript = if coding_agent == "codex" {
+        session()
+    } else {
+        claude_session()
+    };
+    w.memory(
+        "walrus-flush",
+        "The walrus dump in src/walrus.py needs a flush.",
+    );
+    fs::write(w.root.join("w/docs/plan.md"), "Flush the walrus dump.\n").unwrap();
+    w.queue("S1", coding_agent, &transcript, 0);
+    w.reply(&in_turn(&[says(ONE_FACT), says(r#"{"decisions": []}"#)]));
+    let args: &[&str] = if coding_agent == "codex" {
+        &["extract", "--job", "--codex"]
+    } else {
+        &["extract", "--job"]
+    };
+    w.run(args, "");
+    assert_eq!(w.calls(), 2, "{}", w.log_text());
+    w.reply(&says(r#"{"ids": []}"#));
+    w.pick(
+        coding_agent,
+        "Why is the walrus dump blank today?",
+        &transcript,
+    );
+    w.pick(coding_agent, "do docs/plan.md", &transcript);
+    assert_eq!(w.calls(), 4, "{}", w.log_text());
+    (1..=4).map(|i| w.call(i, "system")).collect()
+}
+
+#[test]
+fn claude_codes_system_texts_are_unchanged() {
+    let w = World::new("claude-texts");
+    let hashes: Vec<String> = system_texts(&w, "", claude_says)
+        .iter()
+        .map(|t| {
+            Sha256::digest(t.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        })
+        .collect();
+    assert_eq!(hashes, CLAUDE_TEXTS);
+}
+
+const CLAUDE_TEXTS: [&str; 4] = [
+    "3e55f31e4b2a9d2e170a1f2e0e5bc1802c57ed03baff7e40bceee6dbc76677a0",
+    "0367722aed964ed5a2647a7cafe7df6e05b27f6a30d8caacbe33cc4e651241e1",
+    "37b82c0448bf9617fa898382e4d307f4a0815258704d9ca0107506f98f1f16e1",
+    "68caa1a21511563c424206f430059855ef380d8b0c45451e974b362fc2de55ff",
+];
+
+#[test]
+fn every_codex_system_text_starts_with_the_agents_md_paragraph_and_names_codex() {
+    let w = World::new("codex-texts");
+    let texts = system_texts(&w, "codex", codex_says);
+    for text in &texts {
+        assert!(text.starts_with(AGENTS_RULE), "{text}");
+        assert!(!text.contains("Claude") && text.contains("Codex"), "{text}");
+    }
+    let [facts, merge, pick, named] = texts.as_slice() else {
+        panic!("four texts")
+    };
+    assert!(
+        merge.contains("You keep a memory store")
+            && pick.contains("You pick memories")
+            && named.contains("named files")
+    );
+    assert!(
+        facts.contains("written as one AGENTS.md line") && facts.contains("claude_md_rules"),
+        "{facts}"
+    );
+    for added in [
+        "so a fact without them is lost. A fact that holds only for the coding agent itself, such as its commands, settings or tools, names it: \"In Codex, …\".",
+        "Write \"tomorrow\" as its date, counted from the session date, and \"next week\" as \"the week after\" that date: a later session cannot count from them.",
+        "(a home directory or an absolute path). Say also what a later session would not see by opening the file, such as why it is there or what breaks. \"X is defined in Y\" alone is not a fact.",
+        "in the session's own words. A commit hash or a passed test alone is not a state: say what is done or still open.",
+        "with the condition that triggers it. A place outside this repository that the session had to search for is a gotcha too, such as another repository, a log on a server, a dashboard or a bucket: name it in full.",
+        "Prefer a few strong facts over many weak ones. Before you answer, go through the new turns once more: each surprise that was found, each decision, and each thing left open needs its fact.",
+    ] {
+        assert!(facts.contains(added), "{added}\n{facts}");
+    }
+}
+
+#[test]
+fn the_codex_call_has_the_argument_list_of_the_spec_in_order() {
+    let mut w = World::new("args");
+    w.set("CODEX_API_KEY", "made-up-key");
+    w.set("CODEX_ACCESS_TOKEN", "made-up-token");
+    w.queue("S1", "codex", &session(), 0);
+    w.work_codex();
+    assert_eq!(w.calls(), 1, "{}", w.log_text());
+    let args = w.args(1);
+    let dir = w.monot("extract/codex");
+    let pid = Path::new(&args[9])
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()),
+        "{pid}"
+    );
+    let schema = dir.join(format!("{pid}.json")).display().to_string();
+    let system = dir.join(format!("{pid}.md")).display().to_string();
+    let mut want: Vec<String> = [
+        "exec",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "--json",
+        "-m",
+        "gpt-6-luna",
+        "--output-schema",
+    ]
+    .map(String::from)
+    .to_vec();
+    want.push(schema.clone());
+    let mut config = |value: String| want.extend(["-c".to_string(), value]);
+    config(format!("model_instructions_file=\"{system}\""));
+    for c in [
+        "model_reasoning_effort=xhigh",
+        "project_doc_max_bytes=0",
+        "include_permissions_instructions=false",
+        "include_apps_instructions=false",
+        "include_collaboration_mode_instructions=false",
+        "include_environment_context=false",
+        "skills.include_instructions=false",
+        "agents.enabled=false",
+        "web_search=\"disabled\"",
+        "approval_policy=\"never\"",
+        "service_tier=\"default\"",
+        "sandbox_mode=\"read-only\"",
+    ] {
+        config(c.into());
+    }
+    for feature in [
+        "hooks",
+        "plugins",
+        "apps",
+        "shell_tool",
+        "unified_exec",
+        "shell_snapshot",
+        "view_image",
+        "sleep_tool",
+        "goals",
+        "tool_suggest",
+        "image_generation",
+        "browser_use",
+        "computer_use",
+        "in_app_browser",
+        "skill_mcp_dependency_install",
+        "workspace_dependencies",
+        "unbounded_connection_retries",
+    ] {
+        config(format!("features.{feature}=false"));
+    }
+    want.push("-".into());
+    assert_eq!(args, want);
+
+    let env = w.call(1, "env");
+    assert!(env.lines().any(|l| l == "MONOT=0"), "{env}");
+    assert!(
+        !env.contains("CODEX_API_KEY") && !env.contains("CODEX_ACCESS_TOKEN"),
+        "{env}"
+    );
+    assert_eq!(
+        fs::read_to_string(w.root.join("calls/login")).unwrap(),
+        "login status\n"
+    );
+    assert!(
+        w.call(1, "stdin")
+            .contains("[user] Why is the walrus dump blank?")
+    );
+    assert!(w.call(1, "schema").contains("claude_md_rules"));
+    assert!(
+        !Path::new(&schema).exists() && !Path::new(&system).exists(),
+        "both files are removed after the call"
+    );
+
+    let done = &w.log("extract")[0];
+    assert_eq!(
+        (
+            &done["coding_agent"],
+            &done["model"],
+            &done["tokens_in"],
+            &done["tokens_out"],
+            &done["reasoning"],
+            &done["provider"]
+        ),
+        (
+            &json!("codex"),
+            &json!("gpt-6-luna"),
+            &json!(11),
+            &json!(7),
+            &json!(3),
+            &json!("plan")
+        ),
+        "{done}"
+    );
+    assert_eq!(w.entry("S1")["cursor"], json!(session().len()));
+}
+
+#[test]
+fn codex_model_and_the_credentials_store_come_from_the_two_config_files() {
+    let cases = [
+        (
+            "cli_auth_credentials_store = \"keyring\"  # mine\n",
+            Some("cli_auth_credentials_store=keyring"),
+        ),
+        ("cli_auth_credentials_store = \"auto\"\n", None),
+        ("cli_auth_credentials_store = 'auto'\n", None),
+        (
+            "model = \"x\"\n[profiles.work]\ncli_auth_credentials_store = \"keyring\"\n",
+            None,
+        ),
+    ];
+    for (i, (config, want)) in cases.into_iter().enumerate() {
+        let w = World::new(&format!("config{i}"));
+        w.settings("model = \"claude-opus-5-5\"\ncodex_model = \"gpt-made-up\"\n");
+        fs::write(w.root.join("codex/config.toml"), config).unwrap();
+        w.queue("S1", "codex", &session(), 0);
+        w.work_codex();
+        let args = w.args(1);
+        assert_eq!(args[7], "gpt-made-up");
+        let store: Vec<&String> = args
+            .iter()
+            .filter(|a| a.starts_with("cli_auth_credentials_store"))
+            .collect();
+        assert_eq!(store.first().map(|s| s.as_str()), want, "{config}");
+        assert!(
+            want.is_none() || args[args.len() - 2..] == [want.unwrap().to_string(), "-".into()],
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn the_dedupe_call_and_the_pick_run_at_high_effort() {
+    let w = World::new("efforts");
+    system_texts(&w, "codex", codex_says);
+    let dedupe = w.call(2, "stdin");
+    assert!(
+        dedupe.contains("Last new turn ended: 2026-01-05T10:00:00Z"),
+        "the Codex file's own time: {dedupe}"
+    );
+    let efforts: Vec<String> = (1..=4)
+        .map(|i| {
+            w.args(i)
+                .into_iter()
+                .find(|a| a.starts_with("model_reasoning_effort="))
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        efforts,
+        ["xhigh", "high", "high", "high"].map(|e| format!("model_reasoning_effort={e}"))
+    );
+    let pick = &w.log("pick")[0];
+    assert_eq!(
+        (&pick["tokens_in"], &pick["coding_agent"], &pick["skip"]),
+        (&json!(11), &json!("codex"), &Value::Null),
+        "{pick}"
+    );
+}
+
+#[test]
+fn a_failed_codex_call_is_a_strike_or_stops_the_run() {
+    let failed = |message: &str| {
+        let event = json!({"type": "turn.failed", "error": {"message": message}});
+        format!("cat <<'EOF'\n{event}\nEOF\nexit 1\n")
+    };
+    let cases = [
+        (
+            "refusal",
+            "echo '{\"type\": \"turn.completed\"}'\n".to_string(),
+            "strike",
+            "no answer",
+        ),
+        (
+            "window",
+            failed("Codex ran out of room in the model's context window."),
+            "strike",
+            "context length",
+        ),
+        (
+            "limit",
+            failed("You've hit your usage limit."),
+            "stop",
+            "codex exit 1: You've hit your usage limit.",
+        ),
+        (
+            "model",
+            failed("The 'gpt-nope' model is not supported."),
+            "stop",
+            "codex exit 1: The 'gpt-nope'",
+        ),
+        (
+            "network",
+            failed("Connection failed: error sending request"),
+            "stop",
+            "codex exit 1: Connection failed",
+        ),
+        ("silent", "exit 2\n".to_string(), "stop", "codex exit 2"),
+    ];
+    for (name, reply, class, why) in cases {
+        let w = World::new(&format!("fail-{name}"));
+        w.reply(&reply);
+        w.queue("S1", "codex", &session(), 0);
+        w.work_codex();
+        let line = &w.log("extract")[0];
+        assert!(
+            line[class].as_str().is_some_and(|s| s.starts_with(why)),
+            "{name}: {line}"
+        );
+        assert_eq!(w.entry("S1")["cursor"], 0, "{name}");
+        assert_eq!(
+            w.entry("S1")["strikes"].as_u64().unwrap_or(0),
+            u64::from(class == "strike"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn no_login_and_no_program_stop_the_run_before_any_text_is_sent() {
+    let w = World::new("logged-out");
+    fs::write(w.root.join("calls/logged-out"), "").unwrap();
+    w.queue("S1", "codex", &session(), 0);
+    w.work_codex();
+    assert_eq!(
+        (w.calls(), &w.log("extract")[0]["stop"]),
+        (0, &json!("codex: not logged in"))
+    );
+
+    let mut w = World::new("no-program");
+    w.set("MONOT_CODEX", "/nonexistent/codex");
+    w.queue("S1", "codex", &session(), 0);
+    w.work_codex();
+    let line = &w.log("extract")[0];
+    assert!(
+        line["stop"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("cannot start codex")),
+        "{line}"
+    );
+
+    let mut w = World::new("on-path");
+    w.set("MONOT_CODEX", "");
+    w.queue("S1", "codex", &session(), 0);
+    w.work_codex();
+    assert_eq!(w.calls(), 1, "codex on PATH: {}", w.log_text());
+}
+
+#[test]
+fn a_long_codex_session_leaves_out_its_oldest_read_turns() {
+    let turn = |name: &str| {
+        asked(&format!("Look at the {name} file."))
+            + &answered(&format!("{name} {}", "x".repeat(150_000)))
+    };
+    let read: String = first_line("openai", None)
+        + &["one", "two", "three", "four", "five", "six"]
+            .map(turn)
+            .concat();
+    let w = World::new("long");
+    w.queue("S1", "codex", &(read.clone() + &turn("seven")), read.len());
+    w.work_codex();
+    let sent = w.call(1, "stdin");
+    let text = sent.split_once("Transcript:\n").unwrap().1;
+    assert!(text.len() <= 700_000, "{}", text.len());
+    let held: Vec<bool> = ["one", "two", "three", "four", "five", "six", "seven"]
+        .iter()
+        .map(|n| text.contains(&format!("the {n} file.")))
+        .collect();
+    assert_eq!(held, [false, false, false, true, true, true, true]);
+    assert!(
+        text.contains("=== NEW TURNS ===") && sent.contains("already extracted in an earlier run")
+    );
+
+    let w = World::new("too-long");
+    let long =
+        first_line("openai", None) + &asked("Read it all.") + &answered(&"x".repeat(700_000));
+    w.queue("S1", "codex", &long, 0);
+    w.work_codex();
+    assert_eq!(w.calls(), 0);
+    let line = &w.log("extract")[0];
+    assert_eq!(
+        (&line["strike"], &line["strikes"]),
+        (&json!("context length"), &json!(1)),
+        "{line}"
+    );
+}
+
+fn login(w: &World, auth: &str) {
+    fs::write(w.root.join("codex/auth.json"), auth).unwrap();
+}
+
+#[test]
+fn a_session_of_another_codex_account_waits_and_no_login_file_means_call() {
+    const OWN: &str = r#"{"tokens": {"account_id": "acct-made-up"}}"#;
+    let cases = [
+        ("equal", Some("acct-made-up"), Some(OWN), 1),
+        (
+            "none-on-both",
+            None,
+            Some(r#"{"OPENAI_API_KEY": "made-up"}"#),
+            1,
+        ),
+        ("no-login-file", Some("acct-other"), None, 1),
+        ("different", Some("acct-other"), Some(OWN), 0),
+        ("login-without-account", Some("acct-other"), Some("{}"), 0),
+        ("session-without-account", None, Some(OWN), 0),
+    ];
+    for (name, account, auth, calls) in cases {
+        let w = World::new(&format!("account-{name}"));
+        if let Some(auth) = auth {
+            login(&w, auth);
+        }
+        let transcript =
+            first_line("openai", account) + &asked("Why is it blank?") + &answered("No flush.");
+        w.queue("S1", "codex", &transcript, 0);
+        w.work_codex();
+        assert_eq!(w.calls(), calls, "{name}: {}", w.log_text());
+        w.pick("codex", "Why is the walrus dump blank today?", &transcript);
+        let pick = &w.log("pick")[0];
+        assert_eq!(pick["skip"] == "account", calls == 0, "{name}: {pick}");
+    }
+}
+
+#[test]
+fn one_log_line_counts_the_sessions_that_wait_for_their_account() {
+    let mut w = World::new("waiting");
+    w.set("MONOT_POLL", "1");
+    login(&w, r#"{"tokens": {"account_id": "acct-made-up"}}"#);
+    let transcript = first_line("openai", Some("acct-other"))
+        + &asked("Why is it blank?")
+        + &answered("No flush.");
+    w.queue("S1", "codex", &transcript, 0);
+    w.queue("S2", "codex", &transcript, 0);
+    let started = Instant::now();
+    w.work_codex();
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "a session that waits for its account is not due"
+    );
+    let lines = w.log("extract");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        (&lines[0]["skip"], &lines[0]["sessions"]),
+        (&json!("account"), &json!(2))
+    );
+    assert_eq!(
+        (
+            w.entry("S1")["cursor"].clone(),
+            w.entry("S2")["cursor"].clone(),
+            w.calls()
+        ),
+        (json!(0), json!(0), 0)
+    );
+    assert!(
+        !w.log_text().contains("acct-"),
+        "no id is logged: {}",
+        w.log_text()
+    );
+}
+
+#[test]
+fn a_session_of_another_model_provider_gets_no_call() {
+    let w = World::new("provider");
+    let transcript =
+        first_line("ollama", None) + &asked("Why is it blank?") + &answered("No flush.");
+    w.queue("S1", "codex", &transcript, 0);
+    w.work_codex();
+    let line = &w.log("extract")[0];
+    assert_eq!(
+        (&line["skip"], w.calls()),
+        (&json!("model provider"), 0),
+        "{line}"
+    );
+    assert_eq!(w.entry("S1")["cursor"], json!(transcript.len()));
+    w.pick("codex", "Why is the walrus dump blank today?", &transcript);
+    let pick = &w.log("pick")[0];
+    assert_eq!(
+        (&pick["skip"], w.calls()),
+        (&json!("model provider"), 0),
+        "{pick}"
+    );
+    assert!(!w.root.join("calls/login").exists());
+}
+
+#[test]
+fn each_worker_takes_only_its_own_sessions_under_its_own_lock() {
+    let w = World::new("workers");
+    w.queue("C1", "codex", &session(), 0);
+    w.queue("A1", "", &claude_session(), 0);
+    let locked = |name: &str| {
+        let file = fs::File::create(w.monot(&format!("extract/{name}"))).unwrap();
+        file.lock().unwrap();
+        file
+    };
+    let held = locked("lock-codex");
+    w.work_codex();
+    assert_eq!(w.calls(), 0, "a second Codex worker does nothing");
+    w.reply(&claude_says(NO_FACTS));
+    w.run(&["extract", "--job"], "");
+    assert_eq!(
+        (w.calls(), w.entry("C1")["cursor"].clone()),
+        (1, json!(0)),
+        "{}",
+        w.log_text()
+    );
+    assert_eq!(w.entry("A1")["cursor"], json!(claude_session().len()));
+    assert_eq!(w.args(1)[0], "-p", "the Claude Code worker calls claude");
+
+    drop(held);
+    w.queue("A1", "", &claude_session(), 0);
+    w.reply(&codex_says(NO_FACTS));
+    let held = locked("lock");
+    w.work_codex();
+    assert_eq!((w.calls(), w.entry("A1")["cursor"].clone()), (2, json!(0)));
+    assert_eq!(
+        (w.args(2)[0].as_str(), w.entry("C1")["cursor"].clone()),
+        ("exec", json!(session().len()))
+    );
+    drop(held);
+}
+
+#[test]
+fn a_run_waits_for_the_run_lock_of_either_worker() {
+    for (agent, args) in [
+        ("codex", &["extract", "--job", "--codex"][..]),
+        ("", &["extract", "--job"][..]),
+    ] {
+        let w = World::new(&format!("run-lock-{}", args.len()));
+        if agent == "codex" {
+            w.queue("S1", agent, &session(), 0);
+        } else {
+            w.reply(&claude_says(NO_FACTS));
+            w.queue("S1", agent, &claude_session(), 0);
+        }
+        let run = fs::File::create(w.monot("extract/run.lock")).unwrap();
+        run.lock().unwrap();
+        let mut child = w.start(w.command(args), "");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(
+            (w.calls(), child.try_wait().unwrap().is_none()),
+            (0, true),
+            "{agent}"
+        );
+        drop(run);
+        assert!(child.wait().unwrap().success());
+        assert_eq!(w.calls(), 1, "{agent}");
+    }
+}
+
+#[test]
+fn the_codex_workers_restart_after_an_update_keeps_the_flag() {
+    let w = World::new("restart");
+    let monot = w.root.join("monot");
+    fs::copy(env!("CARGO_BIN_EXE_monot"), &monot).unwrap();
+    let next = w.root.join("next");
+    fs::write(&next, "#!/bin/sh\necho \"$*\" > \"$CALLS/restarted\"\n").unwrap();
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o755)).unwrap();
+    w.reply(&format!(
+        "mv '{}' '{}'\n{}",
+        next.display(),
+        monot.display(),
+        codex_says(NO_FACTS)
+    ));
+    w.queue("S1", "codex", &session(), 0);
+    let mut cmd = Command::new(&monot);
+    cmd.args(["extract", "--job", "--codex"])
+        .env_clear()
+        .envs(w.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    assert!(w.start(cmd, "").wait().unwrap().success());
+    let restarted = w.root.join("calls/restarted");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !restarted.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        fs::read_to_string(restarted).unwrap(),
+        "extract --job --codex\n"
+    );
+}
+
+#[test]
+fn a_keychain_login_that_the_call_cannot_use_says_so_in_the_stop_line() {
+    const KEYCHAIN: &str = "codex keeps its login in the system keychain (cli_auth_credentials_store = auto), which \
+                            Monot's background calls cannot use";
+    const NO_LOGIN: &str =
+        "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header";
+    let auto = "cli_auth_credentials_store = \"auto\"\n";
+    let cases = [
+        ("auto", auto, NO_LOGIN, true),
+        ("file", "", NO_LOGIN, false),
+        (
+            "auto-other-failure",
+            auto,
+            "You've hit your usage limit.",
+            false,
+        ),
+    ];
+    for (name, config, message, said) in cases {
+        let w = World::new(&format!("keychain-{name}"));
+        fs::write(w.root.join("codex/config.toml"), config).unwrap();
+        let event = json!({"type": "turn.failed", "error": {"message": message}});
+        w.reply(&format!("cat <<'EOF'\n{event}\nEOF\nexit 1\n"));
+        w.queue("S1", "codex", &session(), 0);
+        w.work_codex();
+        let line = &w.log("extract")[0];
+        let stop = line["stop"].as_str().unwrap_or("");
+        assert!(stop.starts_with("codex exit 1: "), "{name}: {line}");
+        assert_eq!(stop.ends_with(KEYCHAIN), said, "{name}: {line}");
+    }
+}

@@ -1,5 +1,5 @@
 use crate::mcp::{Kind, copy_name, file_of, replaced_copies};
-use crate::{git, index};
+use crate::{codex, git, index};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,10 +19,12 @@ Usage: monot suggestions
        monot suggestions --apply <n>
        monot suggestions --drop <n>
 
-The first form lists, numbered, the lines that extraction suggests for the CLAUDE.md of
-the repo in the working directory.
+The first form lists, numbered, the lines that extraction suggests for the CLAUDE.md or
+AGENTS.md of the repo in the working directory.
 --apply adds suggestion n to CLAUDE.md at the root of the folder, creates the file when it
-is missing, and removes the suggestion. --drop removes suggestion n and adds nothing.
+is missing, and removes the suggestion. When the folder has AGENTS.md and neither CLAUDE.md
+nor .claude/CLAUDE.md, the line goes into AGENTS.md, because Claude Code stops reading
+AGENTS.md when there is a CLAUDE.md. --drop removes suggestion n and adds nothing.
 ";
 
 /// The copy's time as its file name keeps it: `2026-12-03T055600Z`, with `-2` when that second was taken.
@@ -127,7 +129,7 @@ fn free_copy(path: &Path, stem: &str, secs: u64) -> PathBuf {
     copy
 }
 
-/// A suggestion line is `- <line> (<session id>, <date>)`; only `<line>` goes into CLAUDE.md.
+/// A suggestion line is `- <line> (<session id>, <date>)`; only `<line>` goes into CLAUDE.md or AGENTS.md.
 fn line_of(entry: &str) -> &str {
     let line = entry.strip_prefix("- ").unwrap_or(entry);
     line.rsplit_once(" (")
@@ -135,10 +137,73 @@ fn line_of(entry: &str) -> &str {
         .map_or(line, |(l, _)| l)
 }
 
+/// `CLAUDE.md` is `agents` under another name: it links to it or imports it.
+fn includes(own: &Path, agents: &Path) -> bool {
+    let Ok(agents) = fs::canonicalize(agents) else {
+        return false;
+    };
+    let same = |file: &Path| fs::canonicalize(file).is_ok_and(|f| f == agents);
+    let dir = own.parent().unwrap_or(own);
+    let text = fs::read_to_string(own).unwrap_or_default();
+    same(own)
+        || text
+            .split_whitespace()
+            .filter_map(|w| w.strip_prefix('@'))
+            .any(|p| same(&dir.join(p)))
+}
+
+/// Codex reads `CLAUDE.md` where no `AGENTS.md` is, when its settings name it.
+fn codex_reads_claude_md(codex_home: &Path) -> bool {
+    fs::read_to_string(codex_home.join("config.toml"))
+        .unwrap_or_default()
+        .lines()
+        .any(|l| {
+            l.trim_start().starts_with("project_doc_fallback_filenames")
+                && (l.contains("\"CLAUDE.md\"") || l.contains("'CLAUDE.md'"))
+        })
+}
+
+/// The files that a suggested line goes into: for each coding agent that has Monot, the one it reads in `folder`.
+/// `codex_home` is the Codex home when Monot is installed in Codex.
+fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> Vec<PathBuf> {
+    let agents = folder.join("AGENTS.md");
+    let root = folder.join("CLAUDE.md");
+    let dot = folder.join(".claude/CLAUDE.md");
+    let Some(codex_home) = codex_home else {
+        // A new CLAUDE.md hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
+        let lone = agents.exists() && !root.exists() && !dot.exists();
+        return vec![if lone { agents } else { root }];
+    };
+    let own = [&root, &dot].into_iter().find(|f| f.exists());
+    if own.is_some_and(|own| includes(own, &agents)) {
+        return vec![agents];
+    }
+    let theirs = if !agents.exists() && root.exists() && codex_reads_claude_md(codex_home) {
+        &root
+    } else {
+        &agents
+    };
+    let mine = claude.then(|| own.unwrap_or(&agents));
+    let mut files: Vec<PathBuf> = mine
+        .into_iter()
+        .chain([theirs])
+        .map(|f| fs::canonicalize(f).unwrap_or_else(|_| f.clone()))
+        .collect();
+    files.dedup();
+    files
+}
+
+#[cfg(test)]
+fn suggestions(cwd: &Path, home: &Path, action: Option<(&str, &str)>) -> Result<String, String> {
+    suggestions_in(cwd, home, None, action)
+}
+
 /// Lists the suggestions of the repo around `cwd`, or applies or drops suggestion `n` (`--apply` or `--drop`).
-pub fn suggestions(
+/// `user_home` is where `--apply` looks for the coding agents that have Monot.
+pub fn suggestions_in(
     cwd: &Path,
     home: &Path,
+    user_home: Option<&Path>,
     action: Option<(&str, &str)>,
 ) -> Result<String, String> {
     let repo = git::Repo::find(&cwd.to_string_lossy()).ok_or("no git repository here")?;
@@ -171,15 +236,32 @@ pub fn suggestions(
         })?;
     let line = line_of(lines[at]);
     let out = if flag == "--apply" {
-        let claude_md = repo.folder.join("CLAUDE.md");
-        let target = fs::canonicalize(&claude_md).unwrap_or(claude_md);
-        let mut doc = fs::read_to_string(&target).unwrap_or_default();
-        if !doc.is_empty() && !doc.ends_with('\n') {
-            doc.push('\n');
+        let claude = user_home.is_some_and(codex::installed_in_claude_code);
+        let codex_home = user_home
+            .map(codex::home)
+            .filter(|h| codex::installed_in_codex(h));
+        // Every file is read before the first is written, so a file that cannot be read leaves all of them as they were.
+        let docs = instruction_files(&repo.folder, claude, codex_home.as_deref())
+            .into_iter()
+            .map(|file| {
+                let target = fs::canonicalize(&file).unwrap_or(file);
+                let mut doc = match fs::read_to_string(&target) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                    read => read.map_err(|e| format!("cannot read {}: {e}", target.display()))?,
+                };
+                if !doc.is_empty() && !doc.ends_with('\n') {
+                    doc.push('\n');
+                }
+                doc += &format!("- {line}\n");
+                Ok((target, doc))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut added = String::new();
+        for (target, doc) in docs {
+            crate::write_atomic(&target, &doc).map_err(|e| e.to_string())?;
+            added += &format!("Added to {}: {line}\n", target.display());
         }
-        doc += &format!("- {line}\n");
-        crate::write_atomic(&target, &doc).map_err(|e| e.to_string())?;
-        format!("Added to {}: {line}\n", target.display())
+        added
     } else {
         format!("Dropped: {line}\n")
     };
@@ -420,6 +502,71 @@ mod tests {
                 .unwrap_err()
                 .contains("no git repository")
         );
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    /// Applies the suggestion `Use tabs` in a folder where each of `files` holds `# Rules`.
+    fn apply_with(name: &str, files: &[&str]) -> (PathBuf, PathBuf, String) {
+        let (tmp, home, folder) = world(name);
+        let dir = home.join("repos").join(ID);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("claude-md-suggestions.md"),
+            "- Use tabs (s1, 2026-12-01)\n",
+        )
+        .unwrap();
+        fs::create_dir_all(folder.join(".claude")).unwrap();
+        for f in files {
+            fs::write(folder.join(f), "# Rules").unwrap();
+        }
+        let out = suggestions(&folder, &home, Some(("--apply", "1"))).unwrap();
+        (tmp, folder, out)
+    }
+
+    #[test]
+    fn a_suggestion_goes_to_agents_md_when_there_is_no_claude_md() {
+        let (tmp, folder, out) = apply_with("agents-only", &["AGENTS.md"]);
+        assert!(!folder.join("CLAUDE.md").exists(), "{out}");
+        assert_eq!(
+            fs::read_to_string(folder.join("AGENTS.md")).unwrap(),
+            "# Rules\n- Use tabs\n"
+        );
+        assert!(out.ends_with("/AGENTS.md: Use tabs\n"), "{out}");
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn a_suggestion_goes_to_claude_md_when_agents_md_is_not_read() {
+        for (name, other, want) in [
+            ("agents-dot-claude", ".claude/CLAUDE.md", "- Use tabs\n"),
+            ("agents-and-claude", "CLAUDE.md", "# Rules\n- Use tabs\n"),
+        ] {
+            let (tmp, folder, out) = apply_with(name, &["AGENTS.md", other]);
+            let read = |f| fs::read_to_string(folder.join(f)).unwrap();
+            assert_eq!(read("CLAUDE.md"), want, "{name}");
+            assert_eq!(read("AGENTS.md"), "# Rules", "{name}");
+            assert!(out.ends_with("/CLAUDE.md: Use tabs\n"), "{out}");
+            fs::remove_dir_all(tmp).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_suggestion_never_replaces_a_file_that_cannot_be_read() {
+        let (tmp, home, folder) = world("agents-not-utf8");
+        let agents = folder.join("AGENTS.md");
+        let list = home.join("repos").join(ID).join("claude-md-suggestions.md");
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(&list, "- Use tabs (s1, 2026-12-01)\n").unwrap();
+        fs::write(&agents, b"# Caf\xe9 rules\n").unwrap();
+        let out = suggestions(&folder, &home, Some(("--apply", "1")));
+        assert_eq!(fs::read(&agents).unwrap(), b"# Caf\xe9 rules\n", "{out:?}");
+        let error = out.unwrap_err();
+        assert!(
+            error.contains("/AGENTS.md: ") && error.contains("UTF-8"),
+            "{error}"
+        );
+        assert!(!folder.join("CLAUDE.md").exists());
+        assert_eq!(suggestions(&folder, &home, None).unwrap(), "1. Use tabs\n");
         fs::remove_dir_all(tmp).unwrap();
     }
 

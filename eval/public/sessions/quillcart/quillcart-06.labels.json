@@ -1,0 +1,25 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/qc-88-reminder-wording"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "quillcart/credit-note-is-negative-invoice"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "quillcart/sqlite-one-writer",
+        "quillcart/nightly-export-0130"
+      ]
+    },
+    "p4": {
+      "useful": [
+        "global/commit-message-style"
+      ]
+    }
+  }
+}

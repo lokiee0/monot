@@ -474,7 +474,11 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual("expires:" in fh.read(), kept)
 
     def checkout_with_memories(self):
-        """A repo folder with `src/export.py`, and its built-in memory: one export fact and 40 fillers."""
+        """A repo folder with `src/export.py`, and its built-in memory: one export fact and 40 fillers. Monot's home is
+        an empty folder, so no global memory of this machine joins them."""
+        home = unittest.mock.patch.dict(os.environ, MONOT_HOME=tempfile.mkdtemp())
+        home.start()
+        self.addCleanup(home.stop)
         tmp = tempfile.mkdtemp(dir="/var/tmp")
         os.makedirs(os.path.join(tmp, ".git"))
         with open(os.path.join(tmp, ".git", "config"), "w") as fh:
@@ -587,6 +591,27 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("## Session so far, newest turn first\n[user] plan the export fix for the empty rows\n"
                       "[assistant] The null check runs late.\n\n## Prompt\n" + prompt, sent[0])
         self.assertNotIn("It reads the rows first", sent[0], "the transcript stops before the case's prompt")
+
+    def test_the_plan_provider_gets_the_login_file_of_linux(self):
+        real, scratch, fake = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
+        for folder in (real, scratch, fake):
+            self.addCleanup(shutil.rmtree, folder)
+        with open(os.path.join(fake, "claude"), "w") as fh:
+            fh.write('#!/bin/sh\ncat "$HOME/.claude/.credentials.json"\n')
+        os.chmod(os.path.join(fake, "claude"), 0o755)
+        env = dict(HOME=scratch, PATH="/usr/bin:/bin")
+        with unittest.mock.patch.object(harness, "HOME", real), unittest.mock.patch.dict(os.environ, PATH=fake + ":/usr/bin:/bin"):
+            harness.plan_env(env, "")
+            self.assertFalse(os.path.lexists(os.path.join(scratch, ".claude")), "no link without the real file")
+            os.makedirs(os.path.join(real, ".claude"))
+            with open(os.path.join(real, ".claude", ".credentials.json"), "w") as fh:
+                fh.write("made-up login")
+            planned = harness.plan_env(env, "")
+            harness.plan_env(env, "")
+        self.assertEqual(os.readlink(os.path.join(scratch, ".claude", ".credentials.json")),
+                         os.path.join(real, ".claude", ".credentials.json"))
+        self.assertEqual(subprocess.run(["claude"], env=planned, capture_output=True, text=True).stdout, "made-up login",
+                         "the made-up claude reads the real login through the link")
 
     def test_a_plan_provider_case_home(self):
         orhome, fake, empty, out = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
@@ -707,7 +732,7 @@ class HarnessTest(unittest.TestCase):
         with open(os.path.join(mem, "export-empty-rows.md"), "a") as fh:
             fh.write("Edited after the freeze.\n")
         toml, sent = self.provider(lambda text: "filler-2")
-        results = harness.replay_cases(harness.BINARY, cases, {c["id"]: c["main"] for c in cases}, toml,
+        results = harness.replay_cases(harness.BINARY, cases, {c["id"]: c["main"] for c in cases}, toml + "\npick_cap = 10\n",
                                        folder)
         self.assertIn("Plan: move the null check before the row loop.", sent[0], "the frozen copy of the named document")
         with open(os.path.join(tmp, "docs", "plan.md")) as fh:
@@ -1148,8 +1173,8 @@ class HarnessTest(unittest.TestCase):
 
     def test_pick_cap_reads_extract_toml_like_settings_load(self):
         toml = 'provider = "claude-code"\nmodel = "made-up"\n'
-        for line, want in (("", 10), ("pick_cap = 20\n", 20), ('pick_cap = "4"\n', 4), ("pick_cap =\n", 10),
-                           ("pick_cap = lots\n", 10), ("pick_cap = -3\n", 10), ("pick_cap = 1_0\n", 10), ("pick_cap = 18446744073709551616\n", 10), ("pick_cap = 0\n", 0),
+        for line, want in (("", 50), ("pick_cap = 20\n", 20), ('pick_cap = "4"\n', 4), ("pick_cap =\n", 50),
+                           ("pick_cap = lots\n", 50), ("pick_cap = -3\n", 50), ("pick_cap = 1_0\n", 50), ("pick_cap = 18446744073709551616\n", 50), ("pick_cap = 0\n", 0),
                            ("pick_cap = 7\npick_cap = 30\n", 7)):
             self.assertEqual(harness.pick_cap(toml + line), want, line)
 
@@ -1170,7 +1195,7 @@ class HarnessTest(unittest.TestCase):
         os.chmod(os.path.join(fake, "claude"), 0o755)
         with unittest.mock.patch.dict(os.environ, MONOT_HOME=orhome, PATH=fake + ":/usr/bin:/bin"), \
                 unittest.mock.patch.object(harness, "wait_pick", wait):
-            for text, want in ((toml, []), (toml + "pick_cap = 20\n", ["capped"])):
+            for text, want in ((toml + "pick_cap = 10\n", []), (toml + "pick_cap = 20\n", ["capped"])):
                 del waited[:]
                 harness.replay_cases(binary, [case], {}, text)
                 self.assertEqual(waited, want, "15 earlier picks against a cap of %d" % harness.pick_cap(text))

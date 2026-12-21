@@ -18,7 +18,7 @@ pub const MAX_CHARS: usize = 1040;
 pub const FRAME: &str = "Recalled memories from earlier sessions (Monot). They reflect what was true when written. \
                          Full text: mcp__plugin_monot_monot__recall with `query` set to the address.";
 /// The hot cache's first line at session start; its own words, so no reader takes it for an injection.
-pub const HOT_FRAME: &str = "Memories that Claude used in the most earlier sessions (Monot). They reflect what was true \
+pub const HOT_FRAME: &str = "Memories used in the most earlier sessions (Monot). They reflect what was true \
                              when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.";
 /// Every session start in a repo says this first; eval/history_nudge.py tested these exact words.
 pub const HISTORY_LINE: &str = "Monot: past sessions of this repo are searchable with mcp__plugin_monot_monot__history. Search them \
@@ -93,7 +93,9 @@ pub fn scopes(home: &Path, user_home: &Path, identity: Option<&str>, main: Optio
             prefix: format!("{identity}/"),
             builtin: false,
         });
-        if let Some(main) = main {
+        if let Some(main) =
+            main.filter(|_| !crate::codex() || crate::codex::installed_in_claude_code(user_home))
+        {
             let slug = slug(&main);
             out.push(Scope {
                 dir: user_home

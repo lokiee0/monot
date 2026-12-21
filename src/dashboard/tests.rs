@@ -312,7 +312,7 @@ fn month() -> Dash {
 
 const OVERVIEW: [&str; 36] = [
     " ◆ monot 0.21.0   Overview │ Live feed │ Trends                                   all repos · newest log line 2 min ago",
-    "╭ memory reached Claude · last 24 h ───────────────────────────────────────────────────────────────────────────────────╮",
+    "╭ prompts that got a memory · last 24 h ───────────────────────────────────────────────────────────────────────────────╮",
     "│       ⠄⠄⠅⠅⣿⣿⣶⣦⣄                                      64 of 128 prompts got a memory                                  │",
     "│     ⠄⠅⠅⠅⠅⠅⣿⣿⣿⣿⣿⣷⣄                                                                                                    │",
     "│    ⠅⠅⠅⠅⠁⠁  ⠈⠙⢿⣿⣿⣿⡆   ██▀▀▀▀  ██▀▀██  ▀▀  ██          ███████████████████████████████                                 │",
@@ -351,7 +351,7 @@ const OVERVIEW: [&str; 36] = [
 
 const OVERVIEW_SMALL: [&str; 24] = [
     " ◆ monot 0.21.0   Overview │ Live feed │ Trends    all repos · newest 2 min ago",
-    "╭ memory reached Claude · last 24 h ───────────────────────────────────────────╮",
+    "╭ prompts that got a memory · last 24 h ───────────────────────────────────────╮",
     "│  █████████████████████████64 of 128 prompts · 50%                            │",
     "│  ⣿ by recall 36  ⠭ by pick only 15  ⡇ handoff record 13  ⠅ no memory 64      │",
     "│    pushes 2                                                                  │",
@@ -378,7 +378,7 @@ const OVERVIEW_SMALL: [&str; 24] = [
 
 const OVERVIEW_FLOOR: [&str; 21] = [
     " ◆ monot 0.21.0   Overview │ Live feed │ Trends             all repos",
-    "╭ memory reached Claude · last 24 h ─────────────────────────────────╮",
+    "╭ prompts that got a memory · last 24 h ─────────────────────────────╮",
     "│  ████████████████████64 of 128 prompts · 50%                       │",
     "│  ⣿ by recall 36  ⠭ by pick only 15  ⡇ handoff record 13            │",
     "│  ⠅ no memory 64    pushes 2                                        │",
@@ -408,7 +408,7 @@ const LIVE: [&str; 36] = [
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "╰ 60 min ago ───────────────────────────────────────────────────────────────────────────────────────────────────── now ╯",
-    "╭ what reached Claude · 24 h ─────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
+    "╭ what Monot did · 24 h ──────────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
     "│ 13:00  app          memory  recall deploy-steps                                                                      │",
     "│ 13:01  app          memory  recall test-db-port                                                                      │",
     "│ 13:02  app          memory  recall use-pnpm                                                                          │",
@@ -447,7 +447,7 @@ const LIVE_UNFOLDED: [&str; 36] = [
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "│                                                                         ██  ██  ██         ████  ██        ██  ██    │",
     "╰ 60 min ago ───────────────────────────────────────────────────────────────────────────────────────────────────── now ╯",
-    "╭ what reached Claude · 24 h ─────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
+    "╭ what Monot did · 24 h ──────────────────────────────────────────────────────────────────── ● recall ● handoff ● pick ╮",
     "│ 13:05  app          memory  pick deploy-steps                                                                        │",
     "│ 13:06  app          recall  75 ms · nothing injected                                                                 │",
     "│ 13:07  app          recall  84 ms · nothing injected                                                                 │",
@@ -480,7 +480,7 @@ const LIVE_UNFOLDED: [&str; 36] = [
 
 const LIVE_FLOOR: [&str; 9] = [
     " ◆ monot  Overview │ Live feed │ Trends",
-    "╭ what reached Claude · 24 h ──────────╮",
+    "╭ what Monot did · 24 h ───────────────╮",
     "│ 14:15  shop   extract 4 facts: 1 ne… │",
     "│ 14:18  -      update  to 0.21.0      │",
     "│ 14:19  shop   memory  recall use-pn… │",
@@ -627,9 +627,9 @@ fn the_calendar_colours_each_day_by_its_share() {
     let buffer = terminal.backend().buffer();
     // 20 Nov 2026 is the Friday of the third week, 3 Dec the Thursday of the first.
     let high = &buffer[(months[0] + 5 * 3, top + 3)];
-    assert_eq!((high.symbol(), high.bg), ("2", Color::Rgb(94, 234, 212)));
+    assert_eq!((high.symbol(), high.bg), ("2", Color::Rgb(230, 255, 117)));
     let today = &buffer[(months[1] + 4 * 3 + 1, top + 1)];
-    assert_eq!((today.symbol(), today.bg), ("3", Color::Rgb(15, 105, 98)));
+    assert_eq!((today.symbol(), today.bg), ("3", Color::Rgb(80, 92, 44)));
     assert!(
         today
             .modifier
@@ -843,7 +843,7 @@ fn no_prompt_in_24_hours_shows_a_line_in_place_of_the_pie() {
         "{}",
         got[2]
     );
-    assert!(!got.iter().any(|r| r.contains("got a memory")));
+    assert!(!got.iter().any(|r| r.contains("by recall")));
 }
 
 #[test]
@@ -1006,7 +1006,7 @@ fn a_warning_is_bold() {
     let buffer = terminal.backend().buffer();
     let bold: String = (0..120)
         .map(|x| &buffer[(x, row)])
-        .filter(|c| c.modifier.contains(Modifier::BOLD) && c.fg == ui::YELLOW)
+        .filter(|c| c.modifier.contains(Modifier::BOLD) && c.fg == ui::PEACH)
         .map(|c| c.symbol())
         .collect();
     assert_eq!(bold, "warning");
@@ -1389,7 +1389,7 @@ fn words(d: &mut Dash, tab: Tab) -> String {
 fn assert_new_install(mut d: Dash) {
     d.tick(&db(), now());
     d.home = HOME.into();
-    let message = "No log line yet. Monot writes /Users/dev/.monot/log/monot.jsonl when a Claude Code session \
+    let message = "No log line yet. Monot writes /Users/dev/.monot/log/monot.jsonl when a session \
                    starts with Monot, and each line shows here.";
     for tab in [Tab::Overview, Tab::Live] {
         let got = words(&mut d, tab);
@@ -1452,8 +1452,8 @@ fn no_daily_stats() {
     let got = words(&mut d, Tab::Trends);
     assert!(
         got.contains(
-            "No daily stats yet. The stats job writes /Users/dev/.monot/stats/daily.jsonl at the start of a Claude \
-             Code session, at most once a day. The last 24 h are on the Overview tab."
+            "No daily stats yet. The stats job writes /Users/dev/.monot/stats/daily.jsonl at the start of a \
+             session, at most once a day. The last 24 h are on the Overview tab."
         ),
         "{got}"
     );
@@ -2078,7 +2078,7 @@ fn start_checks_stop_before_the_screen() {
     );
     assert_eq!(
         check("xterm", false, Ok(())).unwrap_err(),
-        "dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a Claude Code tool"
+        "dashboard needs a terminal; run monot dashboard in your own terminal, not through a pipe or a coding agent's tool"
     );
     let denied = io::Error::from_raw_os_error(13);
     assert_eq!(
@@ -2127,4 +2127,219 @@ fn one_prompt_in_24_hours_is_1_of_1_prompt() {
     let got = screen(&mut d, 120, 36);
     assert!(got.contains("1 of 1 prompt"), "{got}");
     assert!(!got.contains("1 of 1 prompts"), "{got}");
+}
+
+/// A line of Codex's worker or hooks.
+fn coded(mut v: Value) -> Value {
+    v["coding_agent"] = json!("codex");
+    v
+}
+
+#[test]
+fn the_extraction_check_keeps_the_newest_result_of_each_worker() {
+    let mut d = state();
+    let stop = json!({"event": "extract", "session": "cx000001", "stop": "codex: not logged in"});
+    add(&mut d, "14:09:40", "", coded(stop));
+    add(
+        &mut d,
+        "14:23:40",
+        "",
+        json!({"event": "extract", "session": A, "to": 20, "proposed": 0}),
+    );
+    let skip =
+        json!({"event": "extract", "session": "cx000002", "to": 9, "skip": "model provider"});
+    add(&mut d, "14:23:50", "", coded(skip));
+    assert_eq!(
+        d.health()[1].2,
+        "0 due · 0 failed in 24 h, 0 in all · Codex stopped 15 min ago: codex: not logged in"
+    );
+    add(
+        &mut d,
+        "14:24:00",
+        "",
+        coded(json!({"event": "extract", "session": "cx000003", "to": 5})),
+    );
+    assert_eq!(d.health()[1].2, "0 due · 0 failed in 24 h, 0 in all");
+}
+
+#[test]
+fn a_later_run_of_either_worker_ends_extraction_turned_off() {
+    let mut d = state();
+    d.due = vec![now() - 3 * HOUR_MS];
+    add(
+        &mut d,
+        "12:24:00",
+        "",
+        coded(json!({"event": "extract", "off": extract::OFF})),
+    );
+    assert!(!d.health()[1].1);
+    add(
+        &mut d,
+        "14:23:00",
+        "",
+        json!({"event": "extract", "session": A, "to": 20}),
+    );
+    let (_, warns, text) = d.health()[1].clone();
+    assert!(warns && !text.contains("off"), "{text}");
+}
+
+#[test]
+fn the_feed_reads_the_lines_of_codex_sessions() {
+    let mut d = state();
+    let skip =
+        json!({"event": "extract", "session": "cx000001", "to": 9, "skip": "model provider"});
+    add(&mut d, "14:20:00", APP, coded(skip));
+    let unread = json!({"event": "unread", "session": "cx000002", "codex_version": "0.180.0"});
+    add(&mut d, "14:21:00", APP, coded(unread));
+    let damaged = json!({"event": "unread", "session": "cx000003", "codex_version": ""});
+    add(&mut d, "14:22:00", SHOP, coded(damaged));
+    add(
+        &mut d,
+        "14:23:00",
+        "",
+        coded(json!({"event": "extract", "skip": "account", "sessions": 2})),
+    );
+    d.tab = Tab::Live;
+    let got = screen(&mut d, 160, 36);
+    for text in [
+        "no facts: the session uses another model provider",
+        "cannot read this session of Codex 0.180.0",
+        "cannot read this session of Codex ",
+        "2 Codex sessions wait: they did not run under the ChatGPT account that is signed in now",
+    ] {
+        assert!(got.contains(text), "{text}\n{got}");
+    }
+    assert!(!got.contains("0 facts"), "{got}");
+    assert!(!d.health()[0].1, "an unread line is no error of Monot's");
+}
+
+#[test]
+fn the_extraction_check_warns_while_codex_unread_exists() {
+    let mut r = Reader::new("codex-unread");
+    r.put("codex-unread", "0.180.0\n");
+    r.tick(0);
+    let (_, warns, text) = r.dash.health()[1].clone();
+    assert!(warns);
+    assert_eq!(
+        text,
+        "0 due · 0 failed in 24 h, 0 in all · cannot read the session files of Codex 0.180.0"
+    );
+    fs::remove_file(r.path("codex-unread")).unwrap();
+    r.tick(SCAN_MS as i64);
+    assert!(!r.dash.health()[1].1);
+}
+
+/// A made-up Codex transcript under the reader's own Codex home, `folder` below it, last active at `active`.
+fn rollout(r: &Reader, folder: &str, sid: &str, account: &str, active: &str) -> (PathBuf, u64) {
+    let name = format!("rollout-2026-01-05T10-00-00-{sid}.jsonl");
+    let meta = json!({"type": "session_meta", "payload": {"id": sid, "model_provider": "openai",
+        "creator_account_id": account}});
+    let done =
+        json!({"timestamp": active, "type": "event_msg", "payload": {"type": "task_complete"}});
+    let text = format!("{meta}\n{done}\n");
+    r.put(&format!("codex/{folder}/{name}"), &text);
+    (r.path(&format!("codex/sessions/{name}")), text.len() as u64)
+}
+
+fn queued(r: &Reader, sid: &str, transcript: &Path, more: Value) {
+    let mut entry =
+        json!({"transcript": transcript, "coding_agent": "codex", "cursor": 0, "ended": true});
+    entry
+        .as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    r.put(&format!("extract/{sid}.json"), &entry.to_string());
+}
+
+#[test]
+fn a_codex_session_is_due_by_the_size_the_worker_sees() {
+    let mut r = Reader::new("codex-due");
+    r.dash.codex_home = r.path("codex");
+    // Archived since the hook named it, with 100 bytes of older files before it.
+    let (path, size) = rollout(&r, "archived_sessions", "s1", "me", "2026-01-05T10:00:00Z");
+    queued(
+        &r,
+        "s1",
+        &path,
+        json!({"inherited": 100, "cursor": size + 99}),
+    );
+    let (path, size) = rollout(&r, "sessions", "s2", "me", "2026-01-05T10:00:00Z");
+    queued(
+        &r,
+        "s2",
+        &path,
+        json!({"inherited": 100, "cursor": size + 100}),
+    );
+    queued(
+        &r,
+        "s3",
+        &r.path("codex/sessions/rollout-2026-01-05T10-00-00-gone.jsonl"),
+        json!({}),
+    );
+    r.tick(0);
+    assert_eq!(r.dash.due.len(), 1);
+
+    // Still in its quiet half hour by its own last line, whatever the file's time.
+    let recent = record::iso((r.now / 1000) as u64 - 60);
+    let (path, _) = rollout(&r, "sessions", "s4", "me", &recent);
+    queued(&r, "s4", &path, json!({"ended": false}));
+    r.tick(SCAN_MS as i64);
+    assert_eq!(r.dash.due.len(), 1);
+}
+
+#[test]
+fn a_session_that_waits_for_its_account_is_counted_and_not_due() {
+    let mut r = Reader::new("codex-waits");
+    r.dash.codex_home = r.path("codex");
+    r.put("codex/auth.json", r#"{"tokens": {"account_id": "me"}}"#);
+    for (sid, account) in [("s1", "other"), ("s2", "me"), ("s3", "other")] {
+        let (path, _) = rollout(&r, "sessions", sid, account, "2026-01-05T10:00:00Z");
+        queued(&r, sid, &path, json!({}));
+    }
+    r.tick(0);
+    assert_eq!(r.dash.due.len(), 1);
+    let (_, _, text) = r.dash.health()[1].clone();
+    assert!(
+        text.ends_with(
+            "0 in all · 2 Codex sessions wait: they did not run under the ChatGPT account that is signed in now"
+        ),
+        "{text}"
+    );
+    fs::remove_file(r.path("extract/s3.json")).unwrap();
+    r.tick(SCAN_MS as i64);
+    assert!(r.dash.health()[1].2.ends_with(
+        "· 1 Codex session waits: it did not run under the ChatGPT account that is signed in now"
+    ));
+}
+
+#[test]
+fn a_filter_finds_the_lines_of_a_coding_agent_that_no_line_shows() {
+    let mut d = state();
+    add(
+        &mut d,
+        "14:20:00",
+        APP,
+        recall(A, 20, &[&app("deploy-steps")]),
+    );
+    add(
+        &mut d,
+        "14:21:00",
+        APP,
+        coded(recall("cx000001", 20, &[&app("use-pnpm")])),
+    );
+    d.tab = Tab::Live;
+    let shown = screen(&mut d, 120, 36);
+    assert!(
+        !shown.contains("codex") && !shown.contains("claude code"),
+        "{shown}"
+    );
+    for (filter, kept, left) in [
+        ("codex", "use-pnpm", "deploy-steps"),
+        ("claude code", "deploy-steps", "use-pnpm"),
+    ] {
+        d.filter = filter.into();
+        let got = screen(&mut d, 120, 36);
+        assert!(got.contains(&format!("/{filter} · 1 of 2")), "{got}");
+        assert!(got.contains(kept) && !got.contains(left), "{got}");
+    }
 }

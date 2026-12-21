@@ -1,6 +1,6 @@
 # Monot
 
-A recall layer for Claude Code: it hands a session the right past context at the right moment, without slowing the prompt.
+A recall layer for Claude Code and Codex: it hands a session the right past context at the right moment, without slowing the prompt. Where an entry says Claude, it means the assistant of the session, in Codex too.
 
 ## Language
 
@@ -43,7 +43,7 @@ A memory's stable ID that Claude can quote to expand or forget the memory. It na
 _Avoid_: URI, link, handle, name
 
 **Built-in memory**:
-Claude Code's own per-project memory files and their MEMORY.md index. Monot indexes the topic files read-only; it never writes there and never copies them.
+Claude Code's own per-project memory files and their MEMORY.md index. Monot indexes the topic files read-only; it never writes there and never copies them. A Codex session gets them only when Monot is installed in Claude Code too.
 _Avoid_: native memory, Claude memory
 
 **Global memory**:
@@ -69,7 +69,7 @@ A memory's rank for recall: live (0), handoff (1), project (2), user (3). A high
 _Avoid_: tier, layer, priority
 
 **Handoff**:
-The moment a new session takes over a task from an earlier session, usually in the same worktree.
+The moment a new session takes over a task from an earlier session, usually in the same worktree. The Codex app's Hand off is another thing: it moves a chat between its worktree and the local checkout as a forked session.
 _Avoid_: resume, continuation, context switch
 
 **Handoff record**:
@@ -77,7 +77,7 @@ The level-1 memory that holds a task's current state: its goal, its identifiers,
 _Avoid_: session summary, working memory, snapshot
 
 **Task**:
-What a handoff record belongs to: one branch of one repo identity, also known by its aliases. A trunk branch is never a task.
+What a handoff record belongs to: one branch of one repo identity, also known by its aliases. A trunk branch is never a task. A session on a detached HEAD has no task until it moves to a branch; its turns wait in the session until then.
 _Avoid_: work item, job, worktree
 
 **Alias**:
@@ -93,11 +93,11 @@ The state of a session's branch after one completed turn on it, counted from the
 _Avoid_: stable, confirmed
 
 **Route**:
-The way a handoff record reaches a session. Alias: the prompt names one of the aliases of a record of any branch of the session's repo. Sibling: the prompt names an alias that no usable record of the session's repo has, and a record of a sibling repo has it. Identifier: before the branch is settled, the prompt names one of the paths, PR numbers or commits of the branch's record. Settle: the branch is settled, so its record comes with the next prompt. Compact: the context was just compacted. File: no other route pushes a record, and the prompt names a document that a record of another task, in the session's repo or a sibling repo, also names.
+The way a handoff record reaches a session. Alias: the prompt names one of the aliases of a record of any branch of the session's repo. Sibling: the prompt names an alias that no usable record of the session's repo has, and a record of a sibling repo has it. Identifier: before the branch is settled, the prompt names one of the paths, PR numbers or commits of the branch's record. Settle: the branch is settled, so its record comes with the next prompt. Compact: the context was just compacted. Return: the session had the branch's record before, or was resumed, and the other coding agent has answered on the branch since. File: no other route pushes a record, and the prompt names a document that a record of another task, in the session's repo or a sibling repo, also names.
 _Avoid_: trigger, source, path route (the identifier route also matches paths), writer route
 
 **Task hop**:
-A session that switches to a new task's branch after it starts, so the branch it started on belongs to the previous task. A rename keeps the task; a hop changes it. A switch to a trunk branch is not a hop: the turn stays with the task it started on.
+A session that switches to a new task's branch after it starts, so the branch it started on belongs to the previous task. A rename keeps the task; a hop changes it. A switch to a trunk branch is not a hop: the turn stays with the task it started on. A move from a detached HEAD to a branch is not a hop either: the turns that waited go into that branch's record.
 _Avoid_: branch switch, context switch
 
 **Retired**:
@@ -139,7 +139,7 @@ A rule that stops Monot for a session or a prompt. It is either a session skip o
 _Avoid_: blacklist, exclusion, filter
 
 **Session skip**:
-A skip rule that turns off every hook for a whole session, such as a headless session, so no hook writes anything, not even a record of the skip. The MCP tools still answer when Claude calls them: `remember` and `forget` change memory files, `flag` adds a flag, and each call is logged.
+A skip rule that turns off every hook for a whole session, such as a headless session, a side chat in Codex or a session that Codex keeps no transcript of, so no hook writes anything, not even a record of the skip. The MCP tools still answer when Claude calls them: `remember` and `forget` change memory files, `flag` adds a flag, and each call is logged.
 _Avoid_: disabled session, opt-out
 
 **Prompt skip**:
@@ -147,15 +147,15 @@ A skip rule that drops recall for one prompt, such as a wake-up prompt or a prom
 _Avoid_: ignored prompt, filtered prompt
 
 **Task notification**:
-A user turn that Claude Code sends itself when background work finishes. It is not a prompt: it never triggers recall, never counts as a turn and never becomes the last ask. The answer Claude gives after it is still the task's last answer.
+A user turn that Claude Code sends itself when background work finishes. Monot knows no such turn in Codex. It is not a prompt: it never triggers recall, never counts as a turn and never becomes the last ask. The answer Claude gives after it is still the task's last answer.
 _Avoid_: system prompt, background message
 
 **Wake-up prompt**:
-A prompt that no person typed and that carries no task, so it only wakes the session: a task notification, a scheduled fire such as a `/loop` run, or a tool's notice that only says to check messages. It gets a prompt skip and no pick. Extraction waits for a real prompt before it reads wake-up turns. An Orca coordinator's brief and hand-over carry a task, so they are not wake-up prompts.
+A prompt that no person typed and that carries no task, so it only wakes the session: a task notification, a scheduled fire such as a `/loop` run or a scheduled chat of the Codex app, or a tool's notice that only says to check messages. It gets a prompt skip and no pick. Extraction waits for a real prompt before it reads wake-up turns. An Orca coordinator's brief and hand-over carry a task, so they are not wake-up prompts.
 _Avoid_: tick, ping, system prompt
 
 **Real prompt**:
-A prompt that reaches the model, typed by the person or a task that a program typed for them. A wake-up prompt is not one, and neither is a built-in command such as `/model` or `/effort`, which never fires a hook.
+A prompt that reaches the model, typed by the person or a task that a program typed for them. A wake-up prompt is not one, and neither is a built-in command such as `/model` or `/effort`, which never fires a hook. In Codex, a `/goal` with a new objective is one.
 _Avoid_: user message, turn (a turn also follows a wake-up prompt)
 
 **Typed by a person**:
@@ -163,7 +163,7 @@ A real prompt that no program typed. A program-typed prompt is one whose transcr
 _Avoid_: human prompt, manual prompt
 
 **Own words**:
-The parts of a real prompt that the person typed. Text pasted into the prompt is not part of them (Claude Code wraps a paste in `<pasted_content>`), and neither is a prompt that a tool typed, such as an Orca coordinator's brief, hand-over or mail notice, or a prompt whose `origin` is not the person. Extraction keeps a preference global only when its reply quotes at least three of these words in a row.
+The parts of a real prompt that the person typed. Text pasted into the prompt is not part of them (Claude Code wraps a paste in `<pasted_content>`; Codex marks no paste, so a Codex prompt of 1,000 characters or more has no own words), and neither is a prompt that a tool typed, such as an Orca coordinator's brief, hand-over or mail notice, a prompt whose `origin` is not the person, the prompt that Codex writes for `/review`, or the follow-up prompt of the Codex app's handoff tool. The sentence after `/goal` in Codex is part of them. Extraction keeps a preference global only when its reply quotes at least three of these words in a row.
 _Avoid_: user text, typed text
 
 **Named file**:
@@ -175,11 +175,11 @@ A prompt with 10 words or fewer besides the paths of its named files, such as `d
 _Avoid_: pointer prompt
 
 **Headless session**:
-A session started by `claude -p` or the SDK, with no person typing. Monot does nothing in it.
+A session started by `claude -p`, `codex exec` or an SDK, with no person typing. Monot does nothing in it.
 _Avoid_: batch session, non-interactive run, sdk session
 
 **Hook cap**:
-Claude Code's limit of 10,000 characters on the text one hook hands Claude. Over it, Claude gets a file path and a 2,000-character preview instead of the text.
+Claude Code's limit of 10,000 characters on the text one hook hands Claude. Over it, Claude gets a file path and a 2,000-character preview instead of the text. Codex has a limit of its own, 10,000 bytes, and the Codex plugin turns it off.
 _Avoid_: output limit, truncation, context limit
 
 **Gate**:
@@ -212,25 +212,25 @@ _Avoid_: digest, push (only when contrasting with pull)
 
 **Pick**:
 The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
-_Avoid_: prefetch, rerank, suggestion (that is a line for CLAUDE.md)
+_Avoid_: prefetch, rerank, suggestion (that is a line for CLAUDE.md or AGENTS.md)
 
 **History**:
-The turns of past sessions that Claude searches and reads with the `history` tool, as far back as Claude Code keeps their transcripts. A turn is shown as its prompt, Claude's text and one line per tool call, after the secret scan. Monot keeps no transcript of its own.
+The turns of past sessions that Claude searches and reads with the `history` tool, as far back as the coding agent keeps their transcripts. It covers the sessions of both coding agents when Monot is installed in both, and otherwise only those of the one it is installed in. A turn is shown as its prompt, the assistant's text and one line per tool call, after the secret scan. Monot keeps no transcript of its own.
 _Avoid_: transcript search, session log, archive
 
 **History cache**:
-The searchable cache built from the transcripts that Claude Code keeps, so that a `history` search does not read every transcript. It holds only text that passed the secret scan, and it can be deleted and rebuilt at any time. When Claude Code deletes a transcript, the cache drops that transcript's turns at the next `history` call or the next daily stats run.
+The searchable cache built from the transcripts that the coding agents keep, so that a `history` search does not read every transcript. It holds only text that passed the secret scan, and it can be deleted and rebuilt at any time. When a transcript is deleted, the cache drops that transcript's turns at the next `history` call or the next daily stats run.
 _Avoid_: index (that is built from the memory files), transcript store, archive
 
 **Session ledger**:
-The per-context-window record of which memories were already injected or added by the hot cache, and which handoff records the window created, so none is injected twice. It is cleared with the context, on clear and compact.
+The per-context-window record of which memories were already injected or added by the hot cache, and which handoff records the window created, so none is injected twice. It is cleared with the context, on clear and compact. A Codex fork starts with a copy of its old session's ledger, because it starts with a copy of its context.
 _Avoid_: seen-set, cache
 
 **Hot cache**:
 Experimental, and off unless `extract.toml` holds `hot = true`. Up to 3 memories that the session start hook adds to Claude's context on startup, clear and compact, before any prompt: the memories of the session's scopes that the used signal said yes to in 3 or more sessions, the most sessions first, then the latest yes, in a budget of 1,500 characters. It skips what recall would drop, never holds a handoff record, and puts each memory in the session ledger. Its `hot` log line is neither an injection nor a pick, so the uses file never counts it. Daily stats count it apart: `hot_delivered`, `hot_used` (the used signal over the answered turns of its context window, from the hot line to the next compaction) and the `hot` part of the added tokens._Avoid_: L0, tier, hot path (that is the prompt path), pinned memories, preload
 
 **Habit list**:
-The lines that the `habits` session start hook adds on startup, clear and compact: one line per global preference and per preference of the session's repo, as address and description. It has its own hook, so the hook cap applies to it alone.
+The lines that the `habits` session start hook adds on startup, clear and compact: one line per global preference and per preference of the session's repo, as address and description. Global lines come first, then the repo's, each group newest change first, and past 9,900 characters the list stops before the first line that does not fit and a last line counts the habits left out. It has its own hook, so the hook cap applies to it alone.
 _Avoid_: index (that is the search cache), hot cache, rules list
 
 **Demotion**:
@@ -264,11 +264,11 @@ Claude's report, through the `flag` MCP tool, that a memory is wrong or out of d
 _Avoid_: report, downvote, strike (that is a failed extraction run)
 
 **Provider**:
-The LLM service that extraction and picks send session text to. Monot has one, the Plan provider: SessionStart writes `provider = "claude-code"` to `extract.toml` when the file is missing, and never replaces a file that exists.
+The LLM service that extraction and picks send session text to. Monot has one, the Plan provider. `provider = "claude-code"` in `extract.toml` names it, and a file without that line means the same.
 _Avoid_: vendor, backend, model (one provider serves many models)
 
 **Plan provider**:
-The provider reached through the user's own `claude` program and the account it is logged in to, usually a Claude plan, so the home stores no key.
+The provider reached through the user's own program of the session's coding agent, `claude` or `codex`, and the account it is logged in to, usually a plan, so the home stores no key. A session's text never goes through the program of the other coding agent.
 _Avoid_: Claude Code provider (Anthropic does not permit "Claude Code" as a name), claude -p provider, subscription provider, local provider
 
 **Quiet**:
@@ -280,16 +280,16 @@ A queued session that extraction should take now: it has turns past its cursor, 
 _Avoid_: pending, ready, backlog
 
 **Cursor**:
-How far extraction has read a session's transcript. Writing the default settings file moves it to the end of each queued transcript, so those turns count as read. The next run sends the whole session again, with the part before the cursor marked as context, and asks only for facts from the turns past it.
+How far extraction has read a session's transcript. When the person goes back to an earlier prompt in Codex, it moves back to the part that the session keeps. Writing the default settings file moves it to the end of each queued transcript, so those turns count as read. The next run sends the whole session again, with the part before the cursor marked as context, and asks only for facts from the turns past it.
 _Avoid_: offset, checkpoint, watermark
 
 **Strike**:
-A failed extraction run that is the session's own fault: too long for the model, a reply still invalid after one retry, a reply cut off or filtered, or a call to the Plan provider that runs past its 300 s deadline. The cursor stays; after 3 strikes the session is marked failed and never taken again. Any other failure stops the whole run instead, with every cursor where it was.
+A failed extraction run that is the session's own fault: too long for the model, a reply still invalid after one retry, a reply cut off or filtered, or a call to the Plan provider that runs past its 300 s deadline. The cursor stays; after 3 strikes the session is marked failed and never taken again. Any other failure stops the run instead, with every cursor where it was, and does not hold up the other coding agent's sessions.
 _Avoid_: error, retry
 
 **Suggestion**:
-A line that extraction proposes for a repo's CLAUDE.md, kept in a per-repo file until the user applies or drops it with `monot suggestions`. Applying appends the line to CLAUDE.md at the folder root. It is never a fact and never recalled.
-_Avoid_: rule (a rule lives in CLAUDE.md), tip, recommendation
+A line that extraction proposes for a repo's CLAUDE.md or AGENTS.md, kept in a per-repo file until the user applies or drops it with `monot suggestions`. Applying appends the line to the file that each coding agent with Monot reads at the folder root: for Claude Code that is CLAUDE.md, or an existing AGENTS.md when the folder has neither CLAUDE.md nor .claude/CLAUDE.md. It is never a fact and never recalled.
+_Avoid_: rule (a rule lives in CLAUDE.md or AGENTS.md), tip, recommendation
 
 **Own tool call**:
 A call Claude makes to one of Monot's six MCP tools: recall, remember, forget, flag, stats or history. Extraction and picks never see one, since a memory about using memory is noise and a remembered fact is already stored.
@@ -304,6 +304,10 @@ _Avoid_: sanitizer, secret filter, DLP
 **Eval set**:
 The cases and handoff pairs, with their labels, used to measure precision, misses, false injections, carry-over and latency.
 _Avoid_: test set, benchmark, fixtures
+
+**Public eval set**:
+The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` the way a default install behaves, with the gate, the picks and the habit list. `eval/public.py --no-picks` replays the gate alone, with no model call. `eval/public.py --codex` replays the same sessions as Codex sessions, through the hooks of the Codex plugin and with picks through `codex`. Its labels are decided from each scenario before a replay, and it does not measure extraction.
+_Avoid_: public benchmark, demo set, sample data
 
 **Case**:
 One real prompt in the eval set, with the repo, branch and session it came from.
@@ -386,7 +390,7 @@ A handoff record push to a session that shares one of the record's aliases, or t
 _Avoid_: correct push, hit, good push
 
 **Late push**:
-A handoff record push that arrives after a turn on its branch already edited a file or made a commit. A push by the compact route is not judged: it re-sends the record after the context was compacted, so the edits of that task come before it.
+A handoff record push that arrives after a turn on its branch already edited a file or made a commit. A push by the compact route or the return route is not judged: it sends the record again, so the edits of that task come before it.
 _Avoid_: slow push, missed push
 
 **No-harm change**:
@@ -394,7 +398,7 @@ A change that cannot make a session worse by design. It never removes or rewrite
 _Avoid_: safe change, sure win, absolute improvement
 
 **Daily stats**:
-One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals. From 0.23.0 a row also holds the model tokens. A row's `typed` block counts `prompts`, `injections`, `used_signal`, `picks_delivered`, `picks_used` and `push_used` again, over only the prompts typed by a person, so the prompts a program typed cannot swamp them; the table's `typed_used` column is its used signal of injections and picks together. A prompt queued while a turn ran has no transcript line of its own, so the block leaves it out.
+One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. Only the stats job writes the rows, at most once in 24 hours; the `stats` tool and `monot stats` count the open days again and print them. A row is final 72 hours after its day ended. When reading a transcript fails for a reason that may pass, the job leaves the counts that need it as they were, and the next one counts again. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals. From 0.23.0 a row also holds the model tokens. A row's `typed` block counts `prompts`, `injections`, `used_signal`, `picks_delivered`, `picks_used` and `push_used` again, over only the prompts typed by a person, so the prompts a program typed cannot swamp them; the table's `typed_used` column is its used signal of injections and picks together. A prompt queued while a turn ran has no transcript line of its own, so the block leaves it out. A day with a Codex session has a block `codex`: the same counts over only the Codex sessions.
 _Avoid_: metrics, telemetry, analytics, dashboard
 
 **Added tokens**:
@@ -402,11 +406,11 @@ An estimate of the tokens that the gate's injections, the delivered picks, the h
 _Avoid_: token cost, context size
 
 **Model tokens**:
-The tokens of a day's pick and extraction lines that called the model through `claude`, each counted apart: the lines with tokens (`runs`), their `tokens_in` (cached input included) and their `tokens_out`. They show what Monot takes from a Claude plan's usage limits, which `cost` does not. A row written before 0.23.0 lacks them, so it counts 0.
+The tokens of a day's pick and extraction lines that called the model through the user's own `claude` or `codex`, each counted apart: the lines with tokens (`runs`), their `tokens_in` (cached input included) and their `tokens_out`. They show what Monot takes from a plan's usage limits, which `cost` does not. The calls of the two programs count against two plans, so `monot stats` shows them apart. A row written before 0.23.0 lacks them, so it counts 0.
 _Avoid_: usage, spend, burn
 
 **Cached input share**:
-The share of a day's input tokens that came from the prompt cache: `cache_read_input_tokens` over the sum of `input_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens`, from the `usage` of each assistant message in the transcripts. A message counts once, however many lines Claude Code writes for it. It covers the turns that started that day, in the sessions with a log line that day.
+The share of a day's input tokens that came from the prompt cache: `cache_read_input_tokens` over the sum of `input_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens`, from the `usage` of each assistant message in the transcripts. A message counts once, however many lines Claude Code writes for it. In a Codex transcript `input_tokens` already holds the cached ones, so there it is `cached_input_tokens` over `input_tokens`. It covers the turns that started that day, in the sessions with a log line that day.
 _Avoid_: cache hit rate
 
 **Split by model**:
@@ -414,11 +418,11 @@ The daily row's counts per model. A turn's model is the `message.model` of its f
 _Avoid_: model breakdown, per-model metrics
 
 **Cost per used memory**:
-The extraction cost of the days shown, divided by their used-signal yes, of injections and picks together. It shows whether extraction pays back.
+The extraction cost of the days shown, divided by their used-signal yes, of injections and picks together. It shows whether extraction pays back. Codex reports no cost, so the extraction of its sessions is not in it.
 _Avoid_: cost per hit, ROI
 
 **Uses file**:
-`uses.jsonl` in the home: one line per memory with `delivered` (the gate's injections and the delivered picks), `used` (the used signal's yes), `sessions_used` (the sessions with a yes) and `last_used` (the local day of the last yes, or null). The stats job rewrites it whole from the whole log on each run. A day that ended more than 72 hours ago keeps its counts in `stats/uses-days.jsonl`, so a run reads only the transcripts of the later days; the first run counts every day the log holds. A push, a hot cache line or any other kind of log line counts nothing. The stats job also copies the file into a table of the index, where the hot cache and demotion read it, so the prompt path reads no new file.
+`uses.jsonl` in the home: one line per memory with `delivered` (the gate's injections and the delivered picks), `used` (the used signal's yes), `sessions_used` (the sessions with a yes) and `last_used` (the local day of the last yes, or null). The stats job rewrites it whole from the whole log on each run. A day that ended more than 72 hours ago keeps its counts in `stats/uses-days.jsonl`, so a run reads only the transcripts of the later days; the first run counts every day the log holds. A push, a hot cache line or any other kind of log line counts nothing. A session that Monot cannot read counts nothing. The stats job also copies the file into a table of the index, where the hot cache and demotion read it, so the prompt path reads no new file.
 _Avoid_: usage table, hit counts, use counts
 
 **Dashboard**:
@@ -434,7 +438,7 @@ The list on the dashboard's second tab with one line for each thing Monot did: a
 _Avoid_: log view, activity stream, event list, tail
 
 **Health check**:
-One entry on the Overview tab that says whether one part of Monot needs a look: fine, or a warning with the one fact behind it. The dashboard has three, for errors, extraction and updates. A warning clears by itself when its cause passes.
+One entry on the Overview tab that says whether one part of Monot needs a look: fine, or a warning with the one fact behind it. The dashboard has three, for errors, extraction and updates. The extraction check covers the workers of both coding agents. A warning clears by itself when its cause passes.
 _Avoid_: alert, alarm, status, monitor
 
 ### Updating
@@ -443,20 +447,24 @@ _Avoid_: alert, alarm, status, monitor
 The product: the binary and the plugin together.
 _Avoid_: OpenRecall (the name before version 0.15.0)
 
+**Coding agent**:
+The program that a session runs in: Claude Code or Codex.
+_Avoid_: host, client, harness, platform, agent alone (that can mean a subagent)
+
 **Binary**:
 The one program that does all of Monot's work. The hooks, the MCP server and the update check all run it.
 _Avoid_: CLI, executable, tool
 
 **Plugin**:
-The Claude Code configuration that points a session's hooks and its MCP server at the binary. It holds no logic.
+The configuration that points a session's hooks and its MCP server at the binary. Claude Code and Codex each have their own plugin, and neither holds logic.
 _Avoid_: extension, integration, hooks (those are one part of it)
 
 **Release**:
-One published version of Monot: a binary and the plugin that belongs to it. The update check installs nothing else.
+One published version of Monot: a binary and the Claude Code plugin that belongs to it. The update check installs nothing else.
 _Avoid_: build, deploy, drop, tag
 
 **Version**:
-The one number that a release carries. The binary and the plugin of a release hold the same version, and each release has a higher version than every release before it.
+The one number that a release carries. The binary and the Claude Code plugin of a release hold the same version, and each release has a higher version than every release before it. The Codex plugin has no version.
 _Avoid_: build number, plugin version, binary version
 
 **Release binary**:
@@ -468,7 +476,7 @@ A binary that somebody built from source, outside the release workflow. It never
 _Avoid_: dev build, local build, debug build
 
 **Install command**:
-The one line that a user runs to put the newest release binary on a Mac. It serves a first install, a repair by hand, and the move from a source build to a release binary.
+The one line that a user runs to put the newest release binary on a machine with macOS on Apple silicon or Linux. It serves a first install, a repair by hand, and the move from a source build to a release binary.
 _Avoid_: installer, setup script, bootstrap, first install's command
 
 **Update check**:
@@ -480,11 +488,11 @@ The first step of the update check: it finds a newer release, downloads its bina
 _Avoid_: self-update, download step
 
 **Plugin step**:
-The second step of the update check: it asks Claude Code to update the plugin when the plugin is older than the binary.
+The second step of the update check: it asks Claude Code to update its plugin when that plugin is older than the binary. Codex updates its own plugin, so a Codex session has no plugin step.
 _Avoid_: plugin sync, marketplace update
 
 **Off switch**:
-The user's setting that stops the whole update check, the binary step and the plugin step. It does not reach Claude Code's own plugin auto-update.
+The user's setting that stops the whole update check, the binary step and the plugin step. It does not reach the plugin updates that a coding agent makes itself.
 _Avoid_: opt-out, kill switch, disable flag
 
 **Attempt**:
@@ -496,7 +504,7 @@ Putting a downloaded binary in the place of the installed one in one atomic move
 _Avoid_: overwrite, install, replace in place
 
 **Mixed session**:
-A session that was open during a swap. Its hooks run the new binary, and its MCP server and its plugin stay old until Claude Code restarts.
+A session that was open during a swap. Its hooks run the new binary, and its MCP server and its plugin stay old until the coding agent restarts.
 _Avoid_: stale session, half-updated session
 
 **Add-only rule**:
@@ -504,8 +512,12 @@ The rule that a release only adds to what old and new code share: commands, MCP 
 _Avoid_: backward compatibility, migration, breaking change policy
 
 **Version warning**:
-The line that a session shows at its start when its plugin and the binary have different versions and the user may need to act. It names the command to run.
+The line that a Claude Code session shows at its start when its plugin and the binary have different versions and the user may need to act. It names the command to run.
 _Avoid_: mismatch error, version mismatch, update prompt
+
+**Hook approval**:
+The user's consent in Codex that lets the hooks of the Codex plugin run. It covers every file of that plugin, so a change to one file ends it.
+_Avoid_: trust, hook review, permission
 
 **Smoke test**:
 The check that a downloaded binary starts and reports the version of its release, before the swap. A source build does not pass it. It guards against a binary that could never update again, which no later release could repair.

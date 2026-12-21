@@ -1,0 +1,22 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/vat-follows-delivery-country"
+      ]
+    },
+    "p2": {
+      "useful": []
+    },
+    "p3": {
+      "useful": [
+        "quillcart/round-lines-half-even"
+      ]
+    },
+    "p4": {
+      "useful": [
+        "global/commit-message-style"
+      ]
+    }
+  }
+}

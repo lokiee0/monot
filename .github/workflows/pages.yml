@@ -1,32 +1,65 @@
-# A push to main that changes website/ deploys it to GitHub Pages.
+# A push to main, a daily run or a manual run fills in the version, the published eval numbers and, when SHOW_STARS is true, the star count and deploys website/ to GitHub Pages; a pull request only checks the fill.
 name: pages
 
 on:
   push:
     branches: [main]
-    paths: [website/**]
+    paths: [website/**, Cargo.toml, eval/public/result.json]
+  schedule:
+    - cron: '23 3 * * *'
+  pull_request:
+    paths: [website/**, .github/scripts/**, .github/workflows/pages.yml, eval/public/result.json]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+
+env:
+  SHOW_STARS: 'false'
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pages-check-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Self-check the fill script
+        run: sh .github/scripts/fill-site.test.sh
+      - name: Fill in the star count, the version and the eval numbers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          stars=
+          if [ "$SHOW_STARS" != true ]; then
+            echo "The star count is off."
+          elif stars=$(gh api "repos/$GITHUB_REPOSITORY" --jq .stargazers_count 2>&1); then
+            case $stars in ''|*[!0-9]*) echo "::warning::GitHub returned no star count: $stars"; stars= ;; esac
+          else
+            echo "::warning::Could not read the star count: $(printf %s "$stars" | tr '\n' ' ')"
+            stars=
+          fi
+          sh .github/scripts/fill-site.sh website "$stars" "$version" eval/public/result.json
+      - if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v6.0.0
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: website
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/configure-pages@v6.0.0
-      - uses: actions/upload-pages-artifact@v5.0.0
-        with:
-          path: website
       - id: deploy
         uses: actions/deploy-pages@v5.0.1

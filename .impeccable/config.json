@@ -38,6 +38,24 @@
         ],
         "createdAt": "2026-12-14T19:07:51.724Z",
         "reason": "False alarm, same as the entry above: the .table wrapper has no padding, but each th and td inside it has 10px 14px, so the text sits inside the border (checked in a screenshot at 1440 px)."
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "website/docs/claude-code-memory-comparison.html"
+        ],
+        "createdAt": "2026-12-19T09:54:09.914Z",
+        "reason": "False alarm, same as docs/index.html: the .table wrapper has no padding, but each th and td has 10px 9px (checked in a screenshot at 1366 px)"
+      },
+      {
+        "rule": "extreme-negative-tracking",
+        "value": "*",
+        "files": [
+          "website/docs/claude-code-memory-comparison.html"
+        ],
+        "createdAt": "2026-12-19T09:54:10.043Z",
+        "reason": "False alarm, same as website/index.html: the detector reads the heading at 15px; in a browser it is a display size"
       }
     ]
   }

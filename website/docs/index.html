@@ -4,28 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Introduction · Monot docs</title>
-<meta name="description" content="Monot keeps a handoff record for each task. This page shows what Claude sees when a new session continues a task.">
+<meta name="description" content="Monot keeps a handoff record for each task. This page shows what the assistant sees when a new session continues a task.">
 <link rel="canonical" href="https://monot.dev/docs/index.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Monot">
 <meta property="og:title" content="Introduction · Monot docs">
-<meta property="og:description" content="Monot keeps a handoff record for each task. This page shows what Claude sees when a new session continues a task.">
+<meta property="og:description" content="Monot keeps a handoff record for each task. This page shows what the assistant sees when a new session continues a task.">
 <meta property="og:url" content="https://monot.dev/docs/index.html">
 <meta property="og:image" content="https://monot.dev/assets/og/docs-index.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The Monot docs page Introduction: What Claude sees when a new session continues a task.">
+<meta property="og:image:alt" content="The Monot docs page Introduction: What the assistant sees when a new session continues a task.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Introduction · Monot docs">
-<meta name="twitter:description" content="Monot keeps a handoff record for each task. This page shows what Claude sees when a new session continues a task.">
+<meta name="twitter:description" content="Monot keeps a handoff record for each task. This page shows what the assistant sees when a new session continues a task.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-index.png">
-<meta name="theme-color" content="#1f1e1c">
-<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#FBFEE9">
+<link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300..700&amp;family=PT+Mono&amp;display=swap">
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Monot","item":"https://monot.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://monot.dev/docs/index.html"}]}
+</script>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-XY8P7ZVPV5"></script>
 <script>
   window.dataLayer = window.dataLayer || [];
@@ -34,31 +37,28 @@
   gtag('config', 'G-XY8P7ZVPV5');
 </script>
 </head>
-<body class="docs">
-<a class="skip" href="#main">skip to content</a>
-<header class="nav"><div class="wrap">
-  <a class="brand" href="../index.html"><img src="../assets/monot-symbol.svg" alt="" width="26" height="26">monot</a>
-  <span class="nav-cc">for <span class="cc-badge"><img src="../assets/claude-code-logo.svg" alt="Claude Code" width="80" height="11"></span></span>
-  <nav class="nav-links" aria-label="main">
-    <a href="../docs/index.html" aria-current="page">docs</a>
-    <a href="../index.html#how">how it works</a>
-    <a class="nav-sponsor" href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
-    <a href="https://github.com/rajnandan1/monot">github ↗<span class="stars" data-stars></span></a>
-  </nav>
-  <a class="btn btn-cta" href="../docs/install.html">install</a>
-</div></header>
-<div class="docs-grid">
-  <nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html" aria-current="page">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav wrap">
+  <div class="nav-bar">
+    <a class="brand" href="../index.html"><img src="../assets/favicon.svg?v=2" alt="" width="28" height="28">monot</a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a></nav>
+    <details class="nav-menu"><summary>Menu</summary><nav aria-label="Mobile"><a href="../index.html#demo">Demo</a><a href="../index.html#selective">Recall</a><a href="../index.html#privacy">Privacy</a><a href="../index.html#evals">Benchmarks</a><a href="index.html" aria-current="true">Docs</a><a href="https://github.com/rajnandan1/monot">GitHub</a></nav></details>
+  </div>
+  <a class="nav-cell nav-git" href="https://github.com/rajnandan1/monot">GitHub<span class="stars" data-stars></span></a>
+  <a class="nav-cell nav-install" href="install.html">Install</a>
+</header>
+<div class="wrap docs-grid">
+  <nav class="side" aria-label="Docs"><div class="side-group"><p>Start</p><a href="index.html" aria-current="page">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav>
   <main class="doc" id="main">
-    <details class="side-mobile"><summary>docs menu · introduction</summary><nav class="side" aria-label="docs"><div class="side-group"><p># start</p><a href="index.html" aria-current="page">introduction</a><a href="install.html">install</a><a href="dashboard.html">dashboard</a></div><div class="side-group"><p># how it works</p><a href="handoff-records.html">handoff records</a><a href="recall.html">recalled memories</a><a href="mcp-tools.html">mcp tools</a><a href="extraction-and-picks.html">extraction and picks</a></div><div class="side-group"><p># configure</p><a href="configuration.html">configuration</a></div><div class="side-group"><p># more</p><a href="reference.html">reference</a></div></nav></details>
+    <details class="side-mobile"><summary>Docs menu: Introduction</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html" aria-current="page">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
     <article>
-      <p class="eyebrow"># start</p>
       <h1 id="monot">Introduction</h1>
-      <p class="doc-lede">Monot gives a new Claude Code session the state that the last session on the same task left.</p>
+      <p class="doc-lede">Monot gives a new Claude Code or Codex session the state that the last session on the same task left.</p>
 <p>A task is one branch of one repo. Without Monot, a new session starts blank, and you type the ticket, the PR and the commands again.</p>
-<h2 id="what-claude-sees">What Claude sees</h2>
-<p>Yesterday a session worked on ticket ABC-12, on branch <code>abc-12-empty-rows</code>. Today you open a new session and type <code class="long">pick up ABC-12, the Windows job still times out</code>. Before Claude reads it, Monot adds:</p>
-<div class="code" data-copy-root><div class="code-bar"><span>[ text ]</span><button class="copy" type="button" aria-label="copy this code"><span class="copy-a">copy</span><span class="copy-b" aria-hidden="true">copied</span></button></div><pre><code>Handoff record for branch abc-12-empty-rows, last written 2026-09-30T17:42:08Z by an earlier session on this task (github.com/acme/exporter/handoffs/abc-12-empty-rows). It reflects what was true then; check the working tree before acting on it.
+<h2 id="what-claude-sees">What the assistant sees</h2>
+<p>Yesterday a session worked on ticket ABC-12, on branch <code>abc-12-empty-rows</code>. Today you open a new session and type <code>pick up ABC-12, the Windows job still times out</code>. Before the assistant reads it, Monot adds (this example is from Claude Code):</p>
+<div class="code code-wrap code-monot" data-copy-root><div class="code-bar"><span>text</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>Handoff record for branch abc-12-empty-rows, last written 2026-09-30T17:42:08Z by an earlier session on this task (github.com/acme/exporter/handoffs/abc-12-empty-rows). It reflects what was true then; check the working tree before acting on it.
 
 ## Goal
 Fix ABC-12 so exports stop failing on empty rows
@@ -74,31 +74,39 @@ open the PR and wait for CI
 Opened #48. CI passes except the Windows job, which times out in `cargo test export`. Next: find out why Windows is slow.
 
 Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
-- gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test that runs longer than 60 s.</code></pre></div>
-<p>The first part is the <a href="handoff-records.html">handoff record</a> of the branch. The last line is one <a href="recall.html">recalled memory</a>. Claude starts with the PR, the failing command and a likely cause.</p>
+- gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test after 60 s, so the export test can time out on large files.</code></pre></div>
+<p>The first part is the <a href="handoff-records.html">handoff record</a> of the branch. The last line is one <a href="recall.html">recalled memory</a>. The assistant starts with the PR, the failing command and a likely cause. In Codex the tool is <code>mcp__monot__recall</code>.</p>
 <h2 id="how-it-works">How it works</h2>
-<p>Monot is a Claude Code plugin and one Rust binary, <code>monot</code>. It keeps memories and records as plain Markdown under <code>~/.monot/</code>.</p>
-<div class="table"><table><thead><tr><th>Part</th><th>What it does</th></tr></thead><tbody><tr><td><a href="handoff-records.html">Handoff records</a></td><td>One per branch: goal, identifiers, last ask, last answer.</td></tr><tr><td><a href="recall.html">Recalled memories</a></td><td>Up to 3 stored memories that match each prompt.</td></tr><tr><td><a href="mcp-tools.html">MCP tools</a></td><td>Claude reads, saves, deletes and flags memories.</td></tr><tr><td><a href="configuration.html#extraction">Extraction</a></td><td>A model writes memories after each session.</td></tr><tr><td><a href="configuration.html#picks">Picks</a></td><td>A model chooses one more memory for each prompt.</td></tr><tr><td><a href="recall.html#the-habit-list">Habit list</a></td><td>At session start, your preferences: the global ones first, then the repo's.</td></tr></tbody></table></div>
+<p>Monot is a plugin for Claude Code and Codex and one Rust binary, <code>monot</code>. It keeps memories and records as plain Markdown under <code>~/.monot/</code>.</p>
+<p>After you <a href="install.html">install it</a>, Codex runs Monot's hooks only once you <a href="install.html#codex-approval">approve them</a>.</p>
+<ol>
+<li><strong>You start a session</strong> (the <code>SessionStart</code> hook, a command that your coding agent runs at that moment). Monot lists your standing habits, and tells the assistant that earlier sessions of the repo can be searched with the <a href="mcp-tools.html"><code>history</code></a> tool.</li>
+<li><strong>You send a prompt</strong> (<code>UserPromptSubmit</code>). Monot searches its local index, adds up to 3 matching memories, and adds the branch's handoff record when the prompt shows which task it is on. This search is local. By default, a model also <a href="configuration.html#picks">picks one more memory</a> in the background, and the assistant does not wait for it.</li>
+<li><strong>The assistant finishes a turn</strong> (<code>Stop</code>). Monot updates the branch's handoff record in the background: tickets, PRs, paths, commands and the last answer. No model runs in this step.</li>
+<li><strong>The session ends</strong> (<code>SessionEnd</code>), or is quiet for 30 minutes. A background job asks a model, through the session's own program (<code>claude</code> or <code>codex</code>), for the facts worth keeping. It skips repeats and rewrites memories that the session showed to be out of date.</li>
+</ol>
+<div class="table"><table><thead><tr><th>Part</th><th>What it does</th></tr></thead><tbody><tr><td><a href="handoff-records.html">Handoff records</a></td><td>One per branch: goal, identifiers, last ask, last answer.</td></tr><tr><td><a href="recall.html">Recalled memories</a></td><td>Up to 3 stored memories that match each prompt.</td></tr><tr><td><a href="mcp-tools.html">MCP tools</a></td><td>The assistant reads, saves, deletes and flags memories.</td></tr><tr><td><a href="configuration.html#extraction">Extraction</a></td><td>A model writes memories after each session.</td></tr><tr><td><a href="configuration.html#picks">Picks</a></td><td>A model chooses one more memory for each prompt.</td></tr><tr><td><a href="recall.html#the-habit-list">Habit list</a></td><td>At session start, your preferences: the global ones first, then the repo's.</td></tr></tbody></table></div>
 <h2 id="what-leaves-your-machine">What leaves your machine</h2>
-<p>Three parts go online. Claude's answer never waits for any of them.</p>
-<div class="table"><table><thead><tr><th>What</th><th>Sends</th><th>To turn it off</th></tr></thead><tbody><tr><td><a href="configuration.html#extraction">Extraction</a></td><td>Each finished session and the memories most like its new facts, to Anthropic through your <code>claude</code> program.</td><td><code>extract = false</code></td></tr><tr><td><a href="configuration.html#picks">Picks</a></td><td>Your prompt, the session so far, memory descriptions and a named document, to Anthropic the same way.</td><td><code>pick = false</code></td></tr><tr><td><a href="install.html#update">Update check</a></td><td>A release build asks github.com for the latest release, at most once in 24 hours. It sends none of your text.</td><td><code>MONOT_UPDATE=0</code></td></tr></tbody></table></div>
-<p>The first two settings go in <code>~/.monot/extract.toml</code>, and <code>MONOT_UPDATE</code> in the <code>env</code> key of <code>~/.claude/settings.json</code>. Nothing else leaves your machine.</p>
+<p>Three parts go online. The assistant's answer never waits for any of them.</p>
+<div class="table"><table><thead><tr><th>What</th><th>Sends</th><th>To turn it off</th></tr></thead><tbody><tr><td><a href="configuration.html#extraction">Extraction</a></td><td>Each finished session and the memories most like its new facts, to Anthropic through your <code>claude</code> program, or to OpenAI through <code>codex</code> for a Codex session.</td><td><code>extract = false</code></td></tr><tr><td><a href="configuration.html#picks">Picks</a></td><td>Your prompt, the session so far, memory descriptions and a named document, to the same company the same way.</td><td><code>pick = false</code></td></tr><tr><td><a href="install.html#update">Update check</a></td><td>A release build asks github.com for the latest release, at most once in 24 hours. It sends none of your text.</td><td><code>update = false</code></td></tr></tbody></table></div>
+<p>All three settings go in <code>~/.monot/extract.toml</code>. <code>MONOT_UPDATE=0</code> still works in place of <code>update = false</code>. Nothing else leaves your machine. With Monot in both coding agents, <a href="privacy-and-tokens.html#two-coding-agents">what one learns can reach the other</a>.</p>
     </article>
-    <nav class="pager" aria-label="previous and next"><a class="next" href="install.html"><span>next →</span>Install</a></nav>
+    <nav class="pager" aria-label="previous and next"><a class="next" href="install.html"><span>Next</span>Install</a></nav>
   </main>
-  <aside class="toc" aria-label="on this page"><p>on this page</p><a href="#what-claude-sees">What Claude sees</a><a href="#how-it-works">How it works</a><a href="#what-leaves-your-machine">What leaves your machine</a></aside>
+  <aside class="toc" aria-label="On this page"><p>On this page</p><a href="#what-claude-sees">What the assistant sees</a><a href="#how-it-works">How it works</a><a href="#what-leaves-your-machine">What leaves your machine</a></aside>
 </div>
-<footer class="foot"><div class="wrap">
-  <div class="foot-name"><img src="../assets/monot-symbol.svg" alt="" width="22" height="22"><span>monot is Assamese for “remember”. MIT license.</span></div>
-  <nav aria-label="footer">
-    <a href="../docs/index.html">docs</a>
-    <a href="../docs/install.html">install</a>
-    <a href="../docs/reference.html">reference</a>
-    <a href="https://github.com/rajnandan1/monot">github</a>
-    <a href="https://github.com/rajnandan1/monot/releases">releases</a>
-    <a href="https://github.com/sponsors/rajnandan1">sponsor <span aria-hidden="true">♥︎</span></a>
-  </nav>
-  <p class="foot-tm">Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+<footer class="on-ink foot"><div class="wrap">
+  <div class="foot-top">
+    <div>
+      <p class="foot-word"><img src="../assets/favicon.svg?v=2" alt="" width="40" height="40"><span lang="as">মনত</span></p>
+      <p>Monot is Assamese for “in mind”, as in <em>monot rakha</em>, to keep in mind.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="index.html">Docs</a><a href="install.html">Install</a><a href="faq.html">FAQ</a><a href="reference.html">Reference</a>
+      <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
+    </nav>
+  </div>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

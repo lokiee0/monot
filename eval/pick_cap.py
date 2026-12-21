@@ -30,7 +30,6 @@ import harness
 
 ORHOME = os.path.dirname(harness.EVAL)
 OUT = os.path.join(harness.EVAL, "pick-cap")
-LOG = os.path.join(ORHOME, "log", "monot.jsonl")
 BINARY = shutil.which("monot") or os.path.expanduser("~/.local/bin/monot")
 DAY_MS = 86400 * 1000
 CAPS = (15, 20, 30, None)
@@ -306,7 +305,7 @@ def main(argv):
     cmd = argv[0] if argv else ""
     tag = opt(argv, "--set", "")
     name = lambda base: base + ("-" + tag if tag else "") + ".jsonl"
-    events = harness.read(LOG)
+    events = harness.live_log(ORHOME)[0]
     now_ms = int(time.time() * 1000)
     if cmd == "counts":
         result = {str(d): counts(events, now_ms, d) for d in (1, 14, 30)}
