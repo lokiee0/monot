@@ -174,7 +174,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     }
     let picked = index::line(c, index::MAX_CHARS - index::FRAME.chars().count() - 1);
     line["identifiers"] = json!(index::identifiers(c, &picked));
-    let text = format!("{}\n{picked}", index::FRAME);
+    let text = format!("{}\n{picked}", crate::said(index::FRAME));
     Ok(Some(json!({"address": c.address, "text": text})))
 }
 

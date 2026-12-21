@@ -18,10 +18,11 @@ use record::Record;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -30,6 +31,42 @@ const INSTALL: &str =
     "curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh";
 /// A prompt this long is pasted material: in the replay it named the branch's record in 1 right and 5 wrong pushes (issue 9).
 const PASTED_CHARS: usize = 2000;
+
+/// The lines that take `--codex` at the end: the six hooks and the MCP server of the Codex plugin, and the Codex worker.
+const CODEX_LINES: [&[&str]; 8] = [
+    &["handoff"],
+    &["habits"],
+    &["recall"],
+    &["deliver"],
+    &["capture"],
+    &["extract"],
+    &["mcp"],
+    &["extract", "--job"],
+];
+
+/// How a process knows that it serves a Codex session: `--codex` on its line, or `coding_agent` in a job's input.
+#[derive(PartialEq)]
+enum Codex {
+    Hook,
+    Job,
+}
+
+static CODEX: OnceLock<Codex> = OnceLock::new();
+
+pub(crate) fn codex() -> bool {
+    CODEX.get().is_some()
+}
+
+/// One of Monot's own fixed texts in the words of the session's coding agent. Never a memory, a record or a transcript.
+pub(crate) fn said(text: &str) -> String {
+    if !codex() {
+        return text.to_string();
+    }
+    text.replace("mcp__plugin_monot_monot__", "mcp__monot__")
+        .replace("Claude Code", "Codex")
+        .replace("Claude", "Codex")
+        .replace("CLAUDE.md", "AGENTS.md")
+}
 
 /// Every path exits 0: exit 2 on UserPromptSubmit would erase the user's prompt (ticket 18).
 fn main() {
@@ -40,7 +77,17 @@ fn main() {
 }
 
 fn run(args: &[String], started: u128) {
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some((&"--codex", line)) = args.split_last()
+        && CODEX_LINES.contains(&line)
+    {
+        let _ = CODEX.set(if line.ends_with(&["--job"]) {
+            Codex::Job
+        } else {
+            Codex::Hook
+        });
+        args.pop();
+    }
     if args == ["version"] {
         println!("{}", update::version());
         return;
@@ -61,11 +108,18 @@ fn run(args: &[String], started: u128) {
         }
         return;
     }
+    if CODEX.get() == Some(&Codex::Hook) {
+        return codex_hook(&args, started);
+    }
     if session_skipped() {
         return;
     }
     let result = match args.as_slice() {
-        ["handoff"] => handoff(),
+        ["handoff"] => handoff().map(|out| {
+            if out != json!({}) {
+                println!("{out}");
+            }
+        }),
         ["habits"] => habits(),
         ["recall"] => recall(started),
         ["capture"] => capture_hook(),
@@ -128,30 +182,251 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
     })
 }
 
-/// Ticket 15: an opted-out, headless or scratchpad session writes nothing anywhere.
+/// Ticket 15: an opted-out, headless or scratchpad session writes nothing anywhere. The last two rules read Claude
+/// Code's variables, so they do not apply in Codex.
 fn session_skipped() -> bool {
     let var = |k| std::env::var(k).unwrap_or_default();
     let project = var("CLAUDE_PROJECT_DIR");
-    var("MONOT") == "0"
-        || var("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
-        || ["/private/tmp/claude-", "/tmp/claude-"]
-            .iter()
-            .any(|p| project.starts_with(p))
+    monot_off()
+        || !codex()
+            && (var("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
+                || ["/private/tmp/claude-", "/tmp/claude-"]
+                    .iter()
+                    .any(|p| project.starts_with(p)))
 }
 
-/// SessionStart: each step runs even when one before it fails, and each failure is logged.
-fn handoff() -> Result<()> {
+fn monot_off() -> bool {
+    std::env::var("MONOT").as_deref() == Ok("0")
+}
+
+/// A Codex hook does nothing in a session that the first line of its transcript skips (spec section 6), except that
+/// the session start hook always prints one JSON object.
+fn codex_hook(args: &[&str], started: u128) {
+    if args == ["handoff"] {
+        let out = std::panic::catch_unwind(codex_handoff)
+            .unwrap_or_else(|panic| Err(format!("panic: {}", panic_text(&panic)).into()))
+            .unwrap_or_else(|e| {
+                log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
+                json!({})
+            });
+        println!("{out}");
+        return;
+    }
+    let result = codex_skipped().and_then(|skipped| match (skipped, args) {
+        (true, _) => Ok(()),
+        (_, ["habits"]) => habits(),
+        (_, ["recall"]) => recall(started),
+        (_, ["capture"]) => capture_hook(),
+        (_, ["extract"]) => extract_hook(),
+        (_, ["deliver"]) => pick::deliver(started),
+        _ => Ok(()),
+    });
+    if let Err(e) = result {
+        log(json!({"event": "error", "cmd": args.join(" "), "error": e.to_string()}));
+    }
+}
+
+fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
+fn codex_skipped() -> Result<bool> {
+    if monot_off() {
+        return Ok(true);
+    }
+    Ok(codex::skip(first_line(&read_input()?, true).as_ref()).is_some())
+}
+
+/// The first line of the session's transcript. A path whose first line cannot be read writes a log line when `tell`.
+fn first_line(input: &Value, tell: bool) -> Option<codex::Meta> {
+    let path = input["transcript_path"]
+        .as_str()
+        .filter(|p| !p.is_empty())?;
+    let mut line = vec![];
+    let read =
+        fs::File::open(path).and_then(|f| std::io::BufReader::new(f).read_until(b'\n', &mut line));
+    let meta = read.ok().and_then(|_| codex::meta(&line));
+    if meta.is_none() && tell {
+        log(
+            json!({"event": "skipped", "session": input["session_id"], "reason": "unreadable first line"}),
+        );
+    }
+    meta
+}
+
+/// The order of spec section 6: a skipped session prints {}, also with MONOT=0; then the MONOT=0 line; then the version
+/// line; otherwise the session starts.
+fn codex_handoff() -> Result<Value> {
+    let input = read_input()?;
+    let off = monot_off();
+    let meta = first_line(&input, !off);
+    let skip = codex::skip(meta.as_ref());
+    let line = match (&skip, &meta) {
+        (Some(codex::Skip::TooOld) | None, Some(meta)) if off => {
+            if meta.source == "vscode" && meta.originator == "codex-tui" {
+                "Monot is off in every session of Codex's background server, because the server was started with \
+                 MONOT=0. To turn Monot on again, run: codex app-server daemon stop. That also ends the Codex sessions \
+                 that are running."
+            } else {
+                "Monot is off in this session, because Codex was started with MONOT=0."
+            }
+        }
+        (Some(codex::Skip::TooOld), _) => {
+            "Monot needs Codex 0.157.0 or later. Update Codex to turn it on."
+        }
+        (None, _) => return codex_start(),
+        _ => return Ok(json!({})),
+    };
+    Ok(json!({"systemMessage": line}))
+}
+
+fn codex_start() -> Result<Value> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("MONOT_PANIC").is_some() {
+        panic!("MONOT_PANIC is set");
+    }
+    handoff()
+}
+
+/// SessionStart: each step runs even when one before it fails, and each failure is logged. The first-session notice
+/// of Codex comes after the default settings, which decide whether extraction or picks are on.
+fn handoff() -> Result<Value> {
+    let shown = start_session();
     let steps = [
-        start_session(),
         extract::default_settings(&home()).map_err(Into::into),
+        codex_path(),
         detach(&["extract", "--job"], Stdio::null()).map(drop),
         detach(&["update", "--job"], Stdio::null()).map(drop),
         detach(&["stats", "--job"], Stdio::null()).map(drop),
     ];
-    for e in steps.into_iter().filter_map(Result::err) {
+    let mut out = json!({});
+    let notice = match shown {
+        Ok(shown) => {
+            out = shown;
+            codex_notice()
+        }
+        Err(e) => Err(e),
+    };
+    for e in steps
+        .into_iter()
+        .chain([notice.as_ref().map(drop).map_err(|e| e.to_string().into())])
+        .filter_map(Result::err)
+    {
         log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
     }
+    if let Ok(Some(notice)) = notice {
+        let due = out["systemMessage"]
+            .as_str()
+            .map_or(notice.clone(), |d| format!("{d}\n{notice}"));
+        out["systemMessage"] = json!(due);
+    }
+    Ok(out)
+}
+
+/// The Codex session start hook keeps the path of `codex` for `monot doctor`, rewritten only when it changed.
+fn codex_path() -> Result<()> {
+    let Some(program) = codex().then(codex_program).flatten() else {
+        return Ok(());
+    };
+    let file = home().join("codex-path");
+    let line = format!("{}\n", program.to_string_lossy());
+    if fs::read_to_string(&file).ok().as_deref() != Some(line.as_str()) {
+        write_atomic(&file, &line)?;
+    }
     Ok(())
+}
+
+/// Once for each home, in the first Codex session while extraction or picks are on (spec section 7).
+fn codex_notice() -> Result<Option<String>> {
+    if !codex() {
+        return Ok(None);
+    }
+    let marker = home().join("codex-notice");
+    let on = extract::Settings::load(&home()).is_ok_and(|s| s.extract || s.pick);
+    if !on || marker.exists() {
+        return Ok(None);
+    }
+    write_atomic(&marker, "")?;
+    let settings = match std::env::var_os("MONOT_HOME") {
+        Some(h) if !h.is_empty() => home().join("extract.toml").display().to_string(),
+        _ => "~/.monot/extract.toml".to_string(),
+    };
+    Ok(Some(format!(
+        "Monot stores memories after your sessions and picks fitting ones while you work. For both it makes background \
+         calls through your own codex login. They count toward your plan's limits, or are billed with an API key. To \
+         turn them off, set `extract = false` and `pick = false` in {settings}."
+    )))
+}
+
+/// While Monot cannot read Codex's session files: `codex-unread` holds the version of that Codex.
+fn codex_unread() -> Option<String> {
+    let version = fs::read_to_string(home().join("codex-unread")).ok()?;
+    Some(format!(
+        "Monot cannot read the session files of Codex {}, so it stores nothing new from your Codex sessions. What it \
+         stored before still works. An update of Monot will fix this.",
+        version.trim()
+    ))
+}
+
+/// The `codex` that runs this session: `MONOT_CODEX`, else, in a hook, the first parent process called `codex`.
+fn codex_program() -> Option<std::ffi::OsString> {
+    static PROGRAM: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
+    PROGRAM
+        .get_or_init(|| {
+            std::env::var_os("MONOT_CODEX")
+                .filter(|p| !p.is_empty())
+                .or_else(|| {
+                    (CODEX.get() == Some(&Codex::Hook))
+                        .then(parent_codex)
+                        .flatten()
+                        .map(Into::into)
+                })
+        })
+        .clone()
+}
+
+fn parent_codex() -> Option<PathBuf> {
+    let mut pid = std::os::unix::process::parent_id();
+    while pid > 1 {
+        let (parent, path) = process(pid)?;
+        if path.file_name().is_some_and(|n| n == "codex") {
+            return Some(path);
+        }
+        pid = parent;
+    }
+    None
+}
+
+/// A process's parent and the path of its program. Linux's `ps` prints only a short name.
+#[cfg(target_os = "linux")]
+fn process(pid: u32) -> Option<(u32, PathBuf)> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let parent = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some((
+        parent,
+        fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default(),
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process(pid: u32) -> Option<(u32, PathBuf)> {
+    let out = Command::new("/bin/ps")
+        .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&out.stdout);
+    let (parent, path) = line.trim().split_once(' ')?;
+    Some((parent.parse().ok()?, PathBuf::from(path.trim())))
 }
 
 /// Stays under Claude Code's 10,000-character hook cap.
@@ -189,13 +464,21 @@ fn habits() -> Result<()> {
     let lines: Vec<String> = list.iter().map(|c| format!("- {}: {}", c.address, c.description)).collect();
     let text_of = |shown: usize| {
         let head = format!(
-            "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
-             For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.\n{}",
+            "{}\n{}",
+            said(&format!(
+                "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
+                 For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first."
+            )),
             lines[..shown].join("\n")
         );
         match lines.len() - shown {
             0 => head,
-            left => format!("{head}\n{left} more habits did not fit, the ones changed longest ago in their group. To look for one, call mcp__plugin_monot_monot__recall with words of the task as `query`."),
+            left => format!(
+                "{head}\n{}",
+                said(&format!(
+                    "{left} more habits did not fit, the ones changed longest ago in their group. To look for one, call mcp__plugin_monot_monot__recall with words of the task as `query`."
+                ))
+            ),
         }
     };
     let mut shown = lines.len();
@@ -213,18 +496,26 @@ fn habits() -> Result<()> {
     Ok(())
 }
 
-/// Show what is due, the history line and the hot cache, in one JSON object.
-fn start_session() -> Result<()> {
+/// What is due, the history line and the hot cache, in one JSON object. Codex has no plugin version to warn about.
+fn start_session() -> Result<Value> {
     let input = read_input()?;
     let sid = session_id(&input)?;
     let due: Vec<String> = update::take_message()
         .into_iter()
-        .chain(update::version_mismatch())
+        .chain(if codex() {
+            codex_unread()
+        } else {
+            update::version_mismatch()
+        })
         .collect();
     let hot = begin(&input, &sid);
+    if let Err(e) = &hot {
+        log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
+    }
     let in_repo = git::Repo::find(input["cwd"].as_str().unwrap_or("")).is_some();
+    let history = said(index::HISTORY_LINE);
     let context: Vec<&str> = in_repo
-        .then_some(index::HISTORY_LINE)
+        .then_some(history.as_str())
         .into_iter()
         .chain(hot.as_ref().ok().and_then(Option::as_deref))
         .collect();
@@ -235,10 +526,7 @@ fn start_session() -> Result<()> {
     if !context.is_empty() {
         out["hookSpecificOutput"] = json!({"hookEventName": "SessionStart", "additionalContext": context.join("\n\n")});
     }
-    if out != json!({}) {
-        println!("{out}");
-    }
-    hot.map(drop)
+    Ok(out)
 }
 
 /// Record where the session starts, add the hot cache on startup, clear and compact, retire idle records.
@@ -296,7 +584,11 @@ fn hot(repo: Option<&git::Repo>, sid: &str, s: &mut Value) -> Result<Option<Stri
                    "identifiers": index::identifiers(c, line)}));
     }
     let block: Vec<&str> = lines.iter().map(|(_, l)| l.as_str()).collect();
-    Ok(Some(format!("{}\n{}", index::HOT_FRAME, block.join("\n"))))
+    Ok(Some(format!(
+        "{}\n{}",
+        said(index::HOT_FRAME),
+        block.join("\n")
+    )))
 }
 
 /// Ticket 08: a record idle for 7 days retires; session and status files that old are deleted.
@@ -473,7 +765,7 @@ fn recall(started: u128) -> Result<()> {
             Ok((lines, detail)) => {
                 if !lines.is_empty() {
                     let block: Vec<&str> = lines.iter().map(|(_, l)| l.as_str()).collect();
-                    let lines = format!("{}\n{}", index::FRAME, block.join("\n"));
+                    let lines = format!("{}\n{}", said(index::FRAME), block.join("\n"));
                     gate_chars = lines.chars().count();
                     context.push(lines);
                 }
@@ -755,15 +1047,29 @@ fn extract_hook() -> Result<()> {
     Ok(())
 }
 
-/// A child in its own process group with null output, started through the binary's own path (ticket 18).
+/// A child in its own process group with null output, started through the binary's own path (ticket 18). For a Codex
+/// session it gets no `CLAUDE_*` variable and gets `MONOT_CODEX`, and the worker it starts is the Codex worker.
 fn detach(args: &[&str], stdin: Stdio) -> Result<std::process::Child> {
-    Ok(Command::new(exe()?)
-        .args(args)
+    let mut cmd = Command::new(exe()?);
+    cmd.args(args)
         .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?)
+        .process_group(0);
+    if codex() {
+        if args == ["extract", "--job"] {
+            cmd.arg("--codex");
+        }
+        for (key, _) in
+            std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("CLAUDE_"))
+        {
+            cmd.env_remove(key);
+        }
+        if let Some(program) = codex_program() {
+            cmd.env("MONOT_CODEX", program);
+        }
+    }
+    Ok(cmd.spawn()?)
 }
 
 /// The detached writer: settle bookkeeping for the session, then the turn into its task's record. The secret scan compiles
@@ -965,10 +1271,23 @@ fn user_home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
+/// The hook's input, read once. A Codex hook adds `coding_agent`, so the jobs it pipes the input to learn it.
 fn read_input() -> Result<Value> {
+    static INPUT: OnceLock<Value> = OnceLock::new();
+    if let Some(input) = INPUT.get() {
+        return Ok(input.clone());
+    }
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text)?;
-    Ok(serde_json::from_str(&text)?)
+    let mut input: Value = serde_json::from_str(&text)?;
+    if codex() {
+        if let Some(fields) = input.as_object_mut() {
+            fields.insert("coding_agent".into(), json!("codex"));
+        }
+    } else if input["coding_agent"] == "codex" {
+        let _ = CODEX.set(Codex::Job);
+    }
+    Ok(INPUT.get_or_init(|| input).clone())
 }
 
 fn session_id(input: &Value) -> Result<String> {
@@ -1020,6 +1339,9 @@ fn status(sid: &str, line: &str) -> Result<()> {
 
 fn log(mut event: Value) {
     event["at"] = json!(now_ms());
+    if codex() {
+        event["coding_agent"] = json!("codex");
+    }
     let path = home().join("log").join("monot.jsonl");
     let _ = fs::create_dir_all(home().join("log"));
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
