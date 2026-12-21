@@ -1239,9 +1239,17 @@ fn write_record(
     let full = existing.is_none() || seen(s, &address);
     let waiting = s["waiting"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
     let now = record::iso_ms(now_ms());
-    let mut rec = match &existing {
-        Some(text) => {
-            let mut rec = Record::parse(text);
+    let old = existing.as_deref().map(Record::parse);
+    if repo.branch().as_deref() == Some(branch)
+        && !old
+            .as_ref()
+            .is_some_and(|r| r.writers.iter().any(|writer| writer == sid))
+        && merged(repo, branch, &mut s["merged"])
+    {
+        return Ok(());
+    }
+    let mut rec = match old {
+        Some(mut rec) => {
             if let Some(turns) = waiting {
                 rec.add_identifiers(turns, sid, &now);
             }
@@ -1254,12 +1262,6 @@ fn write_record(
             ..waiting.unwrap_or_default()
         },
     };
-    if repo.branch().as_deref() == Some(branch)
-        && !rec.writers.iter().any(|writer| writer == sid)
-        && merged(repo, branch, &mut s["merged"])
-    {
-        return Ok(());
-    }
     let clean = |text: &str, section: &str| {
         let (out, rules) = scanner.redact(text);
         for rule in rules {

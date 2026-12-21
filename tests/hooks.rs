@@ -466,38 +466,45 @@ fn a_session_can_finish_its_record_after_the_branch_is_merged() {
     );
 }
 
+fn run_git(w: &World, args: &[&str]) {
+    assert!(
+        Command::new("git")
+            .args(args)
+            .current_dir(&w.folder)
+            .status()
+            .unwrap()
+            .success(),
+        "git {args:?}"
+    );
+}
+
+fn commit(w: &World, file: &str) {
+    fs::write(w.folder.join(file), file).unwrap();
+    run_git(w, &["add", "."]);
+    run_git(w, &["commit", "-qm", file]);
+}
+
+/// A real repo on `feat/x`, which session E wrote a record for and `main` has since merged.
+fn merged_branch(w: &World) {
+    fs::remove_dir_all(w.folder.join(".git")).unwrap();
+    run_git(w, &["init", "-q", "-b", "main"]);
+    run_git(w, &["config", "user.name", "Test"]);
+    run_git(w, &["config", "user.email", "test@example.invalid"]);
+    run_git(w, &["remote", "add", "origin", "git@github.com:someone/app.git"]);
+    commit(w, "base");
+    run_git(w, &["checkout", "-qb", "feat/x"]);
+    commit(w, "task");
+    start(w, "E");
+    turn(w, "E", "Finish ABC-90", "Done.");
+    run_git(w, &["checkout", "-q", "main"]);
+    run_git(w, &["merge", "--no-ff", "-qm", "merged", "feat/x"]);
+    run_git(w, &["checkout", "-q", "feat/x"]);
+}
+
 #[test]
 fn a_merged_branch_is_checked_once_until_its_head_moves() {
     let w = World::new("merged-cached");
-    fs::remove_dir_all(w.folder.join(".git")).unwrap();
-    let git = |args: &[&str]| {
-        assert!(
-            Command::new("git")
-                .args(args)
-                .current_dir(&w.folder)
-                .status()
-                .unwrap()
-                .success(),
-            "git {args:?}"
-        );
-    };
-    let commit = |file: &str| {
-        fs::write(w.folder.join(file), file).unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", file]);
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["config", "user.name", "Test"]);
-    git(&["config", "user.email", "test@example.invalid"]);
-    git(&["remote", "add", "origin", "git@github.com:someone/app.git"]);
-    commit("base");
-    git(&["checkout", "-qb", "feat/x"]);
-    commit("task");
-    start(&w, "E");
-    turn(&w, "E", "Finish ABC-12", "Done.");
-    git(&["checkout", "-q", "main"]);
-    git(&["merge", "--no-ff", "-qm", "merged", "feat/x"]);
-    git(&["checkout", "-q", "feat/x"]);
+    merged_branch(&w);
 
     let (counted, calls) = counted_git(&w);
     let checks = || {
@@ -519,12 +526,27 @@ fn a_merged_branch_is_checked_once_until_its_head_moves() {
     turn(&counted, "S", "Keep going", "Still working on it.");
     assert_eq!(checks(), 1, "one merged check for the session");
 
-    commit("more");
+    commit(&w, "more");
     assert!(
         counted.pushed("S", "continue unrelated work").is_some(),
         "a new commit makes the branch live again"
     );
     assert_eq!(checks(), 2);
+}
+
+#[test]
+fn waiting_turns_leave_a_merged_branchs_record_alone() {
+    let w = World::new("merged-waiting");
+    merged_branch(&w);
+    let before = w.record("feat--x").unwrap();
+    run_git(&w, &["checkout", "-q", "--detach"]);
+    start(&w, "S");
+    turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
+    assert!(session_of(&w, "S").get("waiting").is_some());
+
+    run_git(&w, &["checkout", "-q", "feat/x"]);
+    turn(&w, "S", "go on", "Step 2 done.");
+    assert_eq!(w.record("feat--x").unwrap(), before);
 }
 
 fn start(w: &World, sid: &str) {
