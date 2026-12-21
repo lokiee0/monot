@@ -76,7 +76,7 @@ codex plugin marketplace add rajnandan1/monot
 codex plugin add monot@monot
 ```
 
-Then start `codex` and choose **Trust all and continue**, or **Review hooks** to read them first. Codex runs a plugin's hooks only after this step (hook approval). **Trust all and continue** also approves waiting hooks of other tools. Monot needs Codex 0.157.0 or later.
+Then start `codex` and choose **Trust all and continue**, or **Review hooks** to read them first. In the Codex desktop app, open **Settings > Coding > Hooks** and choose **Trust all**. Codex runs a plugin's hooks only after this step (hook approval). **Trust all and continue** also approves waiting hooks of other tools. Monot needs Codex 0.157.0 or later.
 
 ### Check the install
 

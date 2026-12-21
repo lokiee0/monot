@@ -452,7 +452,7 @@ claude plugin install monot@monot</code></pre><button class="copy" type="button"
         <div class="tabs" role="tablist" aria-label="Ways to install in Codex"><button class="tab" role="tab" id="tab-codex-sh" aria-controls="panel-codex-sh" aria-selected="true" type="button">Run in a terminal</button><button class="tab" role="tab" id="tab-codex-ask" aria-controls="panel-codex-ask" aria-selected="false" type="button">Paste into Codex</button></div>
         <div class="term-body" id="panel-codex-sh" role="tabpanel" aria-labelledby="tab-codex-sh" data-copy-root><pre><code>curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
 codex plugin marketplace add rajnandan1/monot
-codex plugin add monot@monot</code></pre><p>Then start <code>codex</code> and choose <strong>Trust all and continue</strong>, or <strong>Review hooks</strong> to read them first. Codex runs Monot's hooks, commands that it runs at set moments, only after this hook approval. <strong>Trust all and continue</strong> also approves waiting hooks of other tools.</p><button class="copy" type="button" aria-label="Copy the three install commands for Codex"><span>Copy</span></button></div>
+codex plugin add monot@monot</code></pre><p>Then start <code>codex</code> and choose <strong>Trust all and continue</strong>, or <strong>Review hooks</strong> to read them first. In the Codex desktop app, open <strong>Settings &gt; Coding &gt; Hooks</strong> and choose <strong>Trust all</strong>. Codex runs Monot's hooks, commands that it runs at set moments, only after this hook approval. <strong>Trust all and continue</strong> also approves waiting hooks of other tools.</p><button class="copy" type="button" aria-label="Copy the three install commands for Codex"><span>Copy</span></button></div>
         <div class="term-body" id="panel-codex-ask" data-later role="tabpanel" aria-labelledby="tab-codex-ask" data-copy-root><pre class="soft" tabindex="0"><code>Install Monot, the memory plugin for Codex, on this machine. Show me each command before you run it.
 
 1. Run `uname -sm`. Monot supports macOS on Apple silicon, which prints `Darwin arm64`, and Linux on x86_64 or arm64, which prints `Linux x86_64` or `Linux aarch64`. If it prints anything else, stop and tell me.
@@ -461,7 +461,7 @@ codex plugin add monot@monot</code></pre><p>Then start <code>codex</code> and ch
 4. Run `monot version`. It must print a version number.
 5. Run `codex plugin marketplace add rajnandan1/monot`.
 6. Run `codex plugin add monot@monot`.
-7. Tell me to start a new `codex` session and choose Trust all and continue, or Review hooks to read them first. Tell me that Trust all and continue also approves waiting hooks of other tools.
+7. Tell me to start a new `codex` session and choose Trust all and continue, or Review hooks to read them first; in the Codex desktop app, open Settings &gt; Coding &gt; Hooks and choose Trust all. Tell me that Trust all also approves waiting hooks of other tools.
 8. Ask me to run `monot doctor` in my own terminal, in a Git repository, because in your sandbox the hooks and login lines say `skip`. No line may start with `fail`, and each such line ends with the fix.</code></pre><button class="copy" type="button" aria-label="Copy the install prompt for Codex"><span>Copy</span></button></div>
       </div>
     </div>
