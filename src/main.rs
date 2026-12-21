@@ -889,7 +889,9 @@ fn write_record(
         return Ok(());
     }
     write_atomic(&path, &rec.render())?;
-    s.as_object_mut().map(|o| o.remove("waiting"));
+    if let Some(o) = s.as_object_mut() {
+        o.remove("waiting");
+    }
     if existing.is_none() {
         see(s, &address);
     }
