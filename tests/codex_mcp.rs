@@ -264,9 +264,17 @@ const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot i
 
 fn blocks(m: &mut Mcp, session: &str, name: &str, args: Value) -> Vec<String> {
     let meta = json!({"sessionId": session, "threadId": session});
-    let r = m.call("tools/call", json!({"name": name, "arguments": args, "_meta": meta}));
-    let content = r["result"]["content"].as_array().unwrap_or_else(|| panic!("{r}"));
-    content.iter().map(|c| c["text"].as_str().unwrap().to_string()).collect()
+    let r = m.call(
+        "tools/call",
+        json!({"name": name, "arguments": args, "_meta": meta}),
+    );
+    let content = r["result"]["content"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{r}"));
+    content
+        .iter()
+        .map(|c| c["text"].as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
@@ -293,8 +301,18 @@ fn a_session_in_which_a_hook_ran_has_no_approval_line() {
 #[test]
 fn a_session_that_the_hooks_skip_or_cannot_see_has_no_approval_line() {
     let w = World::new("skipped");
-    w.codex("script", json!({"source": "exec"}), &["Count the heron."], 0);
-    w.codex("side", json!({"source": "vscode", "thread_source": "user", "attached_thread": true}), &["Hi."], 0);
+    w.codex(
+        "script",
+        json!({"source": "exec"}),
+        &["Count the heron."],
+        0,
+    );
+    w.codex(
+        "side",
+        json!({"source": "vscode", "thread_source": "user", "attached_thread": true}),
+        &["Hi."],
+        0,
+    );
     w.codex("claude", json!({}), &["Count the heron."], 0);
     let mut m = Mcp::codex(&w);
     for session in ["script", "side", "no-transcript"] {
