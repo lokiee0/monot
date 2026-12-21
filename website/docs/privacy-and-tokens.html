@@ -76,17 +76,17 @@
           <tbody>
             <tr><td><strong>Extraction</strong></td><td>On</td><td>Condensed finished session (prompts, Claude text, one line per tool call — no tool output) + candidate memories for deduplication.</td><td>Anthropic via <code>claude -p</code></td><td><code>extract = false</code> in <code>~/.monot/extract.toml</code></td></tr>
             <tr><td><strong>Picks</strong></td><td>On</td><td>Prompt, condensed session turns, up to 50 memory names/descriptions (≤ 32 KB), and for ≤ 10-word prompts naming a local doc, up to 8,000 chars of that file.</td><td>Anthropic via <code>claude -p</code></td><td><code>pick = false</code> in <code>~/.monot/extract.toml</code></td></tr>
-            <tr><td><strong>Update check</strong></td><td>On (release builds only)</td><td>Request to check the latest GitHub release, at most once in 24 h. Sends no prompt, memory, or session text.</td><td>github.com</td><td><code>MONOT_UPDATE=0</code> in <code>~/.claude/settings.json</code> <code>env</code></td></tr>
+            <tr><td><strong>Update check</strong></td><td>On (release builds only)</td><td>Request to check the latest GitHub release, at most once in 24 h. Sends no prompt, memory, or session text.</td><td>github.com</td><td><code>update = false</code> in <code>~/.monot/extract.toml</code> (<code>MONOT_UPDATE=0</code> still works)</td></tr>
           </tbody>
         </table>
       </div>
 
       <h2 id="local-only">Running completely offline / local-only</h2>
       <p>To keep every byte local with zero extra model calls, put this in <code>~/.monot/extract.toml</code>:</p>
-      <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy offline extract.toml settings"><span>Copy</span></button></div><pre><code><span class="k">provider</span> = "claude-code"
-<span class="k">extract</span> = false
-<span class="k">pick</span> = false</code></pre></div>
-      <p>And add <code>"MONOT_UPDATE": "0"</code> under <code>"env"</code> in <code>~/.claude/settings.json</code> (or build from source, which never checks for updates). Branch handoffs, local gate recall, habit lists, and all six MCP tools (including manual <code>remember</code>) continue to work offline.</p>
+      <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy offline extract.toml settings"><span>Copy</span></button></div><pre><code><span class="k">extract</span> = false
+<span class="k">pick</span> = false
+<span class="k">update</span> = false</code></pre></div>
+      <p><code>update = false</code> turns the update check off; <code>MONOT_UPDATE=0</code> still works, and a build from source never checks for updates. Branch handoffs, local gate recall, habit lists, and all six MCP tools (including manual <code>remember</code>) continue to work offline.</p>
 
       <h2 id="tokens-and-billing">Token consumption and billing</h2>
       <ul>
