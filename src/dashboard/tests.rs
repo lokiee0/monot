@@ -1,8 +1,8 @@
 use super::overview::slices;
 use super::trends::{date, level, percent_runs};
 use super::*;
-use ratatui::backend::TestBackend;
 use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use serde_json::json;
 use std::f64::consts::TAU;
 use std::io::Write;
@@ -630,9 +630,11 @@ fn the_calendar_colours_each_day_by_its_share() {
     assert_eq!((high.symbol(), high.bg), ("2", Color::Rgb(230, 255, 117)));
     let today = &buffer[(months[1] + 4 * 3 + 1, top + 1)];
     assert_eq!((today.symbol(), today.bg), ("3", Color::Rgb(80, 92, 44)));
-    assert!(today
-        .modifier
-        .contains(Modifier::BOLD | Modifier::UNDERLINED));
+    assert!(
+        today
+            .modifier
+            .contains(Modifier::BOLD | Modifier::UNDERLINED)
+    );
     // A day with no prompt, and a day before the window, stay dim.
     for x in [months[0] + 4 * 3, months[0]] {
         let cell = &buffer[(x + 1, top + 1)];
@@ -1423,7 +1425,9 @@ fn a_quiet_home() {
     assert!(screen(&mut d, 120, 36).contains("newest log line 3 days ago"));
     assert!(got.contains("No log line in the last 24 h."));
     d.narrow = true;
-    assert!(words(&mut d, Tab::Live).contains("No line from github.com/acme/app in the last 24 h."));
+    assert!(
+        words(&mut d, Tab::Live).contains("No line from github.com/acme/app in the last 24 h.")
+    );
 }
 
 #[test]
@@ -1455,8 +1459,10 @@ fn no_daily_stats() {
     );
     assert!(got.contains("30 days · no prompts"), "{got}");
     d.daily.error = Some("permission denied".into());
-    assert!(words(&mut d, Tab::Trends)
-        .contains("Cannot read /Users/dev/.monot/stats/daily.jsonl: permission denied."));
+    assert!(
+        words(&mut d, Tab::Trends)
+            .contains("Cannot read /Users/dev/.monot/stats/daily.jsonl: permission denied.")
+    );
 }
 
 #[test]
@@ -1974,8 +1980,7 @@ fn reader_11_an_unreadable_log_clears_when_a_read_works() {
 fn a_held_queue_entry_is_due_again_only_once_its_transcript_grows() {
     let mut r = Reader::new("extract-held");
     r.put("transcript.jsonl", "made-up turns\n");
-    let entry =
-        json!({"transcript": r.path("transcript.jsonl"), "cursor": 0, "held": 14, "ended": true});
+    let entry = json!({"transcript": r.path("transcript.jsonl"), "cursor": 0, "held": 14, "ended": true});
     r.put("extract/s1.json", &entry.to_string());
     r.tick(0);
     assert_eq!(r.dash.due.len(), 0);

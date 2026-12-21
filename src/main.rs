@@ -833,7 +833,6 @@ fn capture_job() -> Result<()> {
 
 /// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
 /// so the record's last ask and answer stay the earlier session's until the push.
-/// Without a task branch, the turn waits in the session state for the first one.
 fn write_record(
     repo: &git::Repo,
     branch: &str,
@@ -844,16 +843,16 @@ fn write_record(
 ) -> Result<()> {
     let path = record::dir(&home(), &repo.identity).join(format!("{}.md", record::stem(branch)));
     let address = address_of(&repo.identity, &path);
-    let waits = !git::is_task(branch);
-    let existing = if waits { None } else { fs::read_to_string(&path).ok() };
+    let holds = !git::is_task(branch);
+    let existing = if holds { None } else { fs::read_to_string(&path).ok() };
     let full = existing.is_none() || seen(s, &address);
-    let pending = s["pending"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
+    let waiting = s["waiting"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
     let now = record::iso_ms(now_ms());
     let mut rec = match &existing {
         Some(text) => {
             let mut rec = Record::parse(text);
-            if let Some(waited) = pending {
-                rec.add_identifiers(waited, sid, &now);
+            if let Some(turns) = waiting {
+                rec.add_identifiers(turns, sid, &now);
             }
             rec
         }
@@ -861,7 +860,7 @@ fn write_record(
             repo: repo.identity.clone(),
             branch: branch.to_string(),
             folder: repo.folder.display().to_string(),
-            ..pending.unwrap_or_default()
+            ..waiting.unwrap_or_default()
         },
     };
     let clean = |text: &str, section: &str| {
@@ -886,12 +885,14 @@ fn write_record(
     let ask = if full && turn.real { clean(&turn.ask, "last_ask") } else { String::new() };
     let answer = if full { clean(&turn.answer(), "last_answer") } else { String::new() };
     rec.merge(&found, &ask, &answer, full, sid, &now);
-    if waits {
-        s["pending"] = json!(rec.render());
+    if holds {
+        s["waiting"] = json!(rec.render());
         return Ok(());
     }
     write_atomic(&path, &rec.render())?;
-    s.as_object_mut().map(|o| o.remove("pending"));
+    if let Some(o) = s.as_object_mut() {
+        o.remove("waiting");
+    }
     if existing.is_none() {
         see(s, &address);
     }

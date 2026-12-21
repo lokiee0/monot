@@ -4241,7 +4241,7 @@ fn a_detached_session_starts_its_new_branchs_record_from_the_waiting_turns() {
         "{rec}"
     );
     assert!(
-        session_of(&w, "S").get("pending").is_none(),
+        session_of(&w, "S").get("waiting").is_none(),
         "cleared after the first turn on a branch"
     );
     assert!(
@@ -4275,7 +4275,7 @@ fn an_existing_record_gets_only_the_waiting_identifiers_behind_its_own() {
         )),
         "{rec}"
     );
-    assert!(session_of(&w, "S").get("pending").is_none());
+    assert!(session_of(&w, "S").get("waiting").is_none());
 }
 
 #[test]
@@ -4332,7 +4332,7 @@ fn a_session_that_starts_on_main_gives_its_new_branch_nothing_from_main() {
     w.branch("main");
     start(&w, "S");
     turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
-    assert!(session_of(&w, "S").get("pending").is_none());
+    assert!(session_of(&w, "S").get("waiting").is_none());
     w.branch("feat/t");
     turn(&w, "S", "go on", "Step 2 done.");
     let rec = w.record("feat--t").unwrap();
