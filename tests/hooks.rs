@@ -4157,3 +4157,35 @@ fn the_habit_list_and_the_hot_cache_both_arrive_when_the_two_session_start_hooks
     }
     assert!(lost.is_empty(), "{lost:?}\n{:?}", log_of(&w, "error"));
 }
+
+#[test]
+fn the_history_tool_describes_the_sessions_of_both_coding_agents() {
+    let w = World::new("mcp-history-description");
+    let mut m = Mcp::start(&w);
+    let tools = m.call("tools/list", json!({}));
+    m.close();
+    let history = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "history").unwrap();
+    let text = history["description"].as_str().unwrap();
+    assert!(text.contains("A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both."), "{text}");
+    assert_eq!(text.chars().count(), 1171);
+}
+
+#[test]
+fn history_says_an_unknown_sessions_transcript_was_deleted_or_never_written() {
+    let w = World::new("mcp-history-unknown");
+    let mut m = Mcp::start(&w);
+    let answer = m.tool("history", json!({"session": "nope"}));
+    m.close();
+    assert_eq!(answer, ("no transcript for session nope: it was deleted or never written".to_string(), true));
+}
+
+#[test]
+fn the_mcp_server_calls_itself_monot_with_the_builds_version() {
+    let w = World::new("mcp-server-name");
+    let mut child = w.spawn(&["mcp"]);
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let mut m = Mcp { child, out, next: 0 };
+    let answer = m.call("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
+    m.close();
+    assert_eq!(answer["result"]["serverInfo"], json!({"name": "monot", "version": env!("CARGO_PKG_VERSION")}), "{answer}");
+}

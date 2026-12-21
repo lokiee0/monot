@@ -1,6 +1,7 @@
 use crate::{git, history, index, record, scan, stats};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{ServiceExt, schemars, tool, tool_router, transport::stdio};
+use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -95,7 +96,7 @@ pub(crate) enum Kind {
     Handoff,
 }
 
-#[tool_router(server_handler)]
+#[tool_router]
 impl Server {
     #[tool(
         description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\" and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session.",
@@ -301,7 +302,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Search and read the turns of past Claude Code sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and Claude's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only the transcripts that Claude Code still keeps are searched: Claude Code deletes a transcript after `cleanupPeriodDays`, 30 days by default. The running session is left out unless `session` names it.",
+        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex keeps one until the user deletes the conversation. The running session is left out unless `session` names it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn history(&self, Parameters(p): Parameters<HistoryParams>) -> Result<String, String> {
@@ -320,7 +321,7 @@ impl Server {
             Some(id) => {
                 sessions.retain(|s| s.id == *id);
                 if sessions.is_empty() {
-                    return Err(format!("no transcript for session {id}: Claude Code deleted it or never wrote one"));
+                    return Err(format!("no transcript for session {id}: it was deleted or never written"));
                 }
                 None
             }
@@ -393,6 +394,14 @@ impl Server {
             e.extend(d.clone());
         }
         crate::log(event);
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("monot", env!("CARGO_PKG_VERSION")))
     }
 }
 
