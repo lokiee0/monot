@@ -695,8 +695,9 @@ fn recall(started: u128) -> Result<()> {
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
     let mut context = vec![];
     let mut injected = vec![];
+    let mut checked = s["merged"].take();
     if let Some(repo) = &repo
-        && let Some((identity, path, rec, how, file)) = route(repo, &s, &sid, prompt)
+        && let Some((identity, path, rec, how, file)) = route(repo, &s, &mut checked, &sid, prompt)
     {
         let address = address_of(&identity, &path);
         let text = fs::read_to_string(&path)?;
@@ -749,6 +750,7 @@ fn recall(started: u128) -> Result<()> {
         }
         injected.push(address);
     }
+    s["merged"] = checked;
     let mut searched = json!({});
     let mut gate_chars = 0;
     let toml = extract::settings_text(&home());
@@ -896,6 +898,7 @@ fn drop_reason(c: &index::Candidate, sid: &str, repo: Option<&git::Repo>) -> Opt
 fn route(
     repo: &git::Repo,
     s: &Value,
+    checked: &mut Value,
     sid: &str,
     prompt: &str,
 ) -> Option<(String, PathBuf, Record, &'static str, String)> {
@@ -949,7 +952,7 @@ fn route(
     if back.is_some() {
         return back;
     }
-    let mine = || {
+    let mut mine = || {
         let (branch, path) = (branch.as_deref()?, own.clone()?);
         let rec = Record::parse(&fs::read_to_string(&path).ok()?);
         let settled = source == "compact"
@@ -970,7 +973,10 @@ fn route(
             return None;
         };
         let foreign = named.iter().any(|t| !rec.aliases.contains(t));
-        (!foreign && usable(&repo.identity, &path, &rec)).then_some((path, rec, how))
+        (!foreign
+            && usable(&repo.identity, &path, &rec)
+            && (rec.writers.iter().any(|writer| writer == sid) || !merged(repo, branch, checked)))
+            .then_some((path, rec, how))
     };
     if let Some((path, rec, how)) = mine() {
         return Some((repo.identity.clone(), path, rec, how, String::new()));
@@ -1205,6 +1211,17 @@ fn codex_compare(sid: &str, meta: Option<&codex::Meta>, read: bool) {
     }
 }
 
+/// `Repo::merged_task`, kept in the session until the branch's head moves: its git commands are too slow for every prompt.
+fn merged(repo: &git::Repo, branch: &str, checked: &mut Value) -> bool {
+    let Some(head) = repo.head(branch) else {
+        return false;
+    };
+    if checked[0] != branch || checked[1] != head.as_str() {
+        *checked = json!([branch, head, repo.merged_task(branch)]);
+    }
+    checked[2] == true
+}
+
 /// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
 /// so the record's last ask and answer stay the earlier session's until the push.
 fn write_record(
@@ -1222,9 +1239,17 @@ fn write_record(
     let full = existing.is_none() || seen(s, &address);
     let waiting = s["waiting"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
     let now = record::iso_ms(now_ms());
-    let mut rec = match &existing {
-        Some(text) => {
-            let mut rec = Record::parse(text);
+    let old = existing.as_deref().map(Record::parse);
+    if repo.branch().as_deref() == Some(branch)
+        && !old
+            .as_ref()
+            .is_some_and(|r| r.writers.iter().any(|writer| writer == sid))
+        && merged(repo, branch, &mut s["merged"])
+    {
+        return Ok(());
+    }
+    let mut rec = match old {
+        Some(mut rec) => {
             if let Some(turns) = waiting {
                 rec.add_identifiers(turns, sid, &now);
             }
