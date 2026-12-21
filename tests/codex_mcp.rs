@@ -259,7 +259,7 @@ fn hook(w: &World, id: &str, transcript: &Path) {
 }
 
 const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot injects nothing and records nothing. \
-    They wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
+    Unless Codex was started with MONOT=0, they wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
     in the Codex CLI, start codex and choose Trust all and continue.";
 
 fn blocks(m: &mut Mcp, session: &str, name: &str, args: Value) -> Vec<String> {

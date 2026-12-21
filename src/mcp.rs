@@ -16,7 +16,7 @@ const DESCRIPTION_CHARS: usize = 150;
 const TAIL_BYTES: u64 = 64 * 1024;
 const NOTE_CHARS: usize = 300;
 const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot injects nothing and records nothing. \
-    They wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
+    Unless Codex was started with MONOT=0, they wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
     in the Codex CLI, start codex and choose Trust all and continue.";
 /// Codex shows the model only the first line of a server's instructions, cut at 250 characters.
 const CODEX_INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`: stored decisions, preferences, pointers. \
