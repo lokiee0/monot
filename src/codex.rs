@@ -318,6 +318,16 @@ pub fn home(user_home: &Path) -> PathBuf {
     }
 }
 
+/// Extraction and picks wait while the session's account is not the one in `auth.json`. Without that file (a keychain
+/// login) Monot cannot compare and does not wait.
+pub fn other_account(meta: &Meta, codex_home: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(codex_home.join("auth.json")) else {
+        return false;
+    };
+    let auth: Value = serde_json::from_str(&text).unwrap_or_default();
+    meta.creator_account_id.as_deref() != auth["tokens"]["account_id"].as_str()
+}
+
 /// Monot is installed in Claude Code: the entry `monot@monot` in `~/.claude/plugins/installed_plugins.json`.
 pub fn installed_in_claude_code(user_home: &Path) -> bool {
     let list = fs::read_to_string(user_home.join(".claude/plugins/installed_plugins.json"))
@@ -335,7 +345,7 @@ pub fn installed_in_codex(codex_home: &Path) -> bool {
 const OLDEST: [u64; 3] = [0, 157, 0];
 
 /// Only the first three numbers count, so `0.180.0-alpha.13` is 0.180.0.
-fn too_old(version: &str) -> bool {
+pub(crate) fn too_old(version: &str) -> bool {
     let mut numbers = version
         .split(['.', '-', '+'])
         .map(|n| n.parse().unwrap_or(0));

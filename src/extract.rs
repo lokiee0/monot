@@ -1369,7 +1369,7 @@ pub fn settings_text(home: &Path) -> String {
 
 /// A key's value in `extract.toml`'s text, quotes and a `#` comment after it trimmed; None when the line is missing or
 /// empty. A `#` inside quotes is part of the value, and a value in triple quotes reads as in single ones.
-fn setting(toml: &str, key: &str) -> Option<String> {
+pub(crate) fn setting(toml: &str, key: &str) -> Option<String> {
     toml.lines()
         .filter_map(|l| l.split_once('='))
         .find(|(k, _)| k.trim() == key)
