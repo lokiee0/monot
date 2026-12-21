@@ -786,7 +786,8 @@ fn capture_job() -> Result<()> {
         extract::enqueue(&sid, job["transcript_path"].as_str().unwrap_or(""), repo)?;
     }
     let head = repo.as_ref().and_then(|r| r.branch()).unwrap_or_default();
-    let scanner = git::is_task(&head).then(scan::Scanner::new);
+    let detached = repo.is_some() && head.is_empty();
+    let scanner = (detached || git::is_task(&head)).then(scan::Scanner::new);
     let (_lock, mut s) = load_session(&sid)?;
     let last = s["branch"].as_str().map(str::to_string);
     let same_repo = s["repo"]
@@ -820,7 +821,7 @@ fn capture_job() -> Result<()> {
     }
     if let (Some(repo), Some(scanner)) = (&repo, &scanner) {
         write_record(repo, &branch, &sid, &turn, scanner, &mut s)?;
-        if branch != head {
+        if branch != head && git::is_task(&branch) {
             log(json!({"event": "trunk", "session": sid, "branch": branch}));
         }
     }
@@ -831,6 +832,7 @@ fn capture_job() -> Result<()> {
 
 /// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
 /// so the record's last ask and answer stay the earlier session's until the push.
+/// Without a task branch, the turn waits in the session state for the first one.
 fn write_record(
     repo: &git::Repo,
     branch: &str,
@@ -841,15 +843,24 @@ fn write_record(
 ) -> Result<()> {
     let path = record::dir(&home(), &repo.identity).join(format!("{}.md", record::stem(branch)));
     let address = address_of(&repo.identity, &path);
-    let existing = fs::read_to_string(&path).ok();
+    let waits = !git::is_task(branch);
+    let existing = if waits { None } else { fs::read_to_string(&path).ok() };
     let full = existing.is_none() || seen(s, &address);
+    let pending = s["pending"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
+    let now = record::iso_ms(now_ms());
     let mut rec = match &existing {
-        Some(text) => Record::parse(text),
+        Some(text) => {
+            let mut rec = Record::parse(text);
+            if let Some(waited) = pending {
+                rec.add_identifiers(waited, sid, &now);
+            }
+            rec
+        }
         None => Record {
             repo: repo.identity.clone(),
             branch: branch.to_string(),
             folder: repo.folder.display().to_string(),
-            ..Default::default()
+            ..pending.unwrap_or_default()
         },
     };
     let clean = |text: &str, section: &str| {
@@ -873,8 +884,13 @@ fn write_record(
     found.commands = found.commands.iter().map(|c| clean(c, "command")).collect();
     let ask = if full && turn.real { clean(&turn.ask, "last_ask") } else { String::new() };
     let answer = if full { clean(&turn.answer(), "last_answer") } else { String::new() };
-    rec.merge(&found, &ask, &answer, full, sid, &record::iso_ms(now_ms()));
+    rec.merge(&found, &ask, &answer, full, sid, &now);
+    if waits {
+        s["pending"] = json!(rec.render());
+        return Ok(());
+    }
     write_atomic(&path, &rec.render())?;
+    s.as_object_mut().map(|o| o.remove("pending"));
     if existing.is_none() {
         see(s, &address);
     }
