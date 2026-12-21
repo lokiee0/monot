@@ -57,7 +57,7 @@
 
     <article>
       <h1 id="faq">Frequently asked questions</h1>
-      <p class="doc-lede">Every answer below is verified against Monot v0.25.0.</p>
+      <p class="doc-lede">Short answers about Monot.</p>
 
       <h2 id="claude-code-native">Claude Code &amp; native memory</h2>
 
@@ -121,7 +121,7 @@
       <p>Prebuilt release binaries support <strong>macOS on Apple silicon</strong> (<code>Darwin arm64</code>) and <strong>Linux on x86_64 and arm64</strong>. Intel macOS can build from source with Rust. Native Windows is not supported (the binary uses Unix process controls), though Linux under WSL works.</p>
 
       <h3 id="is-it-working">How do I know Monot is working?</h3>
-      <p>Run <code>monot doctor</code> in a Git repository. It checks the binary, the plugin, the settings, the login and the repository, and ends each <code>fail</code> line with the fix. Then open <code>monot dashboard</code> to watch what reaches the assistant. A new install is quiet at first: the first handoff record needs one finished turn on a feature branch, and recall starts once the index holds 10 memories, Claude Code's own topic files included.</p>
+      <p>Run <code>monot doctor</code> in a Git repository. It checks the binary, the plugin, the settings, the login and the repository, and ends each <code>fail</code> line with the fix. Then open <code>monot dashboard</code> to watch what reaches the assistant. A new install is quiet at first: the first handoff record needs one finished turn on a feature branch, and recall starts once the index holds 10 memories, Claude Code's own topic files included (a Codex session counts them only when Monot is in Claude Code too).</p>
 
       <h3 id="other-agents">Does it support Codex, Cursor, or other coding agents?</h3>
       <p>Codex, yes: the CLI and the desktop app on your own machine, on macOS and Linux. Codex runs Monot's hooks (commands that it runs at set moments) only after you approve them; see <a href="install.html">Install</a>. Codex cloud, Cursor and other coding agents are not supported.</p>

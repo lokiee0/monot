@@ -22,7 +22,7 @@ Full documentation and guides live at https://monot.dev/docs/ (including [Auto m
 
 ## What your assistant sees
 
-This example is made up and comes from Claude Code. In Codex the text is the same, except that the tool is `mcp__monot__recall`. Yesterday a session worked on ticket ABC-12, on the branch `abc-12-empty-rows`. Today you open a new session in the same repo. You type `pick up ABC-12, the Windows job still times out`. Before the assistant reads your prompt, Monot adds this text to its context:
+This example is made up and comes from Claude Code. In Codex the text is the same. The tool that it names is `mcp__plugin_monot_monot__recall` in Claude Code and `mcp__monot__recall` in Codex. Yesterday a session worked on ticket ABC-12, on the branch `abc-12-empty-rows`. Today you open a new session in the same repo. You type `pick up ABC-12, the Windows job still times out`. Before the assistant reads your prompt, Monot adds this text to its context:
 
 ```
 Handoff record for branch abc-12-empty-rows, last written 2026-09-30T17:42:08Z by an earlier session on this task (github.com/acme/exporter/handoffs/abc-12-empty-rows). It reflects what was true then; check the working tree before acting on it.
@@ -55,7 +55,7 @@ Prebuilt release binaries support **macOS on Apple silicon** (`Darwin arm64`) an
 curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
 ```
 
-The script verifies the release's SHA-256 hash and needs no Rust. Then add the plugin to the coding agent that you use. If you use both, run both blocks.
+The script verifies the release's SHA-256 hash and needs no Rust. Claude Code and your terminal need `~/.local/bin` on your `PATH`; Codex finds `monot` anyway. Then add the plugin to the coding agent that you use. If you use both, run both blocks.
 
 ### Claude Code
 
@@ -67,7 +67,7 @@ claude plugin marketplace add rajnandan1/monot
 claude plugin install monot@monot
 ```
 
-`~/.local/bin` must be on your `PATH`. Start a new Claude Code session so the hooks load.
+Start a new Claude Code session so the hooks load.
 
 ### Codex
 
@@ -110,11 +110,11 @@ The assistant's answer never waits for a model call from Monot. Three parts of M
 
 Codex sessions go to OpenAI through your own `codex` program, and Claude Code sessions go to Anthropic through your own `claude` program. Monot's background calls never send a session to the other company. If you install Monot in both, the two share what it knows. A memory from a Claude Code session can appear in a Codex session, and the reverse, and extraction compares new facts with every stored memory of the repo. The `history` tool searches the sessions of both, so when the assistant looks up earlier work, turns of a Claude Code session can reach OpenAI and turns of a Codex session can reach Anthropic, after the secret scan. To keep them apart, install Monot in only one of the two: it then never reads the sessions of the other one.
 
-With a ChatGPT plan, the calls count against your plan's limits. With an API key login, they are billed as API usage. The text of your global `AGENTS.md` goes along with each call. A Codex session that uses another model provider, such as a local model, gets no extraction and no picks.
+For Codex sessions, with a ChatGPT plan, the calls count against your plan's limits. With an API key login, they are billed as API usage. The text of your global `AGENTS.md` goes along with each call. A Codex session that uses another model provider, such as a local model, gets no extraction and no picks.
 
-Monot reads your account id from Codex's `auth.json`, so that a session never goes through another ChatGPT account than the one it ran under. If Codex keeps your login in the system keychain, Monot cannot check this.
+Monot reads your account id from Codex's `auth.json`, so that a session never goes through another ChatGPT account than the one it ran under. If Codex keeps your login in the system keychain, Monot cannot compare the accounts, so it makes the call.
 
-Before Monot sends session text or a document, it replaces each secret it finds with `[REDACTED:<rule-id>]`. It finds secrets with the rules of gitleaks, a secret scanner, and with a rule of its own for passwords in URLs, and for passwords and tokens in `NAME=value`. A secret that no rule matches is sent as it is. Extraction and picks need no API key. If your `claude` program is logged in with a Claude plan, their calls count against the usage limits of your plan, and `monot stats` shows the tokens they used. If it is logged in with an Anthropic Console account, the calls are billed as API usage. Nothing else leaves your machine.
+Before Monot sends session text or a document, it replaces each secret it finds with `[REDACTED:<rule-id>]`. It finds secrets with the rules of gitleaks, a secret scanner, and with a rule of its own for passwords in URLs, and for passwords and tokens in `NAME=value`. A secret that no rule matches is sent as it is. Extraction and picks need no API key. For Claude Code sessions, if your `claude` program is logged in with a Claude plan, their calls count against the usage limits of your plan, and `monot stats` shows the tokens they used. If it is logged in with an Anthropic Console account, the calls are billed as API usage. Nothing else leaves your machine.
 
 When one owner, such as `acme` in `github.com/acme/web`, has a public repo and a private repo, a handoff record of the private repo can reach a session of the public repo. The assistant could then repeat private text in a commit, a PR or an issue of the public repo. This can happen when a prompt names a ticket or a document that a record of the private repo also names. Monot cannot see which repo is public. The [handoff record docs](https://monot.dev/docs/handoff-records.html#when-monot-injects-a-record) list when this happens.
 
@@ -123,7 +123,7 @@ When one owner, such as `acme` in `github.com/acme/web`, has a public repo and a
 To disable Monot for one session:
 
 - **Claude Code**: start it with `MONOT=0 claude`.
-- **Codex**: start it with `MONOT=0 codex --no-daemon`. At your first prompt you see "Monot is off in this session, because Codex was started with MONOT=0." If you do not see that line, Monot is on. The desktop app has no switch for one chat.
+- **Codex**: start it with `MONOT=0 codex --no-daemon` (without `--no-daemon`, Monot stays on when Codex's background server already runs, and otherwise turns off for every later session of that server). At your first prompt you see "Monot is off in this session, because Codex was started with MONOT=0." If you do not see that line, Monot is on. The desktop app has no switch for one chat.
 
 Monot then adds no memory or handoff record to the context, writes no handoff record, starts no pick and does not queue the session for extraction. The MCP tools, which let the assistant read, store, delete and flag memories, show daily counts and search past sessions, still answer when the assistant calls them.
 

@@ -78,7 +78,7 @@
       <p><code>main</code> and <code>master</code> are never tasks and never receive handoff records. Detached HEADs are skipped too. This stops quick exploratory questions or pull-and-build checks on trunk from overwriting a real feature's state. If you are working on a feature branch and temporarily switch to <code>main</code> mid-session, Monot keeps that turn attached to the task you started on rather than writing to trunk.</p>
 
       <h2 id="fresh-context">Preserving context across /clear and /compact</h2>
-      <p>Long sessions slow down and lose focus once tool outputs fill the context window (all the text the assistant sees at one time). With Monot, you can reset it without reconstructing the task:</p>
+      <p>Long sessions slow down and lose focus once tool outputs fill the context window (all the text the assistant sees at one time). With Monot, you can reset it without reconstructing the task. Claude Code and Codex both have <code>/clear</code> and <code>/compact</code>:</p>
       <ul>
         <li><strong><code>/clear</code> or a new terminal:</strong> Monot resets its per-window session ledger. On your first prompt mentioning the ticket, PR, or file path (or after one settled turn), Monot injects the branch's handoff record plus up to 3 relevant memories. Your standing habits also reload at session start.</li>
         <li><strong><code>/compact</code>:</strong> Your coding agent replaces older text with a summary (compaction). Monot clears its session ledger and pick counter, re-injects your standing habits, and sends the branch handoff record on the next prompt so exact identifiers (tickets, PRs, commands) do not get lost in compaction summaries.</li>
