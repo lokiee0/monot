@@ -460,6 +460,33 @@ fn sessions_of_another_account_are_counted_and_are_no_failure() {
 }
 
 #[test]
+fn the_account_of_a_joined_session_is_that_of_its_newest_file() {
+    let _guard = lock();
+    let w = World::codex("joined");
+    let dir = "home/.codex/sessions/2026/01/05/rollout-2026-01-05T10-00-00-";
+    let meta = |account: &str, base: Value| {
+        let meta = json!({"type": "session_meta", "payload": {"id": "s", "model_provider": "openai",
+            "creator_account_id": account, "history_base": base}});
+        format!("{meta}\n")
+    };
+    let older = meta("made-up-team", Value::Null);
+    w.file(&format!("{dir}s.jsonl"), &older);
+    let base = json!({"thread_id": "s", "end_byte_offset": older.len()});
+    w.file(&format!("{dir}s_new.jsonl"), &meta("made-up-own", base));
+    let queued = json!({"transcript": w.at(&format!("{dir}s_new.jsonl")), "coding_agent": "codex"});
+    w.file("home/.monot/extract/s.json", &queued.to_string());
+    w.file(
+        "home/.codex/auth.json",
+        r#"{"tokens": {"account_id": "made-up-own"}}"#,
+    );
+    let (lines, _) = w.run();
+    assert_eq!(
+        line(&lines, "sessions"),
+        "ok   sessions history searches the sessions of Codex"
+    );
+}
+
+#[test]
 fn a_codex_that_gives_no_answer_skips_hooks_and_login_and_exits_0() {
     let _guard = lock();
     let w = World::codex("silent");

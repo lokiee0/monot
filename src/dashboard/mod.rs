@@ -369,12 +369,7 @@ fn scan(home: &Path, codex_home: &Path, now: i64) -> (Vec<i64>, usize, usize) {
             if !codex::size(transcript, inherited).is_some_and(unseen) {
                 continue;
             }
-            let other = codex::locate(transcript)
-                .and_then(|path| codex::head(&path))
-                .is_some_and(|m| {
-                    m.model_provider == "openai" && codex::other_account(&m, codex_home)
-                });
-            if other {
+            if extract::kept_back(transcript, codex_home) == Some("account") {
                 waiting += 1;
                 continue;
             }

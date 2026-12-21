@@ -347,7 +347,9 @@ pub fn work() -> crate::Result<()> {
             continue;
         };
         tried.insert(sid.clone(), size);
-        let kept = codex.then(|| kept_back(&e.transcript)).flatten();
+        let kept = codex
+            .then(|| kept_back(Path::new(&e.transcript), &codex::home(&crate::user_home())))
+            .flatten();
         if kept == Some("account") {
             other_account += 1;
             continue;
@@ -394,12 +396,12 @@ pub fn work() -> crate::Result<()> {
 
 /// Why a Codex session's text goes to no model: the session's own calls did not go to OpenAI, or another account than
 /// the one now logged in made it.
-pub(crate) fn kept_back(transcript: &str) -> Option<&'static str> {
-    let meta = codex::locate(Path::new(transcript)).and_then(|path| codex::head(&path));
+pub(crate) fn kept_back(transcript: &Path, codex_home: &Path) -> Option<&'static str> {
+    let meta = codex::locate(transcript).and_then(|path| codex::head(&path));
     let Some(meta) = meta.filter(|m| m.model_provider == "openai") else {
         return Some("model provider");
     };
-    codex::other_account(&meta, &codex::home(&crate::user_home())).then_some("account")
+    codex::other_account(&meta, codex_home).then_some("account")
 }
 
 /// The update job and install.sh swap in a new binary by rename, so the file at this path gets a new inode.
