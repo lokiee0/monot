@@ -1980,8 +1980,7 @@ fn reader_11_an_unreadable_log_clears_when_a_read_works() {
 fn a_held_queue_entry_is_due_again_only_once_its_transcript_grows() {
     let mut r = Reader::new("extract-held");
     r.put("transcript.jsonl", "made-up turns\n");
-    let entry =
-        json!({"transcript": r.path("transcript.jsonl"), "cursor": 0, "held": 14, "ended": true});
+    let entry = json!({"transcript": r.path("transcript.jsonl"), "cursor": 0, "held": 14, "ended": true});
     r.put("extract/s1.json", &entry.to_string());
     r.tick(0);
     assert_eq!(r.dash.due.len(), 0);
