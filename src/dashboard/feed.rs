@@ -97,7 +97,14 @@ impl Item<'_> {
         let addresses = [&self.addresses, &self.handoffs, &self.picks]
             .map(|a| a.join(" "))
             .join(" ");
+        // No row shows the coding agent; the filter finds it.
+        let agent = match (e.v["coding_agent"] == "codex", sid.is_empty()) {
+            (true, _) => "codex",
+            (false, false) => "claude code",
+            (false, true) => "",
+        };
         let parts = [
+            agent,
             e.repo.as_deref().unwrap_or(""),
             e.branch.as_deref().unwrap_or(""),
             &sid,
@@ -417,10 +424,26 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
                     ),
                     Tone::Peach,
                 )
+            } else if v["skip"] == "model provider" {
+                line(
+                    "extract",
+                    "no facts: the session uses another model provider".into(),
+                    Tone::Dim,
+                )
+            } else if v["skip"] == "account" {
+                line("extract", waiting(n("sessions")), Tone::Dim)
             } else {
                 line("extract", run_detail(v), Tone::Plain)
             }
         }
+        "unread" => line(
+            "error",
+            format!(
+                "cannot read this session of Codex {}",
+                text("codex_version")
+            ),
+            Tone::Red,
+        ),
         "update" if v["result"] == "updated" => Item {
             machine: true,
             ..line(
@@ -439,6 +462,19 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
         },
         _ => return None,
     })
+}
+
+/// The words of `monot doctor` for Codex sessions that wait for their account.
+pub(super) fn waiting(n: u64) -> String {
+    match n {
+        1 => {
+            "1 Codex session waits: it did not run under the ChatGPT account that is signed in now"
+                .into()
+        }
+        n => format!(
+            "{n} Codex sessions wait: they did not run under the ChatGPT account that is signed in now"
+        ),
+    }
 }
 
 fn run_detail(v: &Value) -> String {

@@ -17,6 +17,8 @@ pub struct Record {
     pub updated_at: String,
     /// When the last answer was written. `updated_at` also moves on a partial merge: it is the retirement clock.
     pub answered_at: String,
+    /// The coding agent that wrote the last answer: `codex`, or empty for Claude Code.
+    pub answered_by: String,
     pub goal: String,
     /// `## ` sections the writer does not own, written by a person; kept word for word.
     pub kept: String,
@@ -56,6 +58,7 @@ impl Record {
                         "writers" => r.writers = list(),
                         "updated_at" => r.updated_at = value,
                         "answered_at" => r.answered_at = value,
+                        "answered_by" => r.answered_by = value,
                         _ => {}
                     }
                 }
@@ -142,6 +145,7 @@ impl Record {
             if !answer.is_empty() {
                 self.answer = cut_answer(answer, 1600);
                 self.answered_at = now.to_string();
+                self.answered_by = agent().into();
             }
         }
         let fold = |new: &Vec<String>, old: &Vec<String>, cap| {
@@ -172,6 +176,20 @@ impl Record {
         }
         self.updated_at = now.to_string();
         self.fit();
+    }
+
+    /// The time of the last answer. A record from before `answered_at` has its last write instead.
+    pub fn written(&self) -> &str {
+        if self.answered_at.is_empty() {
+            &self.updated_at
+        } else {
+            &self.answered_at
+        }
+    }
+
+    /// The last answer is from the other coding agent than the one of this session.
+    pub fn from_other(&self) -> bool {
+        !self.answer.is_empty() && self.answered_by != agent()
     }
 
     /// Folds in another record's aliases and identifiers, behind this record's own.
@@ -279,8 +297,13 @@ impl Record {
     }
 
     pub fn render(&self) -> String {
+        let by = if self.answered_by.is_empty() {
+            String::new()
+        } else {
+            format!("answered_by: {}\n", self.answered_by)
+        };
         format!(
-            "---\nrepo: {}\nbranch: {}\nfolder: {}\naliases: {}\nwriters: {}\nupdated_at: {}\nanswered_at: {}\n---\n{}",
+            "---\nrepo: {}\nbranch: {}\nfolder: {}\naliases: {}\nwriters: {}\nupdated_at: {}\nanswered_at: {}\n{by}---\n{}",
             self.repo,
             self.branch,
             self.folder,
@@ -329,6 +352,11 @@ impl Record {
         }
         spellings.iter().any(|s| whole_in(body, s))
     }
+}
+
+/// The session's coding agent, as `answered_by` names it.
+fn agent() -> &'static str {
+    if crate::codex() { "codex" } else { "" }
 }
 
 /// `path` stands in `text` with no path character before it, and neither a path character nor a `.` that goes on
