@@ -5,6 +5,7 @@
 """
 import ast
 import glob
+import hashlib
 import html
 import importlib.util
 import math
@@ -121,6 +122,15 @@ class Code(unittest.TestCase):
             self.assertIn('<h2 id="%s">' % t, tools_page, "website/docs/mcp-tools.html")
             self.assertIn("`%s`" % t, llms, "website/llms.txt")
 
+    def test_the_codex_plugin_folder_does_not_change(self):
+        folder = hashlib.sha256()
+        for path in sorted(p for p in TRACKED if p.startswith("codex-plugin/")):
+            with open(path, "rb") as fh:
+                folder.update(path.encode() + b"\0" + fh.read() + b"\0")
+        self.assertEqual(folder.hexdigest(), "2072c7bd7a04475bc3ffd4736431b0f1c615261f05e7b205783d6d68fc5b3af4",
+                         "codex-plugin/ changed. The change turns Monot off for every Codex user until they approve the hooks "
+                         "again, and it needs a published release first.")
+
     def test_each_database_is_opened_in_one_place(self):
         opens = [p for p in TRACKED if p.startswith("src/") and p.endswith(".rs")
                  for _ in re.findall(r"Connection::open(?:_with_flags\w*)?\(", read(p))]
@@ -235,7 +245,7 @@ class Site(unittest.TestCase):
             for part in ('<link rel="canonical" href="%s">' % url, '<meta property="og:url" content="%s">' % url,
                          '<meta name="theme-color" content="%s">' % ground, "gtag/js?id=G-XY8P7ZVPV5", "data-stars></span>",
                          '<a class="skip" href="#main">',
-                         "Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic."):
+                         "Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI."):
                 self.assertIn(part, page, path)
             self.assertIn("<loc>%s</loc>" % url, sitemap, "website/sitemap.xml")
             card = "assets/og/%s.png" % ("home" if path == PAGES[0] else "docs-" + os.path.basename(path)[:-5])

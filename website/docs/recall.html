@@ -60,8 +60,8 @@ Why does the Windows export test time out?
 <span class="c"># before claude reads the prompt, it sees</span>
 Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - gotcha 2026-09-28 github.com/acme/exporter/windows-runner-timeout: The Windows CI runner kills any single test after 60 s, so the export test can time out on large files.</code></pre></div>
-<p>Each line is <code>- &lt;type&gt; &lt;date&gt; &lt;address&gt;: &lt;text&gt;</code>. Claude can read the whole memory with the address, or <a href="mcp-tools.html#forget">forget</a> one that Monot wrote.</p>
-<div class="table"><table><thead><tr><th>Recall looks in</th><th>Path</th></tr></thead><tbody><tr><td>Monot's memories for the repo</td><td><code>~/.monot/repos/&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/</code></td></tr><tr><td>Claude Code's built-in memory (read only, <code>MEMORY.md</code> skipped)</td><td><code>~/.claude/projects/&lt;slug&gt;/memory/</code></td></tr><tr><td>Global memories, for every repo</td><td><code>~/.monot/global/</code></td></tr></tbody></table></div>
+<p>The examples are from Claude Code. In Codex the tool is <code>mcp__monot__recall</code>. Each line is <code>- &lt;type&gt; &lt;date&gt; &lt;address&gt;: &lt;text&gt;</code>. The assistant can read the whole memory with the address, or <a href="mcp-tools.html#forget">forget</a> one that Monot wrote.</p>
+<div class="table"><table><thead><tr><th>Recall looks in</th><th>Path</th></tr></thead><tbody><tr><td>Monot's memories for the repo</td><td><code>~/.monot/repos/&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/</code></td></tr><tr><td>Claude Code's built-in memory, when Monot is in Claude Code (read only, <code>MEMORY.md</code> skipped; with Monot only in Codex, none are read)</td><td><code>~/.claude/projects/&lt;slug&gt;/memory/</code></td></tr><tr><td>Global memories, for every repo</td><td><code>~/.monot/global/</code></td></tr></tbody></table></div>
 <details class="more"><summary>Details</summary><p>The text is the whole memory when it fits, else its description cut to 200 characters. An address that starts with <code>builtin/</code> is a built-in memory file: <code>forget</code> refuses it, so you edit or delete it yourself.</p></details>
 <h2 id="fact-types">Fact types</h2>
 <p>A fact is a memory that Monot writes. It has one of five types:</p>
@@ -73,19 +73,19 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
 <ul><li>At most 3 memories, about 400 tokens in all.</li><li>A score of 1.50 or more, the threshold.</li><li>Or a lower score when the memory shares a ticket ID, PR number or path with the prompt: the identifier rule.</li><li>Nothing while the index holds fewer than 10 memories, across all repos.</li></ul>
 <details class="more"><summary>Details</summary><p>Monot skips an echo: a memory whose line only points at a path that the prompt already names. Recall reads a PR URL as its number, such as 345, when it has 3 to 6 digits.</p></details>
 <h2 id="the-hot-cache">The hot cache</h2>
-<p>Experimental and off by default. When on, Monot adds up to 3 memories that Claude used in 3 or more sessions, before your first prompt.</p>
+<p>Experimental and off by default. When on, Monot adds up to 3 memories that the assistant used in 3 or more sessions, before your first prompt.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>
 <span class="k">hot</span> = true</code></pre></div>
 <details class="more"><summary>Details</summary><p>It runs at session start and after <code>/clear</code> or a compaction, not on resume. The most-used memory comes first; a tie goes to the one used last. It fills at most 1,500 characters and skips what recall would skip.</p></details>
 <h2 id="the-habit-list">The habit list</h2>
-<p>At session start, and after <code>/clear</code> or a compaction, Monot lists your preferences: every global one, then the repo's own. Claude follows a line when the task touches it.</p>
+<p>At session start, and after <code>/clear</code> or a compaction, Monot lists your preferences: every global one, then the repo's own. The assistant follows a line when the task touches it.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># before your first prompt, claude sees</span>
 Monot: the user's standing habits. global/ ones apply in every repo; github.com/acme/exporter/ ones apply in this repo. Follow a habit when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.
 - global/small-commits: Keep each commit to one change
 - github.com/acme/exporter/export-dates: Name export files by date</code></pre></div>
 <details class="more"><summary>Details</summary><p>Global habits come first, newest change first in each group. Past 9,900 characters, a last line counts the habits left out. A flagged preference is left out until the flag clears.</p></details>
 <h2 id="demotion">Demotion</h2>
-<p>Off by default. When on, the gate drops a memory that Monot gave 5 or more times and Claude never used. The identifier rule still lets it through.</p>
+<p>Off by default. When on, the gate drops a memory that Monot gave 5 or more times and the assistant never used. The identifier rule still lets it through.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>
 <span class="k">demote</span> = true</code></pre></div>
 <details class="more"><summary>Details</summary><p>The counts come from <code>~/.monot/uses.jsonl</code>, which Monot copies into the index at most once a day.</p></details>
@@ -96,9 +96,9 @@ Monot: the user's standing habits. global/ ones apply in every repo; github.com/
 <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>cargo install --locked --force --path . --root ~/.local</code></pre></div>
 <h2 id="when-monot-injects-nothing">When Monot injects nothing</h2>
 <p>Monot skips a memory that:</p>
-<ul><li>This context window already got.</li><li>This session wrote.</li><li>Is a <code>state</code> fact past its <code>expires</code> date.</li><li>Is a <code>pointer</code> whose path is gone, or whose files no longer hold its code symbol.</li><li>Claude <a href="mcp-tools.html#flag">flagged</a> in the last 14 days, if its file has not changed since.</li></ul>
+<ul><li>This context window already got.</li><li>This session wrote.</li><li>Is a <code>state</code> fact past its <code>expires</code> date.</li><li>Is a <code>pointer</code> whose path is gone, or whose files no longer hold its code symbol.</li><li>The assistant <a href="mcp-tools.html#flag">flagged</a> in the last 14 days, if its file has not changed since.</li></ul>
 <p>Monot does no recall for:</p>
-<ul><li>A prompt of fewer than 4 words with no identifier.</li><li>A slash command with no arguments.</li><li>A wake-up prompt, which no person typed and which carries no task: a task notification that Claude Code sends itself when background work ends, a scheduled run such as <code>/loop</code>, or an Orca notice to check messages.</li><li>A prompt inside a subagent, a helper agent that Claude starts.</li></ul>
+<ul><li>A prompt of fewer than 4 words with no identifier.</li><li>A slash command with no arguments.</li><li>A wake-up prompt, which no person typed and which carries no task: a task notification that your coding agent sends itself when background work ends, a scheduled run such as <code>/loop</code> or a Codex automation, or an Orca notice to check messages.</li><li>A prompt inside a subagent, a helper agent that the assistant starts.</li><li>A <code>/goal</code> in Codex, a command that sets an objective for Codex to work on by itself. It gets no recall, pick or handoff record until the next prompt that you type.</li></ul>
     </article>
     <nav class="pager" aria-label="previous and next"><a class="prev" href="handoff-records.html"><span>Previous</span>Handoff records</a><a class="next" href="mcp-tools.html"><span>Next</span>MCP tools</a></nav>
   </main>
@@ -115,7 +115,7 @@ Monot: the user's standing habits. global/ ones apply in every repo; github.com/
       <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

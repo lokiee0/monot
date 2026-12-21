@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Frequently asked questions · Monot docs</title>
-<meta name="description" content="Direct answers to common questions about Monot: Claude Code memory, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
+<meta name="description" content="Direct answers to common questions about Monot: Claude Code and Codex, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
 <link rel="canonical" href="https://monot.dev/docs/faq.html">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Monot">
 <meta property="og:title" content="Frequently asked questions · Monot docs">
-<meta property="og:description" content="Direct answers to common questions about Monot: Claude Code memory, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
+<meta property="og:description" content="Direct answers to common questions about Monot: Claude Code and Codex, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
 <meta property="og:url" content="https://monot.dev/docs/faq.html">
 <meta property="og:image" content="https://monot.dev/assets/og/docs-faq.png">
 <meta property="og:image:width" content="1200">
@@ -17,7 +17,7 @@
 <meta property="og:image:alt" content="The Monot docs page Frequently asked questions: Memory, branches, privacy, tokens and troubleshooting.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Frequently asked questions · Monot docs">
-<meta name="twitter:description" content="Direct answers to common questions about Monot: Claude Code memory, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
+<meta name="twitter:description" content="Direct answers to common questions about Monot: Claude Code and Codex, Git branches, privacy, tokens, platforms, troubleshooting, and uninstalling.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-faq.png">
 <meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
@@ -57,7 +57,7 @@
 
     <article>
       <h1 id="faq">Frequently asked questions</h1>
-      <p class="doc-lede">Every answer below is verified against Monot v0.25.0.</p>
+      <p class="doc-lede">Short answers about Monot.</p>
 
       <h2 id="claude-code-native">Claude Code &amp; native memory</h2>
 
@@ -65,7 +65,7 @@
       <p>Claude Code's auto memory keeps one folder per repo and loads the first 200 lines (or 25 KB) of <code>MEMORY.md</code> at startup. Monot works alongside it (and reads its topic files read-only), adding automatic per-branch handoff records, post-session fact extraction, prompt-gated recall, and automatic rot/expiry checks. See <a href="claude-code-memory-comparison.html">Auto memory vs Monot</a>.</p>
 
       <h3 id="why-not-resume">Why can't I just use <code>claude --resume</code>?</h3>
-      <p>You can, when you want to continue that conversation. <code>claude --resume</code> restores the session's history, or its compacted summary and the messages after it. Monot is for a fresh conversation: it starts with an empty context window and adds only the branch's handoff record and the few facts that match your prompt. See <a href="claude-code-memory-comparison.html#resume-vs-fresh">Resuming vs starting fresh</a>.</p>
+      <p>You can, when you want to continue that conversation. <code>claude --resume</code> restores the session's history, or its compacted summary and the messages after it; in Codex, use <code>codex resume</code>. Monot is for a fresh conversation: it starts with an empty context window (all the text the assistant sees at one time) and adds only the branch's handoff record and the few facts that match your prompt. See <a href="claude-code-memory-comparison.html#resume-vs-fresh">Resuming vs starting fresh</a>.</p>
 
       <h3 id="works-with-claude-md">Does Monot work with <code>CLAUDE.md</code>?</h3>
       <p>Yes. Keep team rules and build instructions in <code>CLAUDE.md</code> or <code>AGENTS.md</code>. Monot never writes to either file automatically; instead, extraction writes proposed standing rules to a suggestions list you review with <code>monot suggestions</code>.</p>
@@ -82,7 +82,7 @@
       <p>Switching to a different feature branch starts or updates that branch's handoff record at the end of the next turn. Returning to an earlier branch restores its record once your prompt names one of its identifiers (ticket, PR, path, commit) or after one completed turn on it. Renaming a branch with <code>git branch -m</code> moves its handoff record automatically.</p>
 
       <h3 id="new-context-window">What happens when I start a new context window?</h3>
-      <p>On a new session, <code>/clear</code>, or <code>/compact</code>, Monot clears its per-window session ledger (and on <code>/compact</code> resets the pick counter), reloads your standing habit list, and makes the branch handoff record eligible to inject again.</p>
+      <p>On a new session, <code>/clear</code>, or <code>/compact</code> (compaction: your coding agent replaces older text with a summary), Monot clears its per-window session ledger (and on <code>/compact</code> resets the pick counter), reloads your standing habit list, and makes the branch handoff record eligible to inject again. Codex has <code>/clear</code> and <code>/compact</code> too.</p>
 
       <h3 id="across-repos">Does Monot work across repositories?</h3>
       <p>Yes. Each repository has its own scoped folder under <code>~/.monot/repos/&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/</code>. Global preferences in <code>~/.monot/global/</code> apply in every repo. In addition, sibling repos sharing the same Git owner (e.g. <code>github.com/acme/web</code> and <code>github.com/acme/api</code>) can pass a handoff record when a prompt names a shared ticket or document — see <a href="handoff-records.html#when-monot-injects-a-record">routing rules</a>.</p>
@@ -96,13 +96,13 @@
       <p>Under <code>~/.monot/</code> (or the folder named by <code>MONOT_HOME</code>): plain Markdown files for facts and handoffs, two rebuildable SQLite caches (<code>index.db</code> and <code>history.db</code>), <code>extract.toml</code>, and local JSONL logs.</p>
 
       <h3 id="does-code-leave">Does my code leave my machine?</h3>
-      <p>Local handoff capture and prompt-time gate recall never touch the network. By default, extraction and picks send condensed session text (prompts, Claude text, one-line tool summaries — never tool output; redacted with gitleaks rules) plus existing candidate memory text (memory names/descriptions for picks and descriptions/bodies for deduplication, which are sent without re-scanning) to Anthropic through your local <code>claude</code> CLI. Release binaries also check GitHub once per 24 hours for new releases (sending no user text). See <a href="privacy-and-tokens.html">Privacy &amp; tokens</a>.</p>
+      <p>Local handoff capture and prompt-time gate recall never touch the network. By default, extraction and picks send condensed session text (prompts, assistant text, one-line tool summaries — never tool output; redacted with gitleaks rules) plus existing candidate memory text (memory names/descriptions for picks and descriptions/bodies for deduplication, which are sent without re-scanning) through the session's own program: to Anthropic through <code>claude</code> for a Claude Code session, and to OpenAI through <code>codex</code> for a Codex session. Release binaries also check GitHub once per 24 hours for new releases (sending no user text). See <a href="privacy-and-tokens.html">Privacy &amp; tokens</a>.</p>
 
       <h3 id="additional-tokens">Does Monot use additional tokens?</h3>
       <p>Yes, in two ways: small context injections on matching prompts (capped at ~400 tokens for gate recall, ~800 tokens once per window for a handoff record), and background model calls for extraction and picks when enabled. Run <code>monot stats</code> to inspect both counts.</p>
 
-      <h3 id="subscription-limits">Does it consume my Claude subscription limits?</h3>
-      <p>Yes. Because extraction and picks run through your local <code>claude</code> program, they count against your Claude Pro, Max, or Ultra plan usage limits. If your <code>claude</code> program is logged into an Anthropic Console account, those calls are billed as API usage.</p>
+      <h3 id="subscription-limits">Does it consume my subscription limits?</h3>
+      <p>Yes. Extraction and picks run through your own <code>claude</code> or <code>codex</code> program, so they count against your Claude Pro, Max or Ultra plan limits, or your ChatGPT plan limits. With an Anthropic Console account or a Codex API key login, the calls are billed as API usage.</p>
 
       <h3 id="without-extraction">Can I use it without model-assisted extraction or picks?</h3>
       <p>Yes. Set <code>extract = false</code> and <code>pick = false</code> in <code>~/.monot/extract.toml</code>. Handoff records, local gate recall, habit lists, and manual <code>remember</code> / <code>recall</code> MCP tools keep running completely locally with zero model calls.</p>
@@ -110,7 +110,7 @@
       <h2 id="managing-memories">Managing &amp; pruning memories</h2>
 
       <h3 id="edit-or-delete">Can I edit or delete a memory?</h3>
-      <p>Yes. Every Monot memory is a plain Markdown file you can edit or delete directly. You can also ask Claude to delete one with <code>forget</code>, hide a stale one with <code>flag</code> (for up to 14 days, or until extraction rewrites a repo fact), or list saved prior copies with <code>monot restore &lt;address&gt;</code> and put one back with <code>monot restore &lt;address&gt; --to &lt;n&gt;</code>.</p>
+      <p>Yes. Every Monot memory is a plain Markdown file you can edit or delete directly. You can also ask your assistant to delete one with <code>forget</code>, hide a stale one with <code>flag</code> (for up to 14 days, or until extraction rewrites a repo fact), or list saved prior copies with <code>monot restore &lt;address&gt;</code> and put one back with <code>monot restore &lt;address&gt; --to &lt;n&gt;</code>.</p>
 
       <h3 id="prevent-outdated">What prevents outdated memories from being recalled?</h3>
       <p>Five mechanisms: <code>state</code> facts expire after 14 days; <code>pointer</code> facts are checked against disk and dropped if their file or code symbol disappears; idle handoffs retire after 7 days; extraction reconciles older memories when new facts contradict them; and <code>flag</code> suppresses a wrong memory immediately (optional <code>demote = true</code> also hides memories delivered 5+ times without ever being used).</p>
@@ -121,13 +121,13 @@
       <p>Prebuilt release binaries support <strong>macOS on Apple silicon</strong> (<code>Darwin arm64</code>) and <strong>Linux on x86_64 and arm64</strong>. Intel macOS can build from source with Rust. Native Windows is not supported (the binary uses Unix process controls), though Linux under WSL works.</p>
 
       <h3 id="is-it-working">How do I know Monot is working?</h3>
-      <p>Run <code>monot doctor</code> in a Git repository. It checks the binary, the plugin, the settings, the login and the repository, and ends each <code>fail</code> line with the fix. Then open <code>monot dashboard</code> to watch what reaches Claude. A new install is quiet at first: the first handoff record needs one finished turn on a feature branch, and recall starts once the index holds 10 memories, Claude Code's own topic files included.</p>
+      <p>Run <code>monot doctor</code> in a Git repository. It checks the binary, the plugin, the settings, the login and the repository, and ends each <code>fail</code> line with the fix. Then open <code>monot dashboard</code> to watch what reaches the assistant. A new install is quiet at first: the first handoff record needs one finished turn on a feature branch, and recall starts once the index holds 10 memories, Claude Code's own topic files included (a Codex session counts them only when Monot is in Claude Code too).</p>
 
       <h3 id="other-agents">Does it support Codex, Cursor, or other coding agents?</h3>
-      <p>No. Monot is built specifically around Claude Code's hook lifecycle, plugin manifest, and <code>claude</code> CLI.</p>
+      <p>Codex, yes: the CLI and the desktop app on your own machine, on macOS and Linux. Codex runs Monot's hooks (commands that it runs at set moments) only after you approve them; see <a href="install.html">Install</a>. Codex cloud, Cursor and other coding agents are not supported.</p>
 
       <h3 id="disable-or-uninstall">How do I disable or uninstall it?</h3>
-      <p>Disable hooks for one session with <code>MONOT=0 claude</code>. To uninstall: run <code>claude plugin uninstall monot@monot</code> and <code>rm ~/.local/bin/monot</code>. Your Markdown memories stay under <code>~/.monot</code> unless you also remove that folder with <code>rm -rf "${MONOT_HOME:-$HOME/.monot}"</code>. Claude Code's built-in memory is never touched. See <a href="reference.html#disable-or-remove-monot">Reference</a>.</p>
+      <p>In Claude Code, turn the hooks off for one session with <code>MONOT=0 claude</code>, and uninstall with <code>claude plugin uninstall monot@monot</code>. In Codex, start <code>MONOT=0 codex --no-daemon</code>: at your first prompt you see <q>Monot is off in this session, because Codex was started with MONOT=0.</q> If you do not see that line, Monot is on. Uninstall with <code>codex plugin remove monot@monot</code> and <code>codex plugin marketplace remove monot</code>. Then <code>rm ~/.local/bin/monot</code>, unless your other coding agent still uses Monot. Your Markdown memories stay under <code>~/.monot</code> unless you also remove that folder with <code>rm -rf "${MONOT_HOME:-$HOME/.monot}"</code>. Claude Code's built-in memory is never touched. See <a href="reference.html#disable-or-remove-monot">Reference</a>.</p>
 
       <h3 id="free-open-source">Is Monot free and open source?</h3>
       <p>Yes. Monot is free and open source under the <a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. You can support ongoing work via <a href="https://github.com/sponsors/rajnandan1">GitHub Sponsors</a>.</p>
@@ -160,7 +160,7 @@
       <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

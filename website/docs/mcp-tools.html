@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MCP tools · Monot docs</title>
-<meta name="description" content="Claude can call six tools: recall, remember, forget, flag, stats and history.">
+<meta name="description" content="Claude Code and Codex can call six tools: recall, remember, forget, flag, stats and history.">
 <link rel="canonical" href="https://monot.dev/docs/mcp-tools.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Monot">
 <meta property="og:title" content="MCP tools · Monot docs">
-<meta property="og:description" content="Claude can call six tools: recall, remember, forget, flag, stats and history.">
+<meta property="og:description" content="Claude Code and Codex can call six tools: recall, remember, forget, flag, stats and history.">
 <meta property="og:url" content="https://monot.dev/docs/mcp-tools.html">
 <meta property="og:image" content="https://monot.dev/assets/og/docs-mcp-tools.png">
 <meta property="og:image:width" content="1200">
@@ -17,7 +17,7 @@
 <meta property="og:image:alt" content="The Monot docs page MCP tools: recall, remember, forget, flag, stats and history.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MCP tools · Monot docs">
-<meta name="twitter:description" content="Claude can call six tools: recall, remember, forget, flag, stats and history.">
+<meta name="twitter:description" content="Claude Code and Codex can call six tools: recall, remember, forget, flag, stats and history.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-mcp-tools.png">
 <meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
@@ -54,62 +54,62 @@
     <details class="side-mobile"><summary>Docs menu: MCP tools</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html" aria-current="page">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
     <article>
       <h1 id="mcp-tools">MCP tools</h1>
-      <p class="doc-lede">Claude can call six tools: recall, remember, forget, flag, stats and history.</p>
-<p>Each memory is a short fact from an earlier session, with an address such as <code>github.com/acme/exporter/export-format</code>. You ask Claude in plain words, and Claude calls the tool. The Monot plugin sets up the tool server, <code>monot mcp</code>, for you.</p>
+      <p class="doc-lede">The assistant, Claude or Codex, can call six tools: recall, remember, forget, flag, stats and history.</p>
+<p>Each memory is a short fact from an earlier session, with an address such as <code>github.com/acme/exporter/export-format</code>. You ask the assistant in plain words, and it calls the tool. The Monot plugin sets up the tool server, <code>monot mcp</code>, for you.</p>
 <h2 id="recall">recall</h2>
 <p>Reads a whole memory by its address, or searches by words: 5 memories, or up to 20.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 what did we decide about the export format?
-<span class="c"># claude calls recall</span>
+<span class="c"># the assistant calls recall</span>
 query: "export format"
-<span class="c"># claude sees</span>
+<span class="c"># the assistant sees</span>
 - decision 2026-11-02 github.com/acme/exporter/export-format: Exports stay CSV with a header row; JSON was dropped for size</code></pre></div>
 <h2 id="remember">remember</h2>
 <p>Saves a fact now, without waiting for extraction. It refuses a fact that holds a secret.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 remember that the Windows runner kills tests after 60 s
-<span class="c"># claude calls remember and sees</span>
+<span class="c"># the assistant calls remember and sees</span>
 Stored as github.com/acme/exporter/windows-runner-timeout (/Users/you/.monot/repos/github.com/acme/exporter/windows-runner-timeout.md)</code></pre></div>
 <h2 id="forget">forget</h2>
-<p>Deletes one memory that Monot wrote, with its saved older versions, so you cannot undo it. Claude Code's own memory files and handoff records are not deleted.</p>
+<p>Deletes one memory that Monot wrote, with its saved older versions, so you cannot undo it. Claude Code's own memory files and handoff records are not deleted. Codex asks you before it runs <code>forget</code>, and <code>codex exec</code>, which runs Codex without a chat, refuses it.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 forget the memory about the old staging URL
-<span class="c"># claude calls forget</span>
+<span class="c"># the assistant calls forget</span>
 id: github.com/acme/exporter/staging-url
-<span class="c"># claude sees</span>
+<span class="c"># the assistant sees</span>
 Forgot github.com/acme/exporter/staging-url (/Users/you/.monot/repos/github.com/acme/exporter/staging-url.md)</code></pre></div>
 <h2 id="flag">flag</h2>
-<p>Marks a memory as wrong, with a note on what is true now. Monot stops showing it to Claude at once. Extraction can rewrite it from the note; otherwise the flag clears after 14 days and the memory comes back as it was.</p>
+<p>Marks a memory as wrong, with a note on what is true now. Monot stops showing it to the assistant at once. Extraction can rewrite it from the note; otherwise the flag clears after 14 days and the memory comes back as it was.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 that memory is out of date: staging moved to staging2.acme.dev
-<span class="c"># claude calls flag</span>
+<span class="c"># the assistant calls flag</span>
 address: github.com/acme/exporter/staging-url
 note: "Staging is now staging2.acme.dev"
-<span class="c"># claude sees</span>
+<span class="c"># the assistant sees</span>
 Flagged github.com/acme/exporter/staging-url: Monot stops injecting and picking it until extraction rewrites it from the note, or for 14 days.</code></pre></div>
 <details class="more"><summary>Details</summary><p>Extraction never rewrites a built-in memory, and never rewrites a global memory from a flag, so a flag only hides one of those for 14 days. Extraction can still replace a global memory when a new fact repeats it; <code>monot restore</code> undoes that. Monot keeps flags in <code>~/.monot/flags.jsonl</code>, with secrets in the note replaced.</p></details>
 <h2 id="stats">stats</h2>
 <p>Shows how Monot did, as counts per day. Default: the last 7 days. The counts stay on your machine.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 how did monot do this week?
-<span class="c"># claude calls stats and answers from the counts</span>
+<span class="c"># the assistant calls stats and answers from the counts</span>
 
 <span class="c"># the same text in a terminal</span>
 monot stats
 monot stats --memories 2026-11-01 2026-11-07</code></pre></div>
 <details class="more"><summary>Details</summary><p>After the daily rows come the cost per used memory, the tokens of Monot's own model calls, the tokens Monot added, the prompt-cache share and a split by model. The <code>typed_used</code> column is the used signal of injections and picks on only the prompts that you typed, not those that a program such as Orca typed. <code>--memories</code> adds the memories used most, and those given 5 or more times but never used.</p></details>
 <h2 id="history">history</h2>
-<p>Searches and reads your past sessions, from the transcripts that Claude Code keeps. Tool output is left out, and secrets are replaced.</p>
-<p>When a session starts in a git repo, Monot tells Claude that it can search past sessions.</p>
+<p>Searches and reads your past sessions, from the transcripts that your coding agent keeps. Tool output is left out, and secrets are replaced. With Monot in both, it searches both, and a session marked <code>(Codex)</code> ran in Codex.</p>
+<p>When a session starts in a git repo, Monot tells the assistant that it can search past sessions.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 how did we fix the flaky upload test?
-<span class="c"># claude calls history</span>
+<span class="c"># the assistant calls history</span>
 query: "flaky upload test"
-<span class="c"># claude sees: session, turn, time, branch, snippet</span>
+<span class="c"># the assistant sees: session, turn, time, branch, snippet</span>
 8c1d2e4f-5a6b-4c7d-9e0f-1a2b3c4d5e6f turn 14 2026-11-18T10:42:07Z fix/upload-retry: the upload test fails when the mock server…</code></pre></div>
-<ul><li>Claude can search every repo, not only this one. Then another repo's text can appear here.</li><li><code>~/.monot/history.db</code> caches turns as readable text. Delete it any time; it rebuilds.</li><li>Claude Code deletes transcripts after <code>cleanupPeriodDays</code>, 30 days by default. After that, <code>history</code> cannot find the session.</li></ul>
+<ul><li>The assistant can search every repo, not only this one. Then another repo's text can appear here.</li><li><code>~/.monot/history.db</code> caches turns as readable text. Delete it any time; it rebuilds.</li><li>Claude Code deletes transcripts after <code>cleanupPeriodDays</code>, 30 days by default. Codex keeps one until you delete the conversation. Once a transcript is gone, <code>history</code> cannot find the session.</li></ul>
 <h2 id="allow-the-tools">Allow the tools</h2>
-<p>In Claude Code's "don't ask" permission mode, Claude Code denies these tools until you allow them, for example in <code>~/.claude/settings.json</code>:</p>
+<p>In Codex, nothing needs allowing, and only <code>forget</code> asks you first. In Claude Code's "don't ask" permission mode, Claude Code denies these tools until you allow them, for example in <code>~/.claude/settings.json</code>:</p>
 <div class="code" data-copy-root><div class="code-bar"><span>json</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>{
   <span class="k">"permissions"</span>: {
     <span class="k">"allow"</span>: [
@@ -138,7 +138,7 @@ query: "flaky upload test"
       <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

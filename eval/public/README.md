@@ -4,7 +4,7 @@ Made-up Claude Code sessions, memories and labels that anyone can replay through
 
 ## Run it
 
-You need Python 3, a `monot` binary that you built or installed, and Claude Code logged in. Run the commands from the repo root.
+You need Python 3, a `monot` binary that you built or installed, and a logged-in Claude Code, or a logged-in Codex for `--codex`. Run the commands from the repo root.
 
 ```
 python3 eval/public.py --binary "$(command -v monot)"
@@ -30,9 +30,21 @@ The scratch home goes into the first of these folders that is outside your home 
 
 A pick request holds the names and descriptions of the set's memories, the session so far and the prompt, and in the session's tool calls the path of the scratch home. Under `target/` that path holds the path of your checkout, so the request then names whatever that path names, such as your user name.
 
+## As Codex sessions
+
+`--codex` replays the same sessions and labels as Codex sessions, and the picks go through your own `codex`:
+
+```
+python3 eval/public.py --binary "$(command -v monot)" --codex
+```
+
+The hooks are those of `codex-plugin/hooks/hooks.json`: the replay runs their `monot` commands with `--codex`. The scratch home has Monot in Claude Code too, so the set's Claude Code memory files count. This is a setting of the replay only: a Codex user does not need Claude Code. Without a logged-in `codex` the run stops and names `--no-picks`.
+
+`--codex --no-picks` needs only Python 3 and the binary. The published Codex numbers are in [RESULTS-codex.md](RESULTS-codex.md) and [result-codex.json](result-codex.json).
+
 ## Published results
 
-[RESULTS.md](RESULTS.md) is the table of one run with picks on the maintainer's machine, and [result.json](result.json) holds the same numbers. Both give the date, the binary's version, the model and the platform.
+[RESULTS.md](RESULTS.md) is the table of one run in Claude Code with picks on the maintainer's machine, and [result.json](result.json) holds the same numbers. Both give the date, the binary's version, the model and the platform.
 
 What to expect from your run: the gate-alone counts equal the published ones, because that replay has no model in it. The default install's counts can differ a little, because a model chooses the picks. The latency depends on your machine.
 

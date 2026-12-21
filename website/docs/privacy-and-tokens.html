@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy, local storage, and token usage · Monot docs</title>
-<meta name="description" content="Exact details on where Monot stores files, what leaves your machine, secret redaction limits, Claude plan vs API billing, and local-only mode.">
+<meta name="description" content="Exact details on where Monot stores files, what leaves your machine, secret redaction limits, plan vs API billing, and local-only mode.">
 <link rel="canonical" href="https://monot.dev/docs/privacy-and-tokens.html">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Monot">
 <meta property="og:title" content="Privacy, local storage, and token usage · Monot docs">
-<meta property="og:description" content="Exact details on where Monot stores files, what leaves your machine, secret redaction limits, Claude plan vs API billing, and local-only mode.">
+<meta property="og:description" content="Exact details on where Monot stores files, what leaves your machine, secret redaction limits, plan vs API billing, and local-only mode.">
 <meta property="og:url" content="https://monot.dev/docs/privacy-and-tokens.html">
 <meta property="og:image" content="https://monot.dev/assets/og/docs-privacy-and-tokens.png">
 <meta property="og:image:width" content="1200">
@@ -17,7 +17,7 @@
 <meta property="og:image:alt" content="The Monot docs page Privacy, local storage and token usage: Where Monot stores files, and what leaves your machine.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Privacy, local storage, and token usage · Monot docs">
-<meta name="twitter:description" content="Exact details on where Monot stores files, what leaves your machine, secret redaction limits, Claude plan vs API billing, and local-only mode.">
+<meta name="twitter:description" content="Exact details on where Monot stores files, what leaves your machine, secret redaction limits, plan vs API billing, and local-only mode.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-privacy-and-tokens.png">
 <meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
@@ -63,7 +63,7 @@
       <p>Everything Monot writes stays under <code>~/.monot/</code> (or <code>MONOT_HOME</code>):</p>
       <ul>
         <li><strong>Plain Markdown files</strong>: repo facts (<code>repos/&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/*.md</code>), branch handoffs (<code>.../handoffs/*.md</code>), replaced fact versions (<code>.../replaced/*.md</code>), and global habits (<code>global/*.md</code>).</li>
-        <li><strong>Two rebuildable SQLite caches</strong>: <code>index.db</code> (FTS5 search index of Markdown files) and <code>history.db</code> (redacted cache of Claude Code's own transcripts for the <code>history</code> tool). Both are safe to delete at any time.</li>
+        <li><strong>Two rebuildable SQLite caches</strong>: <code>index.db</code> (FTS5 search index of Markdown files) and <code>history.db</code> (redacted cache of the transcripts of Claude Code and Codex for the <code>history</code> tool). Both are safe to delete at any time.</li>
         <li><strong>Local state &amp; logs</strong>: <code>extract.toml</code>, <code>log/monot.jsonl</code>, <code>flags.jsonl</code>, <code>uses.jsonl</code>, <code>sessions/</code>, <code>status/</code>, and temporary <code>picks/</code>.</li>
       </ul>
       <p>Monot runs no telemetry server and contacts no Monot-hosted backend.</p>
@@ -74,32 +74,43 @@
         <table>
           <thead><tr><th>Feature</th><th>Default</th><th>What it sends</th><th>Destination</th><th>Off switch</th></tr></thead>
           <tbody>
-            <tr><td><strong>Extraction</strong></td><td>On</td><td>Condensed finished session (prompts, Claude text, one line per tool call — no tool output) + candidate memories for deduplication.</td><td>Anthropic via <code>claude -p</code></td><td><code>extract = false</code> in <code>~/.monot/extract.toml</code></td></tr>
-            <tr><td><strong>Picks</strong></td><td>On</td><td>Prompt, condensed session turns, up to 50 memory names/descriptions (≤ 32 KB), and for ≤ 10-word prompts naming a local doc, up to 8,000 chars of that file.</td><td>Anthropic via <code>claude -p</code></td><td><code>pick = false</code> in <code>~/.monot/extract.toml</code></td></tr>
+            <tr><td><strong>Extraction</strong></td><td>On</td><td>Condensed finished session (prompts, assistant text, one line per tool call — no tool output) + candidate memories for deduplication.</td><td>Anthropic via <code>claude -p</code>, or OpenAI via <code>codex exec</code></td><td><code>extract = false</code> in <code>~/.monot/extract.toml</code></td></tr>
+            <tr><td><strong>Picks</strong></td><td>On</td><td>Prompt, condensed session turns, up to 50 memory names/descriptions (≤ 32 KB), and for ≤ 10-word prompts naming a local doc, up to 8,000 chars of that file.</td><td>Anthropic via <code>claude -p</code>, or OpenAI via <code>codex exec</code></td><td><code>pick = false</code> in <code>~/.monot/extract.toml</code></td></tr>
             <tr><td><strong>Update check</strong></td><td>On (release builds only)</td><td>Request to check the latest GitHub release, at most once in 24 h. Sends no prompt, memory, or session text.</td><td>github.com</td><td><code>update = false</code> in <code>~/.monot/extract.toml</code> (<code>MONOT_UPDATE=0</code> still works)</td></tr>
           </tbody>
         </table>
       </div>
+
+      <h2 id="two-coding-agents">Which company gets a session</h2>
+      <p>Codex sessions go to OpenAI through your own <code>codex</code> program, and Claude Code sessions go to Anthropic through your own <code>claude</code> program. Monot's background calls never send a session to the other company.</p>
+      <p>With Monot in both, the two share what it knows. A memory from one can appear in the other, and extraction compares new facts with every stored memory of the repo. The <code>history</code> tool searches both, so turns of a Claude Code session can reach OpenAI, and turns of a Codex session can reach Anthropic, after the secret scan. To keep them apart from now on, install Monot in only one: then <code>history</code> reads only that agent's transcripts. Memories already stored stay shared, because recall reads every memory of the repo and every global one, whichever agent's session it came from, until you delete it.</p>
+      <ul>
+        <li>The text of your global <code>AGENTS.md</code> goes along with each Codex call.</li>
+        <li>A Codex session that uses another model provider, such as a local model, gets no extraction and no picks.</li>
+        <li>Before each call, Monot compares the session's account with the account id in Codex's <code>auth.json</code>, and makes no call for a session of another account. If Codex keeps your login in the system keychain, Monot cannot compare the accounts, so it makes the call.</li>
+      </ul>
 
       <h2 id="local-only">Running completely offline / local-only</h2>
       <p>To keep every byte local with zero extra model calls, put this in <code>~/.monot/extract.toml</code>:</p>
       <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy offline extract.toml settings"><span>Copy</span></button></div><pre><code><span class="k">extract</span> = false
 <span class="k">pick</span> = false
 <span class="k">update</span> = false</code></pre></div>
-      <p><code>update = false</code> turns the update check off; <code>MONOT_UPDATE=0</code> still works, and a build from source never checks for updates. Branch handoffs, local gate recall, habit lists, and all six MCP tools (including manual <code>remember</code>) continue to work offline.</p>
+      <p>The last line turns the update check off; <code>MONOT_UPDATE=0</code> still works, and a build from source never checks for updates. Branch handoffs, local gate recall, habit lists, and all six MCP tools (including manual <code>remember</code>) continue to work offline.</p>
 
       <h2 id="tokens-and-billing">Token consumption and billing</h2>
       <ul>
         <li><strong>Claude plan login (Pro, Max, Ultra):</strong> Monot removes <code>ANTHROPIC_API_KEY</code> and cloud-provider env vars when invoking <code>claude -p</code> so your existing <code>claude</code> login pays. Calls count against your plan's usage limits.</li>
         <li><strong>Anthropic Console login:</strong> Calls are billed as standard API usage on your Console account.</li>
-        <li><strong>Inspect actual usage:</strong> Run <code>monot stats</code> in your terminal. Look at both <strong>Added tokens</strong> (context injected into your Claude Code turns) and <strong>Model tokens</strong> (tokens consumed by Monot's own extraction and pick runs). Note that the <code>cost</code> field in <code>monot.jsonl</code> reads 0 for Plan provider runs; <code>Model tokens</code> is the accurate measure.</li>
+        <li><strong>Codex with a ChatGPT plan:</strong> Calls count against your plan's limits. Monot removes <code>CODEX_API_KEY</code> and <code>CODEX_ACCESS_TOKEN</code> from the call, so your <code>codex</code> login pays.</li>
+        <li><strong>Codex with an API key login:</strong> Calls are billed as API usage.</li>
+        <li><strong>Inspect actual usage:</strong> Run <code>monot stats</code> in your terminal. Look at both <strong>Added tokens</strong> (context injected into your turns) and <strong>Model tokens</strong> (tokens consumed by Monot's own extraction and pick runs). Note that the <code>cost</code> field in <code>monot.jsonl</code> reads 0 for Plan provider runs; <code>Model tokens</code> is the accurate measure.</li>
       </ul>
       <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy monot stats command"><span>Copy</span></button></div><pre><code>monot stats
 monot stats --memories</code></pre></div>
 
       <h2 id="secret-redaction">Secret redaction and its limits</h2>
       <p>Before writing a handoff record, sending session transcripts, prompts, or named documents to extraction or picks, or returning <code>history</code> snippets, Monot scans that text using the default rules of <strong>gitleaks v8.30.1</strong> plus its own rule for <code>NAME=value</code> secrets (names ending in <code>PASSWORD</code>, <code>PASSWD</code>, <code>SECRET</code>, <code>TOKEN</code>, or <code>API_KEY</code> with values ≥ 4 characters) and passwords inside URLs (such as <code>postgres://user:pass@host</code>). Matches become <code>[REDACTED:&lt;rule-id&gt;]</code>, and <code>remember</code> refuses to save any fact with a detected secret.</p>
-      <p><strong>Important limitations:</strong> (1) Regex and entropy scanning cannot catch every conceivable credential or proprietary token format — any secret no rule matches is written or sent as-is. (2) Existing stored memory text — including Claude Code built-in memory topic files or hand-edited Markdown files — is not re-scanned when pick candidate names/descriptions or extraction deduplication descriptions/bodies are sent. Avoid storing secrets in hand-edited or built-in memory files, or disable extraction and picks / launch sensitive sessions with <code>MONOT=0 claude</code>.</p>
+      <p><strong>Important limitations:</strong> (1) Regex and entropy scanning cannot catch every conceivable credential or proprietary token format — any secret no rule matches is written or sent as-is. (2) Existing stored memory text — including Claude Code built-in memory topic files or hand-edited Markdown files — is not re-scanned when pick candidate names/descriptions or extraction deduplication descriptions/bodies are sent. Avoid storing secrets in hand-edited or built-in memory files, or disable extraction and picks / launch sensitive sessions with <code>MONOT=0 claude</code>, or <code>MONOT=0 codex --no-daemon</code> (<a href="reference.html#disable-or-remove-monot">how to confirm it</a>).</p>
 
       <h2 id="cross-repo-risk">Public and private repos under one Git owner</h2>
       <p>When one Git account or organization (for example <code>github.com/acme</code>) owns both a private repo and a public repo, naming a ticket ID or document from the private repo inside a public-repo session can pull that private handoff record across (routes 4 and 5 in <a href="handoff-records.html#when-monot-injects-a-record">Handoff records</a>). Monot cannot tell whether a repo is public or private, so watch what you commit or post when sharing ticket keys across public and private repos under one owner.</p>
@@ -133,7 +144,7 @@ monot stats --memories</code></pre></div>
       <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic.</p>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

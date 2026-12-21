@@ -43,7 +43,7 @@ spacing:
 
 # Monot
 
-Monot is a Claude Code plugin that gives a new session the state of the last session on the same branch, plus a few matching memories. This file describes the site in `website/`.
+Monot is a plugin for Claude Code and Codex that gives a new session the state of the last session on the same branch, plus a few matching memories. This file describes the site in `website/`.
 
 To preview the site, open `website/index.html` in a browser, or run `python3 -m http.server -d website` and open http://localhost:8000. There is no build step.
 
@@ -101,7 +101,7 @@ Sequence: nav, hero, strip, `#how-it-works`, `#demo`, `#selective`, `#privacy`, 
 - **Star count.** Off: `SHOW_STARS` in `.github/workflows/pages.yml` is `'false'`, so the deploy does not ask GitHub for it and the GitHub cell shows only its name. When it is `'true'`, the cell shows the repo's star count, such as `★ 1.2k`. `pages.yml` writes it into every page at deploy, so it is at most 24 hours old (the deploy also runs daily), and the browser makes no request for it. It shows no number when the count could not be read at deploy.
 - **Share image.** Each page has its own 1200 by 630 PNG in `assets/og/`, named in `og:image` and `twitter:image`. It shows the bar, the page title, one line of text and a lime record between two sessions. The images are screenshots and no script makes them, so a new title needs a new image.
 - **Copy button.** The label changes to "Copied" for 2 seconds, and a polite live region says it. If the browser refuses the clipboard, the text is selected.
-- **Trademark line.** Every footer ends with "Claude and Claude Code are trademarks of Anthropic. Monot is not affiliated with or endorsed by Anthropic."
+- **Trademark line.** Every footer ends with "Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI."
 
 ## Motion
 

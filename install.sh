@@ -48,7 +48,12 @@ install_monot() {
     echo "Installed monot $version at ~/.local/bin/monot"
     case ":$PATH:" in
         *":$bin:"*) ;;
-        *) echo '~/.local/bin is not on your PATH, so Claude Code cannot find monot. Add this line to ~/.zshrc or ~/.bashrc and open a new terminal: export PATH="$HOME/.local/bin:$PATH"' ;;
+        *)
+            case "${SHELL##*/}" in
+                fish) echo '~/.local/bin is not on your PATH, so Claude Code and your terminal cannot find monot (Codex finds it anyway). Run this once in fish and open a new terminal: fish_add_path ~/.local/bin' ;;
+                *) echo '~/.local/bin is not on your PATH, so Claude Code and your terminal cannot find monot (Codex finds it anyway). Add this line to ~/.zshrc or ~/.bashrc and open a new terminal: export PATH="$HOME/.local/bin:$PATH"' ;;
+            esac
+            ;;
     esac
 }
 
