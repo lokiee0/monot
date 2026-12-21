@@ -542,8 +542,14 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
             s["picks"] = json!(0);
             log(json!({"event": "ledger_cleared", "session": sid}));
         }
-        "resume" | "fork" => {}
-        _ => s = json!({"branch": branch, "repo": identity, "turns": 0, "ledger": []}),
+        "resume" => {}
+        "fork" if !codex() => {}
+        _ => {
+            s = json!({"branch": branch, "repo": identity, "turns": 0, "ledger": []});
+            if codex() {
+                fork_copy(input, sid, &mut s);
+            }
+        }
     }
     s["source"] = json!(source);
     let mut text = None;
@@ -559,6 +565,33 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
         extract::mark_ended(sid, false)?;
     }
     Ok(text)
+}
+
+/// Spec section 11 point 3: a Codex fork starts with its old session's ledger and waiting turns, and with its turn
+/// count when it is on the same branch. Its branch is its own.
+fn fork_copy(input: &Value, sid: &str, s: &mut Value) {
+    let Some(parent) = first_line(input, false)
+        .and_then(|m| m.forked_from_id)
+        .filter(|p| plain(p) && p != sid)
+    else {
+        return;
+    };
+    let old: Value = fs::read_to_string(home().join("sessions").join(format!("{parent}.json")))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if old["repo"] != s["repo"] {
+        return;
+    }
+    if old["ledger"].is_array() {
+        s["ledger"] = old["ledger"].clone();
+    }
+    if old["waiting"].is_string() {
+        s["waiting"] = old["waiting"].clone();
+    }
+    if old["branch"] == s["branch"] {
+        s["turns"] = old["turns"].clone();
+    }
 }
 
 /// The hot cache: up to 3 memories of the session's scopes that the used signal said yes to in the most sessions,
@@ -1077,22 +1110,33 @@ fn detach(args: &[&str], stdin: Stdio) -> Result<std::process::Child> {
 fn capture_job() -> Result<()> {
     let job = read_input()?;
     let sid = session_id(&job)?;
-    // ken: reads the whole transcript (p90 5 MB, max 12 MB here); read the tail if transcripts grow past ~100 MB.
-    let mut data = fs::read(job["transcript_path"].as_str().unwrap_or(""))?;
-    data.truncate(
-        job["transcript_len"]
-            .as_u64()
-            .map_or(data.len(), |n| n as usize),
-    );
-    let Some(turn) = turn::last_turn(&data, job["last_assistant_message"].as_str().unwrap_or(""))
-    else {
-        return Ok(());
+    let path = job["transcript_path"].as_str().unwrap_or("");
+    let last_message = job["last_assistant_message"].as_str().unwrap_or("");
+    let (turn, counts, inherited) = if codex() {
+        codex_turn(&job, &sid, path, last_message)?
+    } else {
+        // ken: reads the whole transcript (p90 5 MB, max 12 MB here); read the tail if transcripts grow past ~100 MB.
+        let mut data = fs::read(path)?;
+        data.truncate(
+            job["transcript_len"]
+                .as_u64()
+                .map_or(data.len(), |n| n as usize),
+        );
+        let Some(turn) = turn::last_turn(&data, last_message) else {
+            return Ok(());
+        };
+        let counts = turn.real;
+        (turn, counts, 0)
     };
     let repo = git::Repo::find(job["cwd"].as_str().unwrap_or(""));
-    if let Some(repo) = &repo {
-        extract::enqueue(&sid, job["transcript_path"].as_str().unwrap_or(""), repo)?;
-    }
     let head = repo.as_ref().and_then(|r| r.branch()).unwrap_or_default();
+    if let Some(repo) = &repo {
+        extract::enqueue(&sid, path, repo)?;
+        if codex() {
+            let noted = (turn.at > 0).then_some((turn.at, head.as_str()));
+            extract::follow(&sid, path, inherited, noted)?;
+        }
+    }
     let detached = repo.is_some() && head.is_empty();
     let scanner = (detached || git::is_task(&head)).then(scan::Scanner::new);
     let (_lock, mut s) = load_session(&sid)?;
@@ -1119,7 +1163,7 @@ fn capture_job() -> Result<()> {
     if let Some(repo) = &repo {
         s["repo"] = json!(repo.identity);
     }
-    if turn.real && job["stop_hook_active"] != true {
+    if counts && job["stop_hook_active"] != true {
         let turns = s["turns"].as_u64().unwrap_or(0) + 1;
         s["turns"] = json!(turns);
         if turns == 1 && git::is_task(&branch) {
@@ -1135,6 +1179,54 @@ fn capture_job() -> Result<()> {
     save_session(&sid, &s)?;
     detach(&["extract", "--job"], Stdio::null())?;
     Ok(())
+}
+
+/// The last turn of a Codex session at its Stop, whether it counts, and the bytes from older files. A transcript that
+/// gives no turn still counts one, with the hook's last answer and no ask, as a wake-up turn writes the record.
+fn codex_turn(job: &Value, sid: &str, path: &str, last: &str) -> Result<(turn::Turn, bool, u64)> {
+    let joined = codex::read(Path::new(path))?;
+    if joined.missing {
+        log(json!({"event": "older_file_missing", "session": sid, "transcript": path}));
+    }
+    let mut data = joined.data;
+    if let Some(len) = job["transcript_len"].as_u64().filter(|&n| n > 0) {
+        data.truncate((joined.inherited + len) as usize);
+    }
+    let found = codex::turns(&data).pop().map(|(t, _)| t);
+    let last = last.trim();
+    let holds = |t: &turn::Turn| {
+        last.is_empty()
+            || t.events
+                .iter()
+                .any(|e| matches!(e, turn::Event::Text(said) if said.trim() == last))
+    };
+    let meta = first_line(job, false).or_else(|| codex::meta(&data));
+    codex_compare(sid, meta.as_ref(), found.as_ref().is_some_and(holds));
+    let counts = found.as_ref().is_none_or(|t| t.real);
+    let mut turn = found.unwrap_or_default();
+    if !holds(&turn) {
+        turn.events.push(turn::Event::Text(last.to_string()));
+    }
+    Ok((turn, counts, joined.inherited))
+}
+
+/// Spec section 5: a Stop whose transcript gives no turn or lacks the hook's last answer is unread. Only a paginated
+/// transcript writes `codex-unread`, and only a readable Stop removes it.
+fn codex_compare(sid: &str, meta: Option<&codex::Meta>, read: bool) {
+    let marker = home().join("codex-unread");
+    let (version, mode) = meta.map_or(("", ""), |m| {
+        (m.cli_version.as_str(), m.history_mode.as_str())
+    });
+    if read && mode != "legacy" {
+        let _ = fs::remove_file(marker);
+        return;
+    }
+    log(json!({"event": "unread", "session": sid, "codex_version": version, "history_mode": mode}));
+    if mode == "paginated"
+        && let Err(e) = write_atomic(&marker, version)
+    {
+        log(json!({"event": "error", "cmd": "capture unread", "error": e.to_string()}));
+    }
 }
 
 /// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
