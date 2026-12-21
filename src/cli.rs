@@ -1,5 +1,5 @@
 use crate::mcp::{Kind, copy_name, file_of, replaced_copies};
-use crate::{git, index};
+use crate::{codex, git, index};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -137,10 +137,73 @@ fn line_of(entry: &str) -> &str {
         .map_or(line, |(l, _)| l)
 }
 
+/// `CLAUDE.md` is `agents` under another name: it links to it or imports it.
+fn includes(own: &Path, agents: &Path) -> bool {
+    let Ok(agents) = fs::canonicalize(agents) else {
+        return false;
+    };
+    let same = |file: &Path| fs::canonicalize(file).is_ok_and(|f| f == agents);
+    let dir = own.parent().unwrap_or(own);
+    let text = fs::read_to_string(own).unwrap_or_default();
+    same(own)
+        || text
+            .split_whitespace()
+            .filter_map(|w| w.strip_prefix('@'))
+            .any(|p| same(&dir.join(p)))
+}
+
+/// Codex reads `CLAUDE.md` where no `AGENTS.md` is, when its settings name it.
+fn codex_reads_claude_md(codex_home: &Path) -> bool {
+    fs::read_to_string(codex_home.join("config.toml"))
+        .unwrap_or_default()
+        .lines()
+        .any(|l| {
+            l.trim_start().starts_with("project_doc_fallback_filenames")
+                && (l.contains("\"CLAUDE.md\"") || l.contains("'CLAUDE.md'"))
+        })
+}
+
+/// The files that a suggested line goes into: for each coding agent that has Monot, the one it reads in `folder`.
+/// `codex_home` is the Codex home when Monot is installed in Codex.
+fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> Vec<PathBuf> {
+    let agents = folder.join("AGENTS.md");
+    let root = folder.join("CLAUDE.md");
+    let dot = folder.join(".claude/CLAUDE.md");
+    let Some(codex_home) = codex_home else {
+        // A new CLAUDE.md hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
+        let lone = agents.exists() && !root.exists() && !dot.exists();
+        return vec![if lone { agents } else { root }];
+    };
+    let own = [&root, &dot].into_iter().find(|f| f.exists());
+    if own.is_some_and(|own| includes(own, &agents)) {
+        return vec![agents];
+    }
+    let theirs = if !agents.exists() && root.exists() && codex_reads_claude_md(codex_home) {
+        &root
+    } else {
+        &agents
+    };
+    let mine = claude.then(|| own.unwrap_or(&agents));
+    let mut files: Vec<PathBuf> = mine
+        .into_iter()
+        .chain([theirs])
+        .map(|f| fs::canonicalize(f).unwrap_or_else(|_| f.clone()))
+        .collect();
+    files.dedup();
+    files
+}
+
+#[cfg(test)]
+fn suggestions(cwd: &Path, home: &Path, action: Option<(&str, &str)>) -> Result<String, String> {
+    suggestions_in(cwd, home, None, action)
+}
+
 /// Lists the suggestions of the repo around `cwd`, or applies or drops suggestion `n` (`--apply` or `--drop`).
-pub fn suggestions(
+/// `user_home` is where `--apply` looks for the coding agents that have Monot.
+pub fn suggestions_in(
     cwd: &Path,
     home: &Path,
+    user_home: Option<&Path>,
     action: Option<(&str, &str)>,
 ) -> Result<String, String> {
     let repo = git::Repo::find(&cwd.to_string_lossy()).ok_or("no git repository here")?;
@@ -173,22 +236,32 @@ pub fn suggestions(
         })?;
     let line = line_of(lines[at]);
     let out = if flag == "--apply" {
-        let has = |f: &str| repo.folder.join(f).exists();
-        // A new CLAUDE.md hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
-        let agents = has("AGENTS.md") && !has("CLAUDE.md") && !has(".claude/CLAUDE.md");
-        let name = if agents { "AGENTS.md" } else { "CLAUDE.md" };
-        let file = repo.folder.join(name);
-        let target = fs::canonicalize(&file).unwrap_or(file);
-        let mut doc = match fs::read_to_string(&target) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            read => read.map_err(|e| format!("cannot read {}: {e}", target.display()))?,
-        };
-        if !doc.is_empty() && !doc.ends_with('\n') {
-            doc.push('\n');
+        let claude = user_home.is_some_and(codex::installed_in_claude_code);
+        let codex_home = user_home
+            .map(codex::home)
+            .filter(|h| codex::installed_in_codex(h));
+        // Every file is read before the first is written, so a file that cannot be read leaves all of them as they were.
+        let docs = instruction_files(&repo.folder, claude, codex_home.as_deref())
+            .into_iter()
+            .map(|file| {
+                let target = fs::canonicalize(&file).unwrap_or(file);
+                let mut doc = match fs::read_to_string(&target) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                    read => read.map_err(|e| format!("cannot read {}: {e}", target.display()))?,
+                };
+                if !doc.is_empty() && !doc.ends_with('\n') {
+                    doc.push('\n');
+                }
+                doc += &format!("- {line}\n");
+                Ok((target, doc))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut added = String::new();
+        for (target, doc) in docs {
+            crate::write_atomic(&target, &doc).map_err(|e| e.to_string())?;
+            added += &format!("Added to {}: {line}\n", target.display());
         }
-        doc += &format!("- {line}\n");
-        crate::write_atomic(&target, &doc).map_err(|e| e.to_string())?;
-        format!("Added to {}: {line}\n", target.display())
+        added
     } else {
         format!("Dropped: {line}\n")
     };

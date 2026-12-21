@@ -40,7 +40,6 @@ FROM, TO = "2026-11-04T00:00:00Z", "2026-12-03T23:59:59Z"
 NEXT_SESSIONS = 2
 NEXT_DAYS = 7
 OUT = os.path.join(h.EVAL, "contradicted")
-LOG = os.path.join(os.path.dirname(h.EVAL), "log", "monot.jsonl")
 ORHOME = os.path.dirname(h.EVAL)
 CENT = 0.01  # the sensibility judge skill: one Jev call "costs a fraction of a cent"; judge.py returns no price
 MAX_EVIDENCE = 6
@@ -346,7 +345,7 @@ def cmd_candidates(args):
     renamed = dict(r.split("=", 1) for r in args.renamed)
     os.makedirs(OUT, exist_ok=True)
     lo, hi = ms(FROM), ms(TO)
-    every, changed = renamed_log(h.read(LOG), renamed)
+    every, changed = renamed_log(h.live_log(ORHOME)[0], renamed)
     window = [d for d in every if lo <= d["at"] <= hi]
     sessions = load_sessions(lo - 86400000)
     by_repo = defaultdict(list)
@@ -499,7 +498,7 @@ def cmd_hand_set(args):
     rows = {r["id"]: r for r in h.read(os.path.join(OUT, "candidates.jsonl")) + h.read(os.path.join(OUT, "no-signal.jsonl"))}
     jev = {r["id"]: r for r in h.read(os.path.join(OUT, "jev.jsonl"))}
     renamed = dict(r.split("=", 1) for r in args.renamed)
-    every, changed = renamed_log(h.read(LOG), renamed)
+    every, changed = renamed_log(h.live_log(ORHOME)[0], renamed)
     rng = random.Random(5)
     pool = sorted(i for i in jev if jev[i]["set"] == "candidate")
     agree = rng.sample(pool, min(args.n, len(pool)))
@@ -524,7 +523,7 @@ def cmd_report(args):
     hs = json.load(open(os.path.join(OUT, "hand-set.json")))
     counts = json.load(open(os.path.join(OUT, "counts.json")))
     renamed = dict(r.split("=", 1) for r in args.renamed)
-    every, changed = renamed_log(h.read(LOG), renamed)
+    every, changed = renamed_log(h.live_log(ORHOME)[0], renamed)
     sample = [(hand[i]["verdict"], jev[i]["verdict"]) for i in hs["agreement_sample"] if i in hand]
     flagged = [(hand[i]["verdict"], jev[i]["verdict"]) for i in hs["bar"] + hs["no_signal"] if i in hand]
     def memories(labels):

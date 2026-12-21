@@ -1,10 +1,13 @@
-use crate::{extract, git, index, record, update};
-use serde_json::Value;
+use crate::{codex, extract, git, index, record, update};
+use serde_json::{Value, json};
 use std::ffi::OsStr;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const OWN_TERMINAL: &str = "Run monot doctor in your own terminal, not through a coding agent";
 
 pub const HELP: &str = "\
 Usage: monot doctor
@@ -34,6 +37,7 @@ impl State {
 
 type Check = (State, String);
 
+#[derive(Clone, Copy)]
 pub struct Env<'a> {
     pub path: &'a OsStr,
     pub exe: &'a Path,
@@ -56,17 +60,55 @@ fn skip(text: impl Into<String>) -> Check {
 }
 
 pub fn run(env: &Env) -> (String, bool) {
-    let binary = binary(env);
-    let plugin = plugin(env);
-    let (settings, loaded) = settings(env.home);
-    let login_needed = loaded.is_none_or(|s| s.extract || s.pick);
-    let checks = [
-        ("binary", binary),
-        ("plugin", plugin),
-        ("settings", settings),
-        ("login", login(env, login_needed)),
-        ("repo", repo(env)),
-    ];
+    let codex_home = codex::home(env.user_home);
+    let mut claude = codex::installed_in_claude_code(env.user_home);
+    let codex = codex::installed_in_codex(&codex_home);
+    if !claude && !codex {
+        // With no sign of Codex on the machine, the lines are those of a Claude Code user.
+        claude = find(env.claude, env.path).is_some()
+            || !(codex_home.is_dir() || find_codex(env).is_some());
+    }
+    let mut checks = vec![("binary", binaries(env, claude, codex))];
+    if claude {
+        checks.push(("plugin", plugin(env)));
+    } else if !codex {
+        checks.push(("plugin", fail("Monot is in no coding agent. To add it to Claude Code or Codex, follow https://monot.dev/docs/install.html")));
+    }
+    let asked = codex.then(|| ask_codex(env));
+    if let Some(asked) = &asked {
+        checks.extend(codex_plugin(asked));
+    }
+    let (mut settings, loaded) = settings(env.home);
+    if let Some(s) = &loaded
+        && (codex || !claude)
+    {
+        let theirs = extract::setting(&extract::settings_text(env.home), "codex_model");
+        let theirs = codex.then(|| theirs.unwrap_or_else(|| extract::CODEX_MODEL.into()));
+        let models: Vec<String> = claude
+            .then(|| s.model.clone())
+            .into_iter()
+            .chain(theirs)
+            .collect();
+        settings = ok(settings_line(&models, s));
+    }
+    checks.push(("settings", settings));
+    let login_needed = loaded.as_ref().is_none_or(|s| s.extract || s.pick);
+    if claude {
+        checks.push(("login", login(env, login_needed)));
+    }
+    if let Some(asked) = &asked {
+        let extract_on = loaded.as_ref().is_none_or(|s| s.extract);
+        checks.push(("login", codex_login(asked, login_needed)));
+        checks.push((
+            "sessions",
+            sessions(env.home, &codex_home, claude, extract_on),
+        ));
+    }
+    let mut repo = repo(env);
+    if !claude {
+        repo.1 = repo.1.replace("Claude Code", "Codex");
+    }
+    checks.push(("repo", repo));
     let text = checks
         .iter()
         .map(|(name, (state, text))| format!("{:<4} {name:<8} {text}\n", state.word()))
@@ -114,6 +156,269 @@ fn binary(env: &Env) -> Check {
             found.display(),
             env.exe.display(),
             path_line(env.exe)
+        )),
+    }
+}
+
+/// Claude Code's hooks find `monot` on PATH, and Codex's hook lines look in `~/.local/bin` first.
+fn binaries(env: &Env, claude: bool, codex: bool) -> Check {
+    if claude && !codex {
+        return binary(env);
+    }
+    let local = env.user_home.join(".local/bin");
+    let dirs = [local].into_iter().chain(std::env::split_paths(env.path));
+    let wide = std::env::join_paths(dirs).unwrap_or_else(|_| env.path.into());
+    let theirs = binary(&Env {
+        path: &wide,
+        ..*env
+    });
+    match claude.then(|| binary(env)) {
+        Some(ours) if ours.0 == State::Fail => ours,
+        _ => theirs,
+    }
+}
+
+/// The `codex` that the last Codex session ran, else the one on PATH.
+fn find_codex(env: &Env) -> Option<PathBuf> {
+    let saved = std::fs::read_to_string(env.home.join("codex-path")).unwrap_or_default();
+    find(saved.trim(), env.path).or_else(|| find("codex", env.path))
+}
+
+/// What one `codex app-server` answers: its version, the hooks, the settings, the account and the plugins.
+type Asked = Result<[Value; 5], String>;
+
+fn ask_codex(env: &Env) -> Asked {
+    let program = find_codex(env).ok_or(
+        "codex is not on PATH, and no Codex session has told Monot where it is. Open a session in Codex, approve Monot's hooks there, then run monot doctor again",
+    )?;
+    let silent = || format!("codex app-server did not answer. {OWN_TERMINAL}");
+    let questions = [
+        (
+            "initialize",
+            json!({"clientInfo": {"name": "monot", "version": update::VERSION}}),
+        ),
+        ("hooks/list", json!({"cwds": [env.cwd]})),
+        ("config/read", json!({})),
+        ("account/read", json!({})),
+        ("plugin/installed", json!({})),
+    ];
+    let mut child = Command::new(program)
+        .arg("app-server")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| silent())?;
+    let (mut stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    if let Some(pipe) = &mut stdin {
+        for (id, (method, params)) in questions.iter().enumerate() {
+            // A server that is gone already gives no answers, which is reported below.
+            let _ = writeln!(
+                pipe,
+                "{}",
+                json!({"id": id, "method": method, "params": params})
+            );
+            if id == 0 {
+                let _ = writeln!(pipe, "{}", json!({"method": "initialized"}));
+            }
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stdout
+            .into_iter()
+            .flat_map(|out| BufReader::new(out).lines().map_while(Result::ok))
+        {
+            let _ = tx.send(serde_json::from_str::<Value>(&line).unwrap_or_default());
+        }
+    });
+    // The server answers only while its input is open, and ends by itself when that closes.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut answers: [Value; 5] = Default::default();
+    while answers.iter().any(Value::is_null) {
+        let Ok(mut line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        else {
+            break;
+        };
+        if let Some(slot) = line["id"]
+            .as_u64()
+            .and_then(|id| answers.get_mut(id as usize))
+        {
+            *slot = match line["result"].is_null() {
+                true => json!({"error": line["error"]}),
+                false => line["result"].take(),
+            };
+        }
+    }
+    drop(stdin);
+    while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    match answers.iter().any(Value::is_null) {
+        true => Err(silent()),
+        false => Ok(answers),
+    }
+}
+
+/// The `plugin` line of Codex and, unless something stops every hook, the `hooks` line.
+fn codex_plugin(asked: &Asked) -> Vec<(&'static str, Check)> {
+    let [init, listed, _, _, plugins] = match asked {
+        Ok(answers) => answers,
+        Err(why) => {
+            let installed = ok(format!("{} is installed in Codex", update::PLUGIN));
+            return vec![("plugin", installed), ("hooks", skip(why.as_str()))];
+        }
+    };
+    let version = init["userAgent"]
+        .as_str()
+        .and_then(|a| a.split(['/', ' ']).nth(1));
+    let shown = version.unwrap_or("of an unknown version");
+    if version.is_some_and(codex::too_old) {
+        return vec![(
+            "plugin",
+            fail(format!(
+                "Codex {shown} is too old for Monot. Update Codex to 0.157.0 or later"
+            )),
+        )];
+    }
+    let here = &listed["data"][0];
+    if let Some(why) = here["errors"][0]["message"].as_str() {
+        return vec![(
+            "plugin",
+            fail(format!(
+                "Codex {shown} cannot read its settings, so no hook runs. Fix this: {why}"
+            )),
+        )];
+    }
+    let disabled = plugins["marketplaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|m| m["plugins"].as_array().into_iter().flatten())
+        .any(|p| p["id"] == update::PLUGIN && p["enabled"] == false);
+    if disabled {
+        return vec![(
+            "plugin",
+            fail(format!(
+                "{} is installed in Codex but disabled. Run codex, type /plugins and enable monot",
+                update::PLUGIN
+            )),
+        )];
+    }
+    let plugin = ok(format!(
+        "{} is installed and enabled in Codex {shown}",
+        update::PLUGIN
+    ));
+    let ours: Vec<&Value> = here["hooks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|h| h["pluginId"] == update::PLUGIN)
+        .collect();
+    let n = ours.len();
+    let waiting = ours
+        .iter()
+        .filter(|h| h["trustStatus"] != "trusted" && h["trustStatus"] != "managed")
+        .count();
+    let off = ours.iter().filter(|h| h["enabled"] == false).count();
+    let warning = here["warnings"][0]
+        .as_str()
+        .or_else(|| listed["error"]["message"].as_str());
+    let hooks = match warning {
+        Some(why) if n == 0 => skip(format!(
+            "Codex could not check the hooks: {why}. {OWN_TERMINAL}"
+        )),
+        _ if n == 0 => fail(
+            "Codex runs no hook of Monot. Look for hooks = false under [features] in Codex's config.toml and remove it",
+        ),
+        _ if waiting > 0 => fail(format!(
+            "{waiting} of {n} hooks wait for your approval in Codex, and a hook without it does not run. Run codex and choose Trust all and continue, or Review hooks to read them first"
+        )),
+        _ if off > 0 => fail(format!(
+            "hooks turned off in Codex: {off} of {n}. Run codex, type /hooks and turn them on"
+        )),
+        _ => ok(format!("all {n} hooks are approved in Codex")),
+    };
+    vec![("plugin", plugin), ("hooks", hooks)]
+}
+
+fn codex_login(asked: &Asked, needed: bool) -> Check {
+    if !needed {
+        return skip("extract.toml turns extraction and picks off, so nothing needs the login");
+    }
+    let [_, _, config, account, _] = match asked {
+        Ok(answers) => answers,
+        Err(why) => return skip(why.as_str()),
+    };
+    if let Some(provider) = config["config"]["model_provider"]
+        .as_str()
+        .filter(|p| *p != "openai")
+    {
+        return skip(format!(
+            "Codex uses the model provider {provider}, so Monot makes no model call for its sessions: no extraction and no picks"
+        ));
+    }
+    if let Some(why) = account["error"]["message"].as_str() {
+        return skip(format!(
+            "Codex could not read the login: {why}. {OWN_TERMINAL}"
+        ));
+    }
+    match account["account"]["type"].as_str() {
+        Some("chatgpt") => ok("codex is logged in with ChatGPT"),
+        Some("apiKey") => ok("codex is logged in with an API key"),
+        Some(other) => ok(format!("codex is logged in with {other}")),
+        None => fail("codex is not logged in. Run: codex login"),
+    }
+}
+
+/// The Codex sessions with new turns that extraction leaves in the queue because of their account.
+fn waiting(home: &Path, codex_home: &Path) -> usize {
+    std::fs::read_dir(home.join("extract"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|item| item.path())
+        .filter(|path| path.extension().is_some_and(|x| x == "json"))
+        .filter_map(|path| serde_json::from_str::<Value>(&std::fs::read_to_string(path).ok()?).ok())
+        .filter(|e| e["coding_agent"] == "codex" && e["failed"] != true)
+        .filter_map(|e| {
+            let transcript = Path::new(e["transcript"].as_str()?);
+            let size = codex::size(transcript, e["inherited"].as_u64().unwrap_or(0))?;
+            let unread =
+                size > e["cursor"].as_u64().unwrap_or(0) && Some(size) != e["held"].as_u64();
+            (unread && extract::kept_back(transcript, codex_home) == Some("account")).then_some(())
+        })
+        .count()
+}
+
+fn sessions(home: &Path, codex_home: &Path, claude: bool, extract_on: bool) -> Check {
+    if let Ok(version) = std::fs::read_to_string(home.join("codex-unread")) {
+        return fail(format!(
+            "Monot cannot read the session files of Codex {}, so it stores nothing new from them. Update Monot: {}",
+            version.trim(),
+            crate::INSTALL
+        ));
+    }
+    match if extract_on {
+        waiting(home, codex_home)
+    } else {
+        0
+    } {
+        0 => ok(format!(
+            "history searches the sessions of {}",
+            if claude {
+                "Claude Code and Codex"
+            } else {
+                "Codex"
+            }
+        )),
+        1 => skip(
+            "1 Codex session waits: it did not run under the ChatGPT account that is signed in now",
+        ),
+        n => skip(format!(
+            "{n} Codex sessions wait: they did not run under the ChatGPT account that is signed in now"
         )),
     }
 }
@@ -183,6 +488,19 @@ fn plugin_state(list: &Value, binary: &str) -> Check {
     ))
 }
 
+fn settings_line(models: &[String], s: &extract::Settings) -> String {
+    let word = |on| if on { "on" } else { "off" };
+    let models = match models.is_empty() {
+        true => String::new(),
+        false => format!("model {}, ", models.join(" and ")),
+    };
+    format!(
+        "{models}extraction {}, picks {}",
+        word(s.extract),
+        word(s.pick)
+    )
+}
+
 fn settings(home: &Path) -> (Check, Option<extract::Settings>) {
     let path = home.join("extract.toml");
     if path.symlink_metadata().is_err() {
@@ -192,16 +510,10 @@ fn settings(home: &Path) -> (Check, Option<extract::Settings>) {
         );
     }
     match extract::Settings::load(home) {
-        Ok(s) => {
-            let word = |on| if on { "on" } else { "off" };
-            let text = format!(
-                "model {}, extraction {}, picks {}",
-                s.model,
-                word(s.extract),
-                word(s.pick)
-            );
-            (ok(text), Some(s))
-        }
+        Ok(s) => (
+            ok(settings_line(std::slice::from_ref(&s.model), &s)),
+            Some(s),
+        ),
         Err(e) => (
             fail(format!(
                 "{e}. Fix: set provider = \"claude-code\" in {}",

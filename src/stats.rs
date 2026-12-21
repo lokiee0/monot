@@ -1,3 +1,4 @@
+use crate::codex;
 use crate::index::IDENT;
 use crate::turn::{self, Event, Turn};
 use regex::Regex;
@@ -121,7 +122,7 @@ struct Typed {
     push_used: BTreeMap<String, Used>,
 }
 
-/// One local day's row (spec section 4): every field, in this order.
+/// One local day's row: every field, in the order the rows file stores them.
 #[derive(Serialize, Default)]
 pub(crate) struct Row {
     day: String,
@@ -168,6 +169,9 @@ pub(crate) struct Row {
     hot_used: Used,
     model_tokens: ModelTokens,
     typed: Typed,
+    /// The same fields once more, over only the Codex sessions; a day without one has no such field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codex: Option<Value>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -217,7 +221,7 @@ pub fn job() -> crate::Result<()> {
 }
 
 fn attempt() -> crate::Result<()> {
-    let (lines, files) = {
+    let read = {
         let Some(_lock) = lock()? else {
             return Ok(());
         };
@@ -226,11 +230,25 @@ fn attempt() -> crate::Result<()> {
         };
         read
     };
-    write_uses(&lines, &files)
+    let mut unread: HashSet<&str> =
+        read.lines.iter().filter(|(_, e)| e["event"] == "unread").filter_map(|(_, e)| e["session"].as_str()).collect();
+    for line in &read.unread {
+        if unread.insert(line["session"].as_str().unwrap_or("")) {
+            crate::log(line.clone());
+        }
+    }
+    write_uses(&read.lines, &read.files, &unread)
 }
 
-/// What the rows were counted from.
-type Read = (Vec<(String, Value)>, HashMap<String, PathBuf>);
+/// What the rows were counted from, and an `unread` line for each transcript that gave the count nothing.
+struct Read {
+    lines: Vec<(String, Value)>,
+    files: Files,
+    unread: Vec<Value>,
+}
+
+/// A session's transcript, and whether Codex wrote it.
+type Files = HashMap<String, (PathBuf, bool)>;
 
 /// Replaces the rows file in one write, once in 24 hours; the caller holds `lock()`.
 fn recompute_due() -> crate::Result<Option<Read>> {
@@ -294,23 +312,28 @@ fn rebuild() -> crate::Result<(Vec<u8>, Read)> {
     let versions = versions_by_day(&lines);
     open.retain(|day, _| !finals.contains(day));
 
-    let mut fresh: BTreeMap<&str, Row> = open
-        .iter()
-        .map(|(day, day_lines)| {
-            let mut row = count(day_lines);
-            row.day = day.to_string();
-            row.written_at = now;
-            row.versions = versions[day].clone();
-            (*day, row)
-        })
-        .collect();
-    let files = transcripts()?;
-    check_transcripts(&lines, &mut fresh, &files)?;
-    for (day, row) in fresh {
+    let mut fresh: BTreeMap<&str, Row> = open.iter().map(|(day, day_lines)| (*day, count(day_lines))).collect();
+    let theirs: Vec<(String, Value)> = lines.iter().filter(|(_, e)| e["coding_agent"] == "codex").cloned().collect();
+    let files = transcripts(!theirs.is_empty())?;
+    let unread = check_transcripts(&lines, &mut fresh, &files)?;
+    let mut codex_lines: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+    for (day, e) in theirs.iter().filter(|(day, _)| open.contains_key(day.as_str())) {
+        codex_lines.entry(day).or_default().push(e);
+    }
+    let mut blocks: BTreeMap<&str, Row> = codex_lines.iter().map(|(day, day_lines)| (*day, count(day_lines))).collect();
+    check_transcripts(&theirs, &mut blocks, &files)?;
+    for (day, mut row) in fresh {
+        row.day = day.to_string();
+        row.written_at = now;
+        row.versions = versions[day].clone();
+        row.codex = blocks.remove(day).map(serde_json::to_value).transpose()?;
+        if let Some(Value::Object(block)) = &mut row.codex {
+            block.retain(|field, _| !["day", "written_at", "versions"].contains(&field.as_str()));
+        }
         rows.insert(day.to_string(), serde_json::to_vec(&row)?);
     }
     let text: Vec<u8> = rows.into_values().flat_map(|mut l| { l.push(b'\n'); l }).collect();
-    Ok((text, (lines, files)))
+    Ok((text, Read { lines, files, unread }))
 }
 
 /// One memory's line in the uses file.
@@ -347,7 +370,7 @@ fn uses_days_file() -> PathBuf {
 /// The uses file from the whole log: each memory the gate injected or a pick delivered, how often the used signal said
 /// yes, in how many sessions, and the local day of the last yes. Every other kind of line, a push included, is left out.
 /// Only the job writes it, after it lets go of the stats lock, and then loads it into the index for demotion and the hot cache.
-fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> crate::Result<()> {
+fn write_uses(lines: &[(String, Value)], files: &Files, unread: &HashSet<&str>) -> crate::Result<()> {
     let mut finals: UsesByDay = String::from_utf8_lossy(&read_or_empty(&uses_days_file())?)
         .lines()
         .filter_map(|l| serde_json::from_str::<UsesDay>(l).ok())
@@ -356,7 +379,9 @@ fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> cr
     let picks = picks_of(lines);
     let mut open: UsesByDay = BTreeMap::new();
     let mut given: HashMap<&str, Vec<(&str, &Value)>> = HashMap::new();
-    for (day, e) in lines.iter().filter(|(day, _)| !finals.contains_key(day)) {
+    // Nobody can judge a delivery in a transcript that Monot cannot read, so it is no delivery without a use.
+    let judged = |e: &Value| e["session"].as_str().is_none_or(|sid| !unread.contains(sid));
+    for (day, e) in lines.iter().filter(|(day, e)| !finals.contains_key(day) && judged(e)) {
         let counts = open.entry(day.clone()).or_default();
         let memories = match e["event"].as_str() {
             Some("recall") => gate_injections(e),
@@ -371,10 +396,9 @@ fn write_uses(lines: &[(String, Value)], files: &HashMap<String, PathBuf>) -> cr
         }
     }
     for (sid, items) in given {
-        let Some(data) = transcript(files, sid)? else {
+        let Some(s) = session(files, sid)? else {
             continue;
         };
-        let s = Session::new(&data);
         for (day, e) in items {
             let yes: Vec<&str> = if e["event"] == "recall" {
                 let verdicts = injections_used(&s, e).map(|(_, v)| v).unwrap_or_default();
@@ -437,7 +461,7 @@ fn day_end_ms(day: &str) -> crate::Result<u64> {
     Ok(end as u64 * 1000)
 }
 
-/// One value from the SQLite the binary bundles, which knows the machine's local time (spec section 6.1).
+/// One value from the bundled SQLite, which knows the machine's local time.
 fn sql<T: rusqlite::types::FromSql>(query: &str, v: impl rusqlite::ToSql) -> crate::Result<T> {
     thread_local!(static DB: rusqlite::Result<rusqlite::Connection> = rusqlite::Connection::open_in_memory());
     DB.with(|db| {
@@ -504,7 +528,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
     let mut chars = Added::default();
     let n = |v: &Value| v.as_u64().unwrap_or(0);
     for e in lines {
-        if let Some(s) = e["session"].as_str().filter(|s| !s.is_empty() && e["event"] != "hot") {
+        if let Some(s) = e["session"].as_str().filter(|s| !s.is_empty() && e["event"] != "hot" && e["event"] != "unread") {
             sessions.insert(s);
         }
         match e["event"].as_str().unwrap_or("") {
@@ -549,7 +573,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
                 chars.pushes += n(&e["chars"]);
             }
             "extract" => {
-                r.extraction_runs += u64::from(e.get("to").is_some());
+                r.extraction_runs += u64::from(e.get("to").is_some() && e.get("skip").is_none());
                 r.strikes += u64::from(e.get("strike").is_some());
                 r.failed_sessions += u64::from(e["failed"] == true);
                 r.stops += u64::from(e.get("stop").is_some());
@@ -583,13 +607,14 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
     r
 }
 
-/// The transcript numbers of the open days (spec section 5), one session's transcript at a time; the cache share and
+/// The transcript numbers of the open days, one session's transcript at a time; the cache share and
 /// the split by model read each session with a line on an open day, by the turns that started on it.
 fn check_transcripts(
     lines: &[(String, Value)],
     rows: &mut BTreeMap<&str, Row>,
-    files: &HashMap<String, PathBuf>,
-) -> crate::Result<()> {
+    files: &Files,
+) -> crate::Result<Vec<Value>> {
+    let mut unread = vec![];
     let mut recalls: HashMap<&str, Vec<&Value>> = HashMap::new();
     let picks = picks_of(lines);
     let mut checks: HashMap<&str, Vec<(&str, &Value)>> = HashMap::new();
@@ -623,10 +648,13 @@ fn check_transcripts(
     let mut model_sessions: BTreeMap<(String, String), HashSet<&str>> = BTreeMap::new();
     let sids: std::collections::BTreeSet<&str> = checks.keys().chain(days_of.keys()).copied().collect();
     for sid in sids {
-        let Some(data) = transcript(files, sid)? else {
+        let Some(s) = session(files, sid)? else {
             continue;
         };
-        let s = Session::new(&data);
+        if let Some((version, history_mode)) = &s.unread {
+            unread.push(json!({"event": "unread", "session": sid, "codex_version": version,
+                               "history_mode": history_mode, "coding_agent": "codex"}));
+        }
         for (day, e) in checks.remove(sid).unwrap_or_default() {
             let row = rows.get_mut(day).expect("a check only for an open day");
             match e["event"].as_str().unwrap_or("") {
@@ -686,7 +714,7 @@ fn check_transcripts(
                             Verdict::Unjudged => row.right_pushes.unjudged += 1,
                         }
                     }
-                    if e["how"] != "compact" {
+                    if !matches!(e["how"].as_str(), Some("compact" | "return")) {
                         row.late_pushes.judged += 1;
                         row.late_pushes.late += u64::from(s.late(t, &branch));
                     }
@@ -718,7 +746,7 @@ fn check_transcripts(
         let row = rows.get_mut(day.as_str()).expect("an open day of the session");
         row.models.entry(model).or_default().sessions = sessions.len();
     }
-    Ok(())
+    Ok(unread)
 }
 
 /// The local day of a time in ms since 1970; None for 0, a turn without a timestamp.
@@ -816,29 +844,50 @@ fn strings(list: &Value) -> Vec<String> {
 }
 
 /// `~/.claude/projects/*/<session>.jsonl` by session, listed once per run; of two, the later path as the harness's
-/// sorted glob keeps.
-fn transcripts() -> crate::Result<HashMap<String, PathBuf>> {
+/// sorted glob keeps. With `with_codex`, also the newest file of each session of the Codex home, packed and archived too.
+fn transcripts(with_codex: bool) -> crate::Result<Files> {
     let list = |dir: &Path| {
         let entries = fs::read_dir(dir).and_then(|d| d.collect::<std::io::Result<Vec<_>>>());
         crate::Result::Ok(if_there(dir, entries)?.unwrap_or_default())
     };
-    let mut out: HashMap<String, PathBuf> = HashMap::new();
+    let mut out = Files::new();
     for dir in list(&crate::user_home().join(".claude").join("projects"))? {
         for file in list(&dir.path())? {
             let path = file.path();
             let Some(sid) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "jsonl")) else {
                 continue;
             };
-            if out.get(sid).is_none_or(|p| *p < path) {
-                out.insert(sid.to_string(), path.clone());
+            if out.get(sid).is_none_or(|(p, _)| *p < path) {
+                out.insert(sid.to_string(), (path.clone(), false));
+            }
+        }
+    }
+    if with_codex {
+        let home = codex::home(&crate::user_home());
+        for path in codex::list(&home).map_err(|e| format!("{}: {e}", home.display()))? {
+            if let Some(sid) = codex::session_of(&path) {
+                out.insert(sid.to_string(), (path.clone(), true));
             }
         }
     }
     Ok(out)
 }
 
-fn transcript(files: &HashMap<String, PathBuf>, sid: &str) -> crate::Result<Option<Vec<u8>>> {
-    files.get(sid).map_or(Ok(None), |p| if_there(p, fs::read(p)))
+fn session(files: &Files, sid: &str) -> crate::Result<Option<Session>> {
+    let Some((path, by_codex)) = files.get(sid) else {
+        return Ok(None);
+    };
+    if !by_codex {
+        return Ok(if_there(path, fs::read(path))?.map(|data| Session::new(&data)));
+    }
+    Ok(if_there(path, codex::read(path))?.map(|joined| Session::codex(&joined.data, &noted_branches(sid))))
+}
+
+/// The `branches` of the session's queue entry: the branch at the end of each turn, which the capture job notes.
+fn noted_branches(sid: &str) -> Vec<(i64, String)> {
+    let entry = fs::read(crate::home().join("extract").join(format!("{sid}.json"))).unwrap_or_default();
+    let entry: Value = serde_json::from_slice(&entry).unwrap_or_default();
+    serde_json::from_value(entry["branches"].clone()).unwrap_or_default()
 }
 
 /// None for a path that is gone or that Monot may not read. Any other error may pass, so it fails the run: counts without
@@ -860,6 +909,8 @@ struct Session {
     tickets: HashSet<String>,
     /// The queued prompts, by time and hash.
     queued: Vec<(i64, String)>,
+    /// The Codex version and history mode of a transcript that Monot cannot read.
+    unread: Option<(String, String)>,
 }
 
 enum Verdict {
@@ -870,7 +921,21 @@ enum Verdict {
 
 impl Session {
     fn new(transcript: &[u8]) -> Session {
-        let turns: Vec<Turn> = turn::turns(transcript).into_iter().map(|(t, _)| t).collect();
+        Session::of(turn::turns(transcript), turn::queued(transcript))
+    }
+
+    /// A damaged packed file is read as empty, and a legacy file holds no turns.
+    fn codex(transcript: &[u8], branches: &[(i64, String)]) -> Session {
+        let mut turns = codex::turns(transcript);
+        codex::on_branches(&mut turns, branches);
+        let meta = codex::meta(transcript);
+        let unread = (transcript.is_empty() || meta.as_ref().is_some_and(|m| m.history_mode == "legacy"))
+            .then(|| meta.map_or_else(Default::default, |m| (m.cli_version, m.history_mode)));
+        Session { unread, ..Session::of(turns, vec![]) }
+    }
+
+    fn of(turns: Vec<(Turn, usize)>, queued: Vec<(i64, String)>) -> Session {
+        let turns: Vec<Turn> = turns.into_iter().map(|(t, _)| t).collect();
         let real: Vec<usize> = (0..turns.len())
             .filter(|&i| turns[i].real && (turns[i].answered || !turns[i].ask.starts_with('/')))
             .collect();
@@ -882,7 +947,7 @@ impl Session {
                 turn::tickets(ask).into_iter().chain(lower)
             })
             .collect();
-        Session { turns, real, tickets, queued: turn::queued(transcript) }
+        Session { turns, real, tickets, queued, unread: None }
     }
 
     /// The turn of a `promptId`; an empty id names none.
@@ -1052,7 +1117,7 @@ enum Cell {
     Text(String),
 }
 
-/// The `stats` tool's text (spec section 8.6) of a rows file's bytes: the line on their age, the header, one line per row
+/// The `stats` tool's text of a rows file's bytes: the line on their age, the header, one line per row
 /// from `from` to `to`, and the totals line.
 fn table(from: &str, to: &str, rows: &[u8]) -> crate::Result<String> {
     let rows: Vec<Value> = String::from_utf8_lossy(rows).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -1108,21 +1173,54 @@ fn summary(rows: &[&Value]) -> Vec<String> {
         .iter()
         .map(|(m, [s, i, y, j])| format!("{m}: sessions {s}, injections {i}, used_signal {y}/{j}"))
         .collect();
-    let model = |of: &str| {
-        let n = |k: &str| sum(&format!("/model_tokens/{of}/{k}"));
-        format!("{} runs, {} in, {} out", n("runs"), n("input"), n("output"))
-    };
-    vec![
+    // A row is both coding agents and its `codex` block only Codex, so Claude Code is the difference.
+    let in_codex = |p: &str| sum(&format!("/codex{p}"));
+    let in_claude = |p: &str| sum(p) - in_codex(p);
+    let (claude, codex) = (in_claude("/sessions") > 0, in_codex("/sessions") > 0);
+    let calls = |program: &str, sum: &dyn Fn(&str) -> u64| {
+        let model = |of: &str| {
+            let n = |k: &str| sum(&format!("/model_tokens/{of}/{k}"));
+            format!("{} runs, {} in, {} out", n("runs"), n("input"), n("output"))
+        };
         format!(
-            "Extraction cost per used memory: {per} ({cost:.2} USD of extraction over {} used-signal yes: {injections} \
-             injections, {picks} picks).",
-            injections + picks
-        ),
-        format!(
-            "Model tokens of Monot's own claude calls, cached input included: picks {}; extraction {}.",
+            "Model tokens of Monot's own {program} calls, cached input included: picks {}; extraction {}.",
             model("picks"),
             model("extraction")
-        ),
+        )
+    };
+    let shares = |sum: &dyn Fn(&str) -> u64| {
+        format!(
+            "sessions {}, prompts {}, injections {}, used_signal {}/{}, picks_used {}/{}",
+            sum("/sessions"),
+            sum("/prompts"),
+            sum("/injections"),
+            sum("/used_signal/yes"),
+            sum("/used_signal/judged"),
+            sum("/picks_used/yes"),
+            sum("/picks_used/judged")
+        )
+    };
+    let cost_line = if codex && !claude {
+        "Extraction cost per used memory: -, because codex reports no cost.".to_string()
+    } else {
+        let without = if codex { " Extraction of Codex sessions is not in it, because codex reports no cost." } else { "" };
+        format!(
+            "Extraction cost per used memory: {per} ({cost:.2} USD of extraction over {} used-signal yes: {injections} \
+             injections, {picks} picks).{without}",
+            injections + picks
+        )
+    };
+    let mut lines = vec![cost_line];
+    if claude && codex {
+        lines.push(format!("By coding agent: Claude Code: {}; Codex: {}.", shares(&in_claude), shares(&in_codex)));
+    }
+    if claude || !codex {
+        lines.push(calls("claude", &in_claude));
+    }
+    if codex {
+        lines.push(calls("codex", &in_codex));
+    }
+    lines.extend([
         format!(
             "Added tokens, estimated as characters / 4: injections {}, picks {}, pushes {}. Cached input share: \
              {read}/{total} tokens ({share}).",
@@ -1141,7 +1239,8 @@ fn summary(rows: &[&Value]) -> Vec<String> {
             true => "By model: no transcript named a model.".to_string(),
             false => format!("By model, sessions counted once a day: {}.", by_model.join("; ")),
         },
-    ]
+    ]);
+    lines
 }
 
 /// The memory lists of the uses file: the 10 memories the used signal said yes to most, then each memory delivered 5 or
