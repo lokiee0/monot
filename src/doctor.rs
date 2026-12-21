@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The model of Monot's calls for a Codex session, when `extract.toml` has no `codex_model` line.
-const CODEX_MODEL: &str = "gpt-6-luna";
 const OWN_TERMINAL: &str = "Run monot doctor in your own terminal, not through a coding agent";
 
 pub const HELP: &str = "\
@@ -85,7 +83,7 @@ pub fn run(env: &Env) -> (String, bool) {
         && (codex || !claude)
     {
         let theirs = extract::setting(&extract::settings_text(env.home), "codex_model");
-        let theirs = codex.then(|| theirs.unwrap_or_else(|| CODEX_MODEL.into()));
+        let theirs = codex.then(|| theirs.unwrap_or_else(|| extract::CODEX_MODEL.into()));
         let models: Vec<String> = claude
             .then(|| s.model.clone())
             .into_iter()

@@ -347,17 +347,12 @@ pub fn work() -> crate::Result<()> {
 }
 
 /// Why a Codex session's text goes to no model: the session's own calls did not go to OpenAI, or another account than
-/// the one now logged in made it. Without `auth.json`, as with a keychain login, the accounts cannot be compared.
+/// the one now logged in made it.
 pub(crate) fn kept_back(transcript: &str) -> Option<&'static str> {
     let Some(meta) = codex::head(Path::new(transcript)).filter(|m| m.model_provider == "openai") else {
         return Some("model provider");
     };
-    let auth = match fs::read_to_string(codex::home(&crate::user_home()).join("auth.json")) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        auth => auth.unwrap_or_default(),
-    };
-    let auth: Value = serde_json::from_str(&auth).unwrap_or_default();
-    (auth["tokens"]["account_id"].as_str() != meta.creator_account_id.as_deref()).then_some("account")
+    codex::other_account(&meta, &codex::home(&crate::user_home())).then_some("account")
 }
 
 /// The update job and install.sh swap in a new binary by rename, so the file at this path gets a new inode.
@@ -1582,7 +1577,8 @@ fn unfenced(text: &str) -> &str {
         .map_or(t, str::trim)
 }
 
-const CODEX_MODEL: &str = "gpt-6-luna";
+/// The model of Monot's calls for a Codex session, when `extract.toml` has no `codex_model` line.
+pub(crate) const CODEX_MODEL: &str = "gpt-6-luna";
 const CODEX_EFFORT: &str = "high";
 /// `codex exec` refuses a longer input with a line on stderr and no event.
 const CODEX_INPUT: usize = 1 << 20;
