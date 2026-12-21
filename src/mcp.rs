@@ -1,7 +1,7 @@
-use crate::{git, history, index, record, scan, stats};
+use crate::{codex, git, history, index, record, scan, stats};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolRequestParams, CallToolResponse, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
@@ -15,6 +15,9 @@ const MAX_K: usize = 20;
 const DESCRIPTION_CHARS: usize = 150;
 const TAIL_BYTES: u64 = 64 * 1024;
 const NOTE_CHARS: usize = 300;
+const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot injects nothing and records nothing. \
+    Unless Codex was started with MONOT=0, they wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
+    in the Codex CLI, start codex and choose Trust all and continue.";
 /// Codex shows the model only the first line of a server's instructions, cut at 250 characters.
 const CODEX_INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`: stored decisions, preferences, pointers. \
     `history`: search earlier conversations. `remember`: the user says to remember something. `flag`, `forget`: a \
@@ -398,6 +401,20 @@ impl Server {
             .map_or_else(|| self.session.clone(), |s| s.id.clone())
     }
 
+    /// Codex runs no hook that the user has not approved, and the desktop app says so only in its settings. The
+    /// hooks of a skipped session run and keep no state, so its transcript decides for it.
+    fn hooks_wait(&self) -> bool {
+        if self.home.join("sessions").join(format!("{}.json", self.session)).exists() {
+            return false;
+        }
+        codex::list(&codex::home(&self.user_home))
+            .unwrap_or_default()
+            .iter()
+            .find(|p| codex::session_of(p) == Some(&self.session))
+            .and_then(|p| codex::head(p))
+            .is_some_and(|m| codex::skip(Some(&m)).is_none())
+    }
+
     // ken: the session ID is read once, so a server that outlives `/clear` reads the older transcript; re-read it when a stale ID is measured.
     fn repo(&self) -> Option<git::Repo> {
         git::Repo::find(&self.cwd).or_else(|| {
@@ -444,7 +461,14 @@ impl ServerHandler for Server {
         {
             server.session = session.to_string();
         }
-        Self::tool_router().call(ToolCallContext::new(&server, request, context)).await
+        let mut response = Self::tool_router().call(ToolCallContext::new(&server, request, context)).await?;
+        if crate::codex()
+            && let CallToolResponse::Complete(result) = &mut response
+            && server.hooks_wait()
+        {
+            result.content.insert(0, ContentBlock::text(HOOKS_WAIT));
+        }
+        Ok(response)
     }
 }
 

@@ -235,6 +235,95 @@ fn source(w: &World, name: &str) -> String {
     source.split(' ').next().unwrap().to_string()
 }
 
+/// A session starts or gets a prompt: Codex runs Monot's hook only after the user approved it.
+fn hook(w: &World, id: &str, transcript: &Path) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_monot"))
+        .args(["recall", "--codex"])
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("MONOT_HOME", w.monot())
+        .env("MONOT_UPDATE", "0")
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let input = json!({"session_id": id, "transcript_path": transcript, "cwd": w.folder, "prompt": "Count the heron."});
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot injects nothing and records nothing. \
+    Unless Codex was started with MONOT=0, they wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
+    in the Codex CLI, start codex and choose Trust all and continue.";
+
+fn blocks(m: &mut Mcp, session: &str, name: &str, args: Value) -> Vec<String> {
+    let meta = json!({"sessionId": session, "threadId": session});
+    let r = m.call(
+        "tools/call",
+        json!({"name": name, "arguments": args, "_meta": meta}),
+    );
+    let content = r["result"]["content"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{r}"));
+    content
+        .iter()
+        .map(|c| c["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn each_result_of_a_codex_session_without_a_hook_starts_with_the_approval_line() {
+    let w = World::new("waiting");
+    w.codex("waiting", json!({}), &["Count the heron."], 0);
+    let mut m = Mcp::codex(&w);
+    let found = blocks(&mut m, "waiting", "recall", json!({"query": "heron"}));
+    assert_eq!(found, [HOOKS_WAIT, "No memory matches."]);
+    let refused = blocks(&mut m, "waiting", "forget", json!({"id": "global/none"}));
+    assert_eq!(refused, [HOOKS_WAIT, "no memory at global/none"]);
+}
+
+#[test]
+fn a_session_in_which_a_hook_ran_has_no_approval_line() {
+    let w = World::new("approved");
+    let transcript = w.codex("approved", json!({}), &["Count the heron."], 0);
+    let mut m = Mcp::codex(&w);
+    hook(&w, "approved", &transcript);
+    let found = blocks(&mut m, "approved", "recall", json!({"query": "heron"}));
+    assert_eq!(found, ["No memory matches."]);
+}
+
+#[test]
+fn a_session_that_the_hooks_skip_or_cannot_see_has_no_approval_line() {
+    let w = World::new("skipped");
+    w.codex(
+        "script",
+        json!({"source": "exec"}),
+        &["Count the heron."],
+        0,
+    );
+    w.codex(
+        "side",
+        json!({"source": "vscode", "thread_source": "user", "attached_thread": true}),
+        &["Hi."],
+        0,
+    );
+    w.codex("claude", json!({}), &["Count the heron."], 0);
+    let mut m = Mcp::codex(&w);
+    for session in ["script", "side", "no-transcript"] {
+        let found = blocks(&mut m, session, "recall", json!({"query": "heron"}));
+        assert_eq!(found, ["No memory matches."], "{session}");
+    }
+    let mut m = Mcp::claude(&w);
+    let found = blocks(&mut m, "claude", "recall", json!({"query": "heron"}));
+    assert_eq!(found, ["No memory matches."]);
+}
+
 #[test]
 fn codex_names_the_session_in_each_call() {
     let w = World::new("session");
@@ -287,8 +376,10 @@ fn codex_names_the_session_in_each_call() {
         ])
     );
 
-    w.codex("older", json!({}), &["Find the heron."], 3600);
-    w.codex("running", json!({}), &["Count the heron."], 0);
+    let older = w.codex("older", json!({}), &["Find the heron."], 3600);
+    let running = w.codex("running", json!({}), &["Count the heron."], 0);
+    hook(&w, "older", &older);
+    hook(&w, "running", &running);
     let listed = m.tool_of(Some("running"), "history", json!({}));
     assert!(
         listed.starts_with("older (Codex) ") && !listed.contains("running"),
