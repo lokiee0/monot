@@ -2128,3 +2128,218 @@ fn one_prompt_in_24_hours_is_1_of_1_prompt() {
     assert!(got.contains("1 of 1 prompt"), "{got}");
     assert!(!got.contains("1 of 1 prompts"), "{got}");
 }
+
+/// A line of Codex's worker or hooks.
+fn coded(mut v: Value) -> Value {
+    v["coding_agent"] = json!("codex");
+    v
+}
+
+#[test]
+fn the_extraction_check_keeps_the_newest_result_of_each_worker() {
+    let mut d = state();
+    let stop = json!({"event": "extract", "session": "cx000001", "stop": "codex: not logged in"});
+    add(&mut d, "14:09:40", "", coded(stop));
+    add(
+        &mut d,
+        "14:23:40",
+        "",
+        json!({"event": "extract", "session": A, "to": 20, "proposed": 0}),
+    );
+    let skip =
+        json!({"event": "extract", "session": "cx000002", "to": 9, "skip": "model provider"});
+    add(&mut d, "14:23:50", "", coded(skip));
+    assert_eq!(
+        d.health()[1].2,
+        "0 due · 0 failed in 24 h, 0 in all · Codex stopped 15 min ago: codex: not logged in"
+    );
+    add(
+        &mut d,
+        "14:24:00",
+        "",
+        coded(json!({"event": "extract", "session": "cx000003", "to": 5})),
+    );
+    assert_eq!(d.health()[1].2, "0 due · 0 failed in 24 h, 0 in all");
+}
+
+#[test]
+fn a_later_run_of_either_worker_ends_extraction_turned_off() {
+    let mut d = state();
+    d.due = vec![now() - 3 * HOUR_MS];
+    add(
+        &mut d,
+        "12:24:00",
+        "",
+        coded(json!({"event": "extract", "off": extract::OFF})),
+    );
+    assert!(!d.health()[1].1);
+    add(
+        &mut d,
+        "14:23:00",
+        "",
+        json!({"event": "extract", "session": A, "to": 20}),
+    );
+    let (_, warns, text) = d.health()[1].clone();
+    assert!(warns && !text.contains("off"), "{text}");
+}
+
+#[test]
+fn the_feed_reads_the_lines_of_codex_sessions() {
+    let mut d = state();
+    let skip =
+        json!({"event": "extract", "session": "cx000001", "to": 9, "skip": "model provider"});
+    add(&mut d, "14:20:00", APP, coded(skip));
+    let unread = json!({"event": "unread", "session": "cx000002", "codex_version": "0.180.0"});
+    add(&mut d, "14:21:00", APP, coded(unread));
+    let damaged = json!({"event": "unread", "session": "cx000003", "codex_version": ""});
+    add(&mut d, "14:22:00", SHOP, coded(damaged));
+    add(
+        &mut d,
+        "14:23:00",
+        "",
+        coded(json!({"event": "extract", "skip": "account", "sessions": 2})),
+    );
+    d.tab = Tab::Live;
+    let got = screen(&mut d, 160, 36);
+    for text in [
+        "no facts: the session uses another model provider",
+        "cannot read this session of Codex 0.180.0",
+        "cannot read this session of Codex ",
+        "2 Codex sessions wait: they did not run under the ChatGPT account that is signed in now",
+    ] {
+        assert!(got.contains(text), "{text}\n{got}");
+    }
+    assert!(!got.contains("0 facts"), "{got}");
+    assert!(!d.health()[0].1, "an unread line is no error of Monot's");
+}
+
+#[test]
+fn the_extraction_check_warns_while_codex_unread_exists() {
+    let mut r = Reader::new("codex-unread");
+    r.put("codex-unread", "0.180.0\n");
+    r.tick(0);
+    let (_, warns, text) = r.dash.health()[1].clone();
+    assert!(warns);
+    assert_eq!(
+        text,
+        "0 due · 0 failed in 24 h, 0 in all · cannot read the session files of Codex 0.180.0"
+    );
+    fs::remove_file(r.path("codex-unread")).unwrap();
+    r.tick(SCAN_MS as i64);
+    assert!(!r.dash.health()[1].1);
+}
+
+/// A made-up Codex transcript under the reader's own Codex home, `folder` below it, last active at `active`.
+fn rollout(r: &Reader, folder: &str, sid: &str, account: &str, active: &str) -> (PathBuf, u64) {
+    let name = format!("rollout-2026-01-05T10-00-00-{sid}.jsonl");
+    let meta = json!({"type": "session_meta", "payload": {"id": sid, "model_provider": "openai",
+        "creator_account_id": account}});
+    let done =
+        json!({"timestamp": active, "type": "event_msg", "payload": {"type": "task_complete"}});
+    let text = format!("{meta}\n{done}\n");
+    r.put(&format!("codex/{folder}/{name}"), &text);
+    (r.path(&format!("codex/sessions/{name}")), text.len() as u64)
+}
+
+fn queued(r: &Reader, sid: &str, transcript: &Path, more: Value) {
+    let mut entry =
+        json!({"transcript": transcript, "coding_agent": "codex", "cursor": 0, "ended": true});
+    entry
+        .as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    r.put(&format!("extract/{sid}.json"), &entry.to_string());
+}
+
+#[test]
+fn a_codex_session_is_due_by_the_size_the_worker_sees() {
+    let mut r = Reader::new("codex-due");
+    r.dash.codex_home = r.path("codex");
+    // Archived since the hook named it, with 100 bytes of older files before it.
+    let (path, size) = rollout(&r, "archived_sessions", "s1", "me", "2026-01-05T10:00:00Z");
+    queued(
+        &r,
+        "s1",
+        &path,
+        json!({"inherited": 100, "cursor": size + 99}),
+    );
+    let (path, size) = rollout(&r, "sessions", "s2", "me", "2026-01-05T10:00:00Z");
+    queued(
+        &r,
+        "s2",
+        &path,
+        json!({"inherited": 100, "cursor": size + 100}),
+    );
+    queued(
+        &r,
+        "s3",
+        &r.path("codex/sessions/rollout-2026-01-05T10-00-00-gone.jsonl"),
+        json!({}),
+    );
+    r.tick(0);
+    assert_eq!(r.dash.due.len(), 1);
+
+    // Still in its quiet half hour by its own last line, whatever the file's time.
+    let recent = record::iso((r.now / 1000) as u64 - 60);
+    let (path, _) = rollout(&r, "sessions", "s4", "me", &recent);
+    queued(&r, "s4", &path, json!({"ended": false}));
+    r.tick(SCAN_MS as i64);
+    assert_eq!(r.dash.due.len(), 1);
+}
+
+#[test]
+fn a_session_that_waits_for_its_account_is_counted_and_not_due() {
+    let mut r = Reader::new("codex-waits");
+    r.dash.codex_home = r.path("codex");
+    r.put("codex/auth.json", r#"{"tokens": {"account_id": "me"}}"#);
+    for (sid, account) in [("s1", "other"), ("s2", "me"), ("s3", "other")] {
+        let (path, _) = rollout(&r, "sessions", sid, account, "2026-01-05T10:00:00Z");
+        queued(&r, sid, &path, json!({}));
+    }
+    r.tick(0);
+    assert_eq!(r.dash.due.len(), 1);
+    let (_, _, text) = r.dash.health()[1].clone();
+    assert!(
+        text.ends_with(
+            "0 in all · 2 Codex sessions wait: they did not run under the ChatGPT account that is signed in now"
+        ),
+        "{text}"
+    );
+    fs::remove_file(r.path("extract/s3.json")).unwrap();
+    r.tick(SCAN_MS as i64);
+    assert!(r.dash.health()[1].2.ends_with(
+        "· 1 Codex session waits: it did not run under the ChatGPT account that is signed in now"
+    ));
+}
+
+#[test]
+fn a_filter_finds_the_lines_of_a_coding_agent_that_no_line_shows() {
+    let mut d = state();
+    add(
+        &mut d,
+        "14:20:00",
+        APP,
+        recall(A, 20, &[&app("deploy-steps")]),
+    );
+    add(
+        &mut d,
+        "14:21:00",
+        APP,
+        coded(recall("cx000001", 20, &[&app("use-pnpm")])),
+    );
+    d.tab = Tab::Live;
+    let shown = screen(&mut d, 120, 36);
+    assert!(
+        !shown.contains("codex") && !shown.contains("claude code"),
+        "{shown}"
+    );
+    for (filter, kept, left) in [
+        ("codex", "use-pnpm", "deploy-steps"),
+        ("claude code", "deploy-steps", "use-pnpm"),
+    ] {
+        d.filter = filter.into();
+        let got = screen(&mut d, 120, 36);
+        assert!(got.contains(&format!("/{filter} · 1 of 2")), "{got}");
+        assert!(got.contains(kept) && !got.contains(left), "{got}");
+    }
+}

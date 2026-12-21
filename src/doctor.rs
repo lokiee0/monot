@@ -15,7 +15,7 @@ Usage: monot doctor
 Checks this install and prints one line per check: ok, fail or skip. skip means the check could not run.
 The checks run in this order: the monot binary on PATH, the Claude Code plugin, extract.toml, the Claude Code login,
 and the repo of the current folder. A fail line ends with the fix. The command exits 1 when a check fails.
-It checks each coding agent that has Monot. It changes none of Monot's files and spends no tokens.
+It checks each coding agent that has Monot. It changes no memory or setting and spends no tokens.
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -388,10 +388,8 @@ fn waiting(home: &Path, codex_home: &Path) -> usize {
             let size = codex::size(transcript, e["inherited"].as_u64().unwrap_or(0))?;
             let unread =
                 size > e["cursor"].as_u64().unwrap_or(0) && Some(size) != e["held"].as_u64();
-            unread.then(|| codex::read(transcript).ok()).flatten()
+            (unread && extract::kept_back(transcript, codex_home) == Some("account")).then_some(())
         })
-        .filter_map(|joined| codex::meta(&joined.data))
-        .filter(|m| m.model_provider == "openai" && codex::other_account(m, codex_home))
         .count()
 }
 

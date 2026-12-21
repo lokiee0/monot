@@ -200,7 +200,7 @@ fn help_and_unknown_arguments() {
         let help = String::from_utf8_lossy(&out.stdout);
         assert!(help.starts_with("Usage: monot doctor"));
         assert!(
-            help.ends_with("It checks each coding agent that has Monot. It changes none of Monot's files and spends no tokens.\n"),
+            help.ends_with("It checks each coding agent that has Monot. It changes no memory or setting and spends no tokens.\n"),
             "{help}"
         );
     }

@@ -24,6 +24,7 @@ pub struct Session {
     pub path: PathBuf,
     /// The first line of a Codex transcript; None for a Claude Code one.
     codex: Option<codex::Meta>,
+    branches: Vec<(i64, String)>,
     mtime: i64,
     size: i64,
 }
@@ -31,7 +32,7 @@ pub struct Session {
 impl Session {
     fn new(id: String, path: PathBuf, file: &fs::Metadata, codex: Option<codex::Meta>) -> Session {
         let changed = file.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-        Session { id, path, codex, mtime: changed.map_or(0, |d| d.as_nanos() as i64), size: file.len() as i64 }
+        Session { id, path, codex, branches: vec![], mtime: changed.map_or(0, |d| d.as_nanos() as i64), size: file.len() as i64 }
     }
 }
 
@@ -140,7 +141,7 @@ impl Cache {
             .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
             .collect::<Result<_, _>>()?;
         let (mut folders, mut out) = (HashMap::new(), vec![]);
-        for s in sessions {
+        for mut s in sessions {
             let key = s.path.to_string_lossy().into_owned();
             let of = match known.remove(&key) {
                 Some((_, of, seen)) if !of.is_empty() || seen == s.mtime => of,
@@ -156,6 +157,9 @@ impl Cache {
                 }
             };
             if identity.is_none_or(|i| i == of) {
+                if s.codex.is_some() {
+                    s.branches = extract::branches_of(home, &s.id);
+                }
                 out.push(s);
             }
         }
@@ -342,10 +346,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     })
 }
 
-/// Codex names a transcript `rollout-<time>-<session>`, Claude Code by its session alone.
 fn mark(path: &Path) -> &'static str {
-    let codex = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rollout-"));
-    if codex { " (Codex)" } else { "" }
+    if codex::session_of(path).is_some() { " (Codex)" } else { "" }
 }
 
 /// The turns from `offset` on. A Codex transcript is always read from its start, over all its files.
@@ -358,7 +360,7 @@ fn turns_of(s: &Session, offset: u64) -> std::io::Result<Vec<(turn::Turn, usize)
         crate::log(json!({"event": "missing", "cmd": "history", "session": s.id}));
     }
     let mut turns = codex::turns(&joined.data);
-    // The paste marks are for extraction; Codex's own transcript has none.
+    codex::on_branches(&mut turns, &s.branches);
     for (turn, _) in &mut turns {
         turn.ask = codex::unmarked(&turn.ask);
     }
@@ -399,7 +401,6 @@ pub fn list<'a>(sessions: impl Iterator<Item = &'a Session>, k: usize) -> Vec<St
             Some(_) => first(turns_of(s, 0).ok()?)?,
             None => claude_first(&s.path)?,
         };
-        // A list line has room for the request only, not for the desktop app's context above it.
         let ask = &t.ask[s.codex.as_ref().map_or(0, |_| codex::request_at(&t.ask))..];
         let prompt: String = index::squash(&scanner.redact(ask).0).chars().take(PROMPT_CHARS).collect();
         Some(format!("{}{} {}: {prompt}", s.id, mark(&s.path), stamp(t.at, &t.branch)))

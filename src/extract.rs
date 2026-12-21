@@ -215,6 +215,13 @@ pub fn identity_of(home: &Path, sid: &str) -> Option<String> {
     load(&home.join("extract").join(format!("{sid}.json"))).map(|e| e.identity).filter(|i| !i.is_empty())
 }
 
+/// A Codex session's `branches` list, empty for a session with no queue entry.
+pub fn branches_of(home: &Path, sid: &str) -> Vec<(i64, String)> {
+    load(&home.join("extract").join(format!("{sid}.json")))
+        .map(|e| e.branches)
+        .unwrap_or_default()
+}
+
 fn load(path: &Path) -> Option<Entry> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
@@ -295,9 +302,8 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
     change_entry(&entry_path(sid), |e| e.ended = ended)
 }
 
-/// `monot extract --job`: one worker per coding agent takes every due session of its own, oldest quiet clock first, and
-/// polls while a session can still become due (issue #37). `MONOT_POLL=0` exits after one pass. When an update replaces
-/// the binary, the worker hands its queue to a worker started from the new binary.
+/// `monot extract --job`: one worker per coding agent takes its due sessions, oldest quiet clock first, and polls while
+/// one can still become due (issue #37). `MONOT_POLL=0` makes one pass. After an update the new binary's worker goes on.
 pub fn work() -> crate::Result<()> {
     let dir = crate::home().join("extract");
     fs::create_dir_all(&dir)?;
@@ -340,7 +346,9 @@ pub fn work() -> crate::Result<()> {
             continue;
         };
         tried.insert(sid.clone(), size);
-        let kept = codex.then(|| kept_back(&e.transcript)).flatten();
+        let kept = codex
+            .then(|| kept_back(Path::new(&e.transcript), &codex::home(&crate::user_home())))
+            .flatten();
         if kept == Some("account") {
             other_account += 1;
             continue;
@@ -387,12 +395,12 @@ pub fn work() -> crate::Result<()> {
 
 /// Why a Codex session's text goes to no model: the session's own calls did not go to OpenAI, or another account than
 /// the one now logged in made it.
-pub(crate) fn kept_back(transcript: &str) -> Option<&'static str> {
-    let meta = codex::locate(Path::new(transcript)).and_then(|path| codex::head(&path));
+pub(crate) fn kept_back(transcript: &Path, codex_home: &Path) -> Option<&'static str> {
+    let meta = codex::locate(transcript).and_then(|path| codex::head(&path));
     let Some(meta) = meta.filter(|m| m.model_provider == "openai") else {
         return Some("model provider");
     };
-    codex::other_account(&meta, &codex::home(&crate::user_home())).then_some("account")
+    codex::other_account(&meta, codex_home).then_some("account")
 }
 
 /// The update job and install.sh swap in a new binary by rename, so the file at this path gets a new inode.
@@ -1706,6 +1714,8 @@ const CODEX_OFF: [&str; 17] = [
     "unbounded_connection_retries",
 ];
 
+const CALL_FILES: &str = "codex";
+
 fn codex_command(program: &OsStr, dir: &Path) -> Command {
     let mut cmd = Command::new(program);
     cmd.env("MONOT", "0")
@@ -1715,17 +1725,7 @@ fn codex_command(program: &OsStr, dir: &Path) -> Command {
     cmd
 }
 
-/// The user's own `cli_auth_credentials_store`, which `--ignore-user-config` would drop. Never `auto`: it can move the
-/// login to the keychain and delete `auth.json`.
-fn credentials_store() -> Option<String> {
-    let config = fs::read_to_string(codex::home(&crate::user_home()).join("config.toml")).unwrap_or_default();
-    let top: Vec<&str> = config.lines().take_while(|l| !l.trim_start().starts_with('[')).collect();
-    setting(&top.join("\n"), "cli_auth_credentials_store")
-        .map(|v| v.trim_matches('\'').to_string())
-        .filter(|v| v != "auto")
-}
-
-/// `codex exec` with the flags of spec section 7, reading the system text and the schema from `files`.
+/// `codex exec` that reads the system text and the schema from `files`.
 fn codex_call(program: &OsStr, model: &str, effort: &str, [system, schema]: &[PathBuf; 2], dir: &Path) -> Command {
     let mut cmd = codex_command(program, dir);
     cmd.args(["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--json"])
@@ -1735,7 +1735,13 @@ fn codex_call(program: &OsStr, model: &str, effort: &str, [system, schema]: &[Pa
         .args(["-c", &format!("model_reasoning_effort={effort}")])
         .args(CODEX_CONFIG.iter().flat_map(|c| ["-c", c]))
         .args(CODEX_OFF.iter().flat_map(|f| ["-c".to_string(), format!("features.{f}=false")]))
-        .args(credentials_store().iter().flat_map(|s| ["-c".to_string(), format!("cli_auth_credentials_store={s}")]))
+        // `auto` can move the login to the keychain and delete `auth.json`, so it is never passed on.
+        .args(
+            codex::credentials_store()
+                .filter(|s| s != "auto")
+                .iter()
+                .flat_map(|s| ["-c".to_string(), format!("cli_auth_credentials_store={s}")]),
+        )
         .arg("-");
     cmd
 }
@@ -1747,7 +1753,7 @@ fn codex_exec(model: &str, body: &Value, dir: &Path, usage: &mut Usage) -> Resul
     if system.chars().count() + user.chars().count() > CODEX_INPUT {
         return Err(Fail::Strike("context length".into()));
     }
-    let program = crate::codex_program().unwrap_or_else(|| "codex".into());
+    let program = codex::program().unwrap_or_else(|| "codex".into());
     // Without a login, `codex exec` sends the text several times before it fails.
     let mut status = codex_command(&program, dir);
     match crate::update::run_for(status.args(["login", "status"]), None, LOGIN_DEADLINE) {
@@ -1758,8 +1764,7 @@ fn codex_exec(model: &str, body: &Value, dir: &Path, usage: &mut Usage) -> Resul
     }
     let format = &body["response_format"]["json_schema"];
     let effort = if format["name"] == "facts" { EXTRACT_EFFORT } else { CODEX_EFFORT };
-    // A folder of their own: the worker reads a `.json` in `extract/` as a queue entry.
-    let files = dir.join("codex");
+    let files = dir.join(CALL_FILES);
     fs::create_dir_all(&files)?;
     let files = ["md", "json"].map(|x| files.join(format!("{}.{x}", std::process::id())));
     fs::write(&files[0], system)?;
@@ -1801,7 +1806,13 @@ fn codex_reply(run: Result<(ExitStatus, String), RunError>, usage: &mut Usage) -
     if error.contains("context window") {
         return Err(Fail::Strike("context length".into()));
     }
-    Err(Fail::Stop(codex_stop(status, &error)))
+    let mut stop = codex_stop(status, &error);
+    // "Missing bearer" is Codex's answer to a call that sent no login.
+    if error.contains("Missing bearer") && codex::credentials_store().as_deref() == Some("auto") {
+        stop += ": codex keeps its login in the system keychain (cli_auth_credentials_store = auto), which Monot's \
+                 background calls cannot use";
+    }
+    Err(Fail::Stop(stop))
 }
 
 fn codex_stop(status: ExitStatus, error: &str) -> String {

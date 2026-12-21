@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
 
 /// The desktop app puts its own context above this heading, so only the text after the last one was typed.
 const REQUEST: &str = "## My request for Codex:";
@@ -176,18 +178,7 @@ fn files(home: &Path) -> io::Result<Vec<Rollout>> {
                 folders.push(path);
                 continue;
             }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let name = name.strip_suffix(".zst").unwrap_or(name);
-            let Some(ids) = name
-                .strip_prefix("rollout-")
-                .and_then(|n| n.strip_suffix(".jsonl"))
-            else {
-                continue;
-            };
-            // The time, `2026-01-05T10-00-00-`, is 20 characters.
-            let Some(ids) = ids.get(20..) else {
+            let Some(ids) = ids(&path) else {
                 continue;
             };
             let session = ids.split('_').next().unwrap_or(ids).to_string();
@@ -196,6 +187,21 @@ fn files(home: &Path) -> io::Result<Vec<Rollout>> {
         }
     }
     Ok(out)
+}
+
+/// The `<session>[_<new id>]` of a `rollout-<time>-<ids>.jsonl[.zst]` path.
+fn ids(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let name = name.strip_suffix(".zst").unwrap_or(name);
+    // The time, `2026-01-05T10-00-00-`, is 20 characters.
+    name.strip_prefix("rollout-")?
+        .strip_suffix(".jsonl")?
+        .get(20..)
+}
+
+/// The session that a transcript's name holds.
+pub fn session_of(path: &Path) -> Option<&str> {
+    ids(path)?.split('_').next()
 }
 
 /// The Codex home of a transcript path.
@@ -346,6 +352,75 @@ pub fn installed_in_claude_code(user_home: &Path) -> bool {
 /// Monot is installed in Codex: the folder `plugins/cache/monot/monot` in the Codex home.
 pub fn installed_in_codex(codex_home: &Path) -> bool {
     codex_home.join("plugins/cache/monot/monot").is_dir()
+}
+
+/// The `codex` that runs this session: `MONOT_CODEX`, else, in a hook, the first parent process called `codex`.
+pub(crate) fn program() -> Option<std::ffi::OsString> {
+    static PROGRAM: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
+    PROGRAM
+        .get_or_init(|| {
+            std::env::var_os("MONOT_CODEX")
+                .filter(|p| !p.is_empty())
+                .or_else(|| {
+                    (crate::CODEX.get() == Some(&crate::Codex::Hook))
+                        .then(parent_codex)
+                        .flatten()
+                        .map(Into::into)
+                })
+        })
+        .clone()
+}
+
+fn parent_codex() -> Option<PathBuf> {
+    let mut pid = std::os::unix::process::parent_id();
+    while pid > 1 {
+        let (parent, path) = process(pid)?;
+        if path.file_name().is_some_and(|n| n == "codex") {
+            return Some(path);
+        }
+        pid = parent;
+    }
+    None
+}
+
+/// A process's parent and the path of its program. Linux's `ps` prints only a short name.
+#[cfg(target_os = "linux")]
+fn process(pid: u32) -> Option<(u32, PathBuf)> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let parent = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some((
+        parent,
+        fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default(),
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process(pid: u32) -> Option<(u32, PathBuf)> {
+    let out = Command::new("/bin/ps")
+        .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&out.stdout);
+    let (parent, path) = line.trim().split_once(' ')?;
+    Some((parent.parse().ok()?, PathBuf::from(path.trim())))
+}
+
+/// The user's own `cli_auth_credentials_store`, which `--ignore-user-config` would drop.
+pub(crate) fn credentials_store() -> Option<String> {
+    let config =
+        fs::read_to_string(home(&crate::user_home()).join("config.toml")).unwrap_or_default();
+    let top: Vec<&str> = config
+        .lines()
+        .take_while(|l| !l.trim_start().starts_with('['))
+        .collect();
+    crate::extract::setting(&top.join("\n"), "cli_auth_credentials_store")
+        .map(|v| v.trim_matches('\'').to_string())
 }
 
 /// The oldest Codex that Monot runs in.

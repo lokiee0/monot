@@ -48,21 +48,8 @@ def ms(dt):
 
 
 def read_log(home=HOME_DIR):
-    """Every log line with an `at`, oldest file first (monot.jsonl and any rotated copy beside it)."""
-    folder = os.path.join(home, "log")
-    names = sorted((n for n in os.listdir(folder) if n.startswith("monot.jsonl")), key=lambda n: (n != "monot.jsonl", n),
-                   reverse=True)
-    out = []
-    for n in names:
-        with open(os.path.join(folder, n), encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict) and isinstance(e.get("at"), int):
-                    out.append(e)
-    return sorted(out, key=lambda e: e["at"])
+    """Every Claude Code log line with an `at`, in time order."""
+    return sorted((e for e in harness.live_log(home)[0] if isinstance(e.get("at"), int)), key=lambda e: e["at"])
 
 
 def answered(t):

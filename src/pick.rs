@@ -94,7 +94,10 @@ pub fn job(started: u128) -> crate::Result<()> {
 fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Value>> {
     let home = crate::home();
     if crate::codex()
-        && let Some(why) = extract::kept_back(input["transcript_path"].as_str().unwrap_or(""))
+        && let Some(why) = extract::kept_back(
+            Path::new(input["transcript_path"].as_str().unwrap_or("")),
+            &codex::home(&crate::user_home()),
+        )
     {
         line["skip"] = json!(why);
         return Ok(None);

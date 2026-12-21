@@ -431,7 +431,28 @@ def scratch():
     return tmp
 
 
-def replay(binary, sessions, snapshot=(), picks=False, before=None):
+def rollout(env, s):
+    """Where the transcript of the replayed Codex session `s` is in the scratch CODEX_HOME of `env`."""
+    return os.path.join(env["CODEX_HOME"], "sessions", s["first"].strftime("%Y/%m/%d"),
+                        "rollout-%s-%s.jsonl" % (s["first"].strftime("%Y-%m-%dT%H-%M-%S"), s["sid"]))
+
+
+def run_hook(binary, env, folder, args, payload):
+    """What one hook prints when its coding agent runs it in `folder`. An `env` with a CODEX_HOME is Codex's: `--codex`,
+    or `coding_agent` in a job's input, and `turn_id` in place of `prompt_id`. Else it is Claude Code's."""
+    if "CODEX_HOME" not in env:
+        env = dict(env, CLAUDE_PROJECT_DIR=folder)
+    else:
+        payload = {"turn_id" if k == "prompt_id" else k: v for k, v in payload.items()}
+        if args[-1] == "--job":
+            payload["coding_agent"] = "codex"
+        else:
+            args += ("--codex",)
+    return subprocess.run((binary,) + args, input=json.dumps(dict(payload, cwd=folder)).encode(), env=env,
+                          capture_output=True).stdout
+
+
+def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False):
     """Every session's hooks through the binary in time order, in a stand-in world (ticket 16): a scratch home, one
     stand-in folder per worktree whose `.git` holds the origin URL, HEAD and refs, and each transcript copied turn by
     turn with its folder and home moved into the world. Returns what each session was pushed (real prompt number, text,
@@ -440,12 +461,12 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None):
     on each prompt, against a provider that cannot answer (spec 5.4). `before(env, folder, at, kind, s, i)` runs ahead
     of each hook, so a caller can change the world as its time passes: `env` is what the binary runs in, `folder` the
     session's stand-in folder, `at` the hook's time, and `kind` 0 for the start of session `s`, 1 for the prompt of
-    its turn `i`, 2 for that turn's end."""
+    its turn `i`, 2 for that turn's end. With `codex` the sessions are Codex transcripts and the hooks are Codex's."""
     tmp = scratch()
     home = os.path.join(tmp, "home")
     # MONOT_UPDATE=0: the handoff hook of a release build would otherwise start the update job, which can replace `binary`.
-    env = dict(HOME=home, MONOT_HOME=os.path.join(home, ".monot"), CLAUDE_CODE_ENTRYPOINT="cli",
-               PATH="/usr/bin:/bin", MONOT_UPDATE="0")
+    env = dict(HOME=home, MONOT_HOME=os.path.join(home, ".monot"), PATH="/usr/bin:/bin", MONOT_UPDATE="0",
+               **(dict(CODEX_HOME=os.path.join(home, ".codex")) if codex else dict(CLAUDE_CODE_ENTRYPOINT="cli")))
     if picks:
         pick_home(env["MONOT_HOME"], 'provider = "claude-code"\nmodel = "made-up"\n')
     known, worlds, state = {}, {}, {}
@@ -466,8 +487,9 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None):
             worlds[root] = dict(folder=folder, first=s["sid"], subs=[(root + "/", folder + "/"), ('"%s"' % root, '"%s"' % folder),
                                                                    (HOME + "/", home + "/")],
                                 records=os.path.join(env["MONOT_HOME"], "repos", normalize(url), "handoffs"))
-        state[s["sid"]] = dict(w=worlds[root], pos=0, done=0, branch=None, renamed=False, prompts=0,
-                               copy=os.path.join(tmp, s["sid"] + ".jsonl"))
+        copy = rollout(env, s) if codex else os.path.join(tmp, s["sid"] + ".jsonl")
+        os.makedirs(os.path.dirname(copy), exist_ok=True)
+        state[s["sid"]] = dict(w=worlds[root], pos=0, done=0, branch=None, renamed=False, prompts=0, copy=copy)
     events = []
     for s in sessions:
         events.append((s["first"], 0, len(events), s, None))
@@ -484,6 +506,8 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None):
         for at, kind, _, s, i in events:
             sid, st = s["sid"], state[s["sid"]]
             w = st["w"]
+            if codex and kind == 0:
+                copy_turns(s, st, 1, w["subs"])  # every Codex hook reads the transcript's first line
             if before:
                 before(env, w["folder"], at, kind, s, i)
             if os.path.isdir(os.path.join(w["folder"], ".git")):
@@ -492,8 +516,9 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None):
 
             def call(*args, **payload):
                 began = time.perf_counter()
-                out = subprocess.run((binary,) + args, input=json.dumps(dict(payload, session_id=sid, cwd=w["folder"])).encode(),
-                                     env=dict(env, CLAUDE_PROJECT_DIR=w["folder"]), capture_output=True).stdout
+                if codex:
+                    payload.setdefault("transcript_path", st["copy"])
+                out = run_hook(binary, env, w["folder"], args, dict(payload, session_id=sid))
                 return out.decode("utf-8", "replace"), (time.perf_counter() - began) * 1000
 
             if kind == 0:
@@ -512,7 +537,7 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None):
                 if t["builtin"]:
                     continue
                 out, ms = call("recall", hook_event_name="UserPromptSubmit", prompt=moved(t["ask"], w["subs"]),
-                               **(dict(prompt_id="t%d" % i, transcript_path=st["copy"]) if picks else {}))
+                               **(dict(prompt_id="t%d" % i, transcript_path=st["copy"]) if picks or codex else {}))
                 timings += [ms] if t["real"] else []
                 text = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out.strip() else ""
                 text = text.split("\n\nRecalled memories from earlier sessions (Monot).")[0]
@@ -745,7 +770,7 @@ def extraction_lines(since, dedupe_fn=None, yes=0.7):
     and applied reconcile, store size, new CLAUDE.md suggestions. `dedupe_fn` is judge.dedupe_check; None asks nothing."""
     orhome = os.path.dirname(EVAL)
     log = os.path.join(orhome, "log", "monot.jsonl")
-    events = read(log) if os.path.exists(log) else []
+    events = live_log(orhome)[0]
     extract = [e for e in events if e.get("event") == "extract"]
     runs = [e for e in extract if "to" in e]
     strikes = [e for e in extract if "strike" in e]
@@ -1214,9 +1239,8 @@ def turn_of(e, turns, near_ms=15000, queued=()):
 def live_expansions(by_sid):
     """Ticket 19: over the live recall log, the prompts that got an injection, and how many of them saw the model
     call `recall` on an injected address in that turn. The frame's tool sentence goes if the first 100 show none."""
-    log = os.path.join(os.path.dirname(EVAL), "log", "monot.jsonl")
     prompts = expanded = 0
-    for e in read(log) if os.path.exists(log) else []:
+    for e in live_log(os.path.dirname(EVAL))[0]:
         if e.get("event") != "recall" or not e.get("injected"):
             continue
         s = by_sid.get(e.get("session"))
@@ -1233,8 +1257,7 @@ def live_pr_urls(by_sid, label_fn=None, version="0.4.0"):
     binary step from or to `version`. An injection is an injected address that is also a candidate, so a pushed
     handoff record is not one. `label_fn` labels each injection once, in labels.jsonl."""
     orhome = os.path.dirname(EVAL)
-    log = os.path.join(orhome, "log", "monot.jsonl")
-    events = read(log) if os.path.exists(log) else []
+    events = live_log(orhome)[0]
     start = min((e["at"] for e in events if e.get("event") == "update" and e.get("step") == "binary"
                  and version in (e.get("from"), e.get("to"))), default=None)
     if start is None:
@@ -1444,8 +1467,7 @@ def is_late(s, push):
 
 def live_routes():
     """The live recall log's `pushed` events by route, and the time of its first event."""
-    log = os.path.join(os.path.dirname(EVAL), "log", "monot.jsonl")
-    events = read(log) if os.path.exists(log) else []
+    events = live_log(os.path.dirname(EVAL))[0]
     return Counter(e.get("how") for e in events if e.get("event") == "pushed"), min((e["at"] for e in events if "at" in e), default=None)
 
 
@@ -1483,6 +1505,32 @@ def read(path):
         return [json.loads(line) for line in fh if line.strip()]
 
 
+SAID = set()
+
+
+def live_log(home, codex=None):
+    """The live log of `home`, rotated copies included, oldest file first, without the lines of Codex sessions.
+    Returns the lines and how many Codex lines it left out; `codex`, a list, gets those."""
+    folder = os.path.join(home, "log")
+    names = [n for n in os.listdir(folder) if n.startswith("monot.jsonl")] if os.path.isdir(folder) else []
+    lines, left = [], []
+    for name in sorted(names, key=lambda n: (n != "monot.jsonl", n), reverse=True):
+        with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict):
+                    (left if e.get("coding_agent") == "codex" else lines).append(e)
+    if left and (home, len(left)) not in SAID:
+        SAID.add((home, len(left)))
+        print("%s: left out %d log lines of Codex sessions" % (home, len(left)), file=sys.stderr)
+    if codex is not None:
+        codex += left
+    return lines, len(left)
+
+
 def record_of(address, orhome):
     """A pushed handoff record's branch and aliases as its file stands: the live record, else its newest retired copy."""
     path = address_path(address, orhome)
@@ -1496,7 +1544,7 @@ def record_of(address, orhome):
 def daily(orhome):
     """Daily stats (spec sections 4 and 5): one row per local day of the recall log, without `written_at`. A line from
     before 0.10.0 lacks `identifiers` or `branch`, so its check reads the memory or record file as it stands now."""
-    events = read(os.path.join(orhome, "log", "monot.jsonl"))
+    events = live_log(orhome)[0]
     paths = {os.path.basename(p)[:-6]: p for p in sorted(glob.glob(os.path.join(PROJECTS, "*", "*.jsonl")))}
     by_sid, recalls, days = {}, defaultdict(list), defaultdict(lambda: defaultdict(list))
     for sid in {e.get("session") for e in events} & set(paths):
@@ -1697,7 +1745,7 @@ def freeze_set(out, since, until):
     if os.path.exists(os.path.join(out, "cases.jsonl")):
         sys.exit("%s is frozen" % out)
     lo, hi = ts_of(since).timestamp() * 1000, ts_of(until).timestamp() * 1000
-    events = [e for e in read(os.path.join(orhome, "log", "monot.jsonl")) if e.get("at", 0) <= hi]
+    events = [e for e in live_log(orhome)[0] if e.get("at", 0) <= hi]
     by_session = defaultdict(list)
     for e in events:
         by_session[e.get("session")].append(e)
@@ -2254,7 +2302,7 @@ def xr_plan(live, start, end):
     `to` there, resumed at its largest `to` before the window (0 without one)."""
     lo, hi = start.timestamp() * 1000, end.timestamp() * 1000
     runs, before = {}, {}
-    for e in read(os.path.join(live, "log", "monot.jsonl")):
+    for e in live_log(live)[0]:
         if e.get("event") == "extract" and e.get("to") and e["at"] <= hi:
             into = runs if e["at"] >= lo else before
             into[e["session"]] = max(into.get(e["session"], 0), e["to"])
@@ -2273,7 +2321,7 @@ def xr_remembers(live, start, end, renamed):
     reads its live file under the identity the repo has now."""
     lo, hi = start.timestamp() * 1000, end.timestamp() * 1000
     out = []
-    for e in read(os.path.join(live, "log", "monot.jsonl")):
+    for e in live_log(live)[0]:
         if e.get("event") == "mcp" and e.get("tool") == "remember" and e.get("address") and lo <= e["at"] <= hi:
             ident, name = e["address"].rsplit("/", 1)
             path = address_path("%s/%s" % (renamed.get(ident, ident), name), live)

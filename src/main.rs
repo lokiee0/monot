@@ -152,8 +152,10 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
         }
         ["restore", ..] => Err(cli::RESTORE_HELP.into()),
         ["suggestions", "--help" | "-h"] => Ok(cli::SUGGESTIONS_HELP.into()),
-        ["suggestions"] => cli::suggestions(&cwd(), &home(), None),
-        ["suggestions", flag @ ("--apply" | "--drop"), n] => cli::suggestions(&cwd(), &home(), Some((flag, n))),
+        ["suggestions"] => cli::suggestions_in(&cwd(), &home(), None, None),
+        ["suggestions", flag @ ("--apply" | "--drop"), n] => {
+            cli::suggestions_in(&cwd(), &home(), Some(&user_home()), Some((flag, n)))
+        }
         ["suggestions", ..] => Err(cli::SUGGESTIONS_HELP.into()),
         ["dashboard"] => dashboard::run(&home(), &cwd()).map(|()| String::new()),
         ["dashboard", "--help" | "-h"] => Ok(dashboard::HELP.into()),
@@ -199,8 +201,8 @@ fn monot_off() -> bool {
     std::env::var("MONOT").as_deref() == Ok("0")
 }
 
-/// A Codex hook does nothing in a session that the first line of its transcript skips (spec section 6), except that
-/// the session start hook always prints one JSON object.
+/// A Codex hook does nothing in a session that the first line of its transcript skips, except that the session start
+/// hook always prints one JSON object.
 fn codex_hook(args: &[&str], started: u128) {
     if args == ["handoff"] {
         let out = std::panic::catch_unwind(codex_handoff)
@@ -258,8 +260,7 @@ fn first_line(input: &Value, tell: bool) -> Option<codex::Meta> {
     meta
 }
 
-/// The order of spec section 6: a skipped session prints {}, also with MONOT=0; then the MONOT=0 line; then the version
-/// line; otherwise the session starts.
+/// `MONOT=0` wins over the version line because it is the user's own choice, and a skipped session hears neither.
 fn codex_handoff() -> Result<Value> {
     let input = read_input()?;
     let off = monot_off();
@@ -329,7 +330,7 @@ fn handoff() -> Result<Value> {
 
 /// The Codex session start hook keeps the path of `codex` for `monot doctor`, rewritten only when it changed.
 fn codex_path() -> Result<()> {
-    let Some(program) = codex().then(codex_program).flatten() else {
+    let Some(program) = codex().then(codex::program).flatten() else {
         return Ok(());
     };
     let file = home().join("codex-path");
@@ -340,7 +341,7 @@ fn codex_path() -> Result<()> {
     Ok(())
 }
 
-/// Once for each home, in the first Codex session while extraction or picks are on (spec section 7).
+/// Once for each home, in the first Codex session while extraction or picks are on.
 fn codex_notice() -> Result<Option<String>> {
     if !codex() {
         return Ok(None);
@@ -370,63 +371,6 @@ fn codex_unread() -> Option<String> {
          stored before still works. An update of Monot will fix this.",
         version.trim()
     ))
-}
-
-/// The `codex` that runs this session: `MONOT_CODEX`, else, in a hook, the first parent process called `codex`.
-fn codex_program() -> Option<std::ffi::OsString> {
-    static PROGRAM: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
-    PROGRAM
-        .get_or_init(|| {
-            std::env::var_os("MONOT_CODEX")
-                .filter(|p| !p.is_empty())
-                .or_else(|| {
-                    (CODEX.get() == Some(&Codex::Hook))
-                        .then(parent_codex)
-                        .flatten()
-                        .map(Into::into)
-                })
-        })
-        .clone()
-}
-
-fn parent_codex() -> Option<PathBuf> {
-    let mut pid = std::os::unix::process::parent_id();
-    while pid > 1 {
-        let (parent, path) = process(pid)?;
-        if path.file_name().is_some_and(|n| n == "codex") {
-            return Some(path);
-        }
-        pid = parent;
-    }
-    None
-}
-
-/// A process's parent and the path of its program. Linux's `ps` prints only a short name.
-#[cfg(target_os = "linux")]
-fn process(pid: u32) -> Option<(u32, PathBuf)> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let parent = stat
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    Some((
-        parent,
-        fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default(),
-    ))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn process(pid: u32) -> Option<(u32, PathBuf)> {
-    let out = Command::new("/bin/ps")
-        .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
-    let line = String::from_utf8_lossy(&out.stdout);
-    let (parent, path) = line.trim().split_once(' ')?;
-    Some((parent.parse().ok()?, PathBuf::from(path.trim())))
 }
 
 /// Stays under Claude Code's 10,000-character hook cap.
@@ -567,8 +511,8 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
     Ok(text)
 }
 
-/// Spec section 11 point 3: a Codex fork starts with its old session's ledger and waiting turns, and with its turn
-/// count when it is on the same branch. Its branch is its own.
+/// A Codex fork starts with a copy of its old session's context, so it takes that session's ledger and waiting turns,
+/// and its turn count on the same branch.
 fn fork_copy(input: &Value, sid: &str, s: &mut Value) {
     let Some(parent) = first_line(input, false)
         .and_then(|m| m.forked_from_id)
@@ -585,6 +529,9 @@ fn fork_copy(input: &Value, sid: &str, s: &mut Value) {
     }
     if old["ledger"].is_array() {
         s["ledger"] = old["ledger"].clone();
+    }
+    if old["given"].is_array() {
+        s["given"] = old["given"].clone();
     }
     if old["waiting"].is_string() {
         s["waiting"] = old["waiting"].clone();
@@ -724,11 +671,16 @@ fn recall(started: u128) -> Result<()> {
     let prompt = input["prompt"].as_str().unwrap_or("");
     let (_lock, mut s) = load_session(&sid)?;
     let cron = is_cron(&s, prompt);
+    let wakes = if codex() {
+        codex::wake_up(prompt, "")
+    } else {
+        turn::wake_up(&input, prompt)
+    };
     let skip = if !input["agent_id"].is_null() {
         Some("subagent")
     } else if turn::is_notification(prompt) {
         Some("notification")
-    } else if cron || turn::wake_up(&input, prompt) {
+    } else if cron || wakes {
         Some("wake_up")
     } else {
         None
@@ -749,7 +701,7 @@ fn recall(started: u128) -> Result<()> {
         let address = address_of(&identity, &path);
         let text = fs::read_to_string(&path)?;
         let body = text.split_once("\n---\n").map_or(text.as_str(), |(_, b)| b);
-        let written = if rec.answered_at.is_empty() { &rec.updated_at } else { &rec.answered_at };
+        let written = rec.written();
         let reflects = if identity != repo.identity {
             format!(
                 "It reflects what was true then in another repo, {identity}, in the folder {}. Its paths are paths of \
@@ -773,8 +725,13 @@ fn recall(started: u128) -> Result<()> {
                 rec.branch
             )
         } else {
+            let by = match rec.answered_by.as_str() {
+                _ if !rec.from_other() => "an earlier",
+                "codex" => "a Codex",
+                _ => "a Claude Code",
+            };
             format!(
-                "Handoff record for branch {}, last written {written} by an earlier session on this task ({address}).",
+                "Handoff record for branch {}, last written {written} by {by} session on this task ({address}).",
                 rec.branch
             )
         };
@@ -784,6 +741,12 @@ fn recall(started: u128) -> Result<()> {
                    "identifiers": push_identifiers(body, &rec.branch, repo)}));
         context.push(pushed);
         see(&mut s, &address);
+        if rec.from_other() {
+            match s["given"].as_array_mut() {
+                Some(given) => given.push(json!(written)),
+                None => s["given"] = json!([written]),
+            }
+        }
         injected.push(address);
     }
     let mut searched = json!({});
@@ -928,6 +891,8 @@ fn drop_reason(c: &index::Candidate, sid: &str, repo: Option<&git::Repo>) -> Opt
 /// record of a sibling repo with the alias (issue 14), then the branch's record once the branch is settled, or before
 /// that when the prompt names one of its paths, PR numbers or commits (issue 9). Last, the File route (issue 26): the
 /// newest record of another branch or a sibling repo that names a document the prompt names, with that path as typed.
+/// The Return route comes after the alias and sibling routes: the session had the branch's record, or was resumed,
+/// and the other coding agent has answered since. A resumed session gets nothing when no return is due.
 fn route(
     repo: &git::Repo,
     s: &Value,
@@ -935,17 +900,29 @@ fn route(
     prompt: &str,
 ) -> Option<(String, PathBuf, Record, &'static str, String)> {
     let source = s["source"].as_str().unwrap_or("startup");
-    if matches!(source, "resume" | "fork") {
+    let resumed = matches!(source, "resume" | "fork");
+    let now = now_secs();
+    let dir = record::dir(&home(), &repo.identity);
+    let branch = repo.branch().filter(|b| git::is_task(b));
+    let own = branch
+        .as_ref()
+        .map(|b| dir.join(format!("{}.md", record::stem(b))));
+    let back = own.clone().and_then(|path| {
+        let rec = Record::parse(&fs::read_to_string(&path).ok()?);
+        let had = resumed || seen(s, &address_of(&repo.identity, &path));
+        let given = s["given"].as_array().is_some_and(|g| g.iter().any(|t| t == rec.written()));
+        (had && rec.from_other() && !given && !rec.stale(now))
+            .then(|| (repo.identity.clone(), path, rec, "return", String::new()))
+    });
+    if resumed && back.is_none() {
         return None;
     }
-    let now = now_secs();
     let usable = |identity: &str, path: &Path, r: &Record| {
         let own = !r.writers.is_empty() && r.writers.iter().all(|w| w == sid);
         !r.stale(now)
             && (!own || matches!(source, "clear" | "compact"))
             && !seen(s, &address_of(identity, path))
     };
-    let dir = record::dir(&home(), &repo.identity);
     let named = turn::named_tickets(prompt, || known(&repo.identity));
     let names = |r: &Record| r.aliases.iter().any(|a| named.contains(a));
     if !named.is_empty() {
@@ -969,10 +946,9 @@ fn route(
             return Some((identity, path, rec, "sibling", String::new()));
         }
     }
-    let branch = repo.branch().filter(|b| git::is_task(b));
-    let own = branch
-        .as_ref()
-        .map(|b| dir.join(format!("{}.md", record::stem(b))));
+    if back.is_some() {
+        return back;
+    }
     let mine = || {
         let (branch, path) = (branch.as_deref()?, own.clone()?);
         let rec = Record::parse(&fs::read_to_string(&path).ok()?);
@@ -1098,7 +1074,7 @@ fn detach(args: &[&str], stdin: Stdio) -> Result<std::process::Child> {
         {
             cmd.env_remove(key);
         }
-        if let Some(program) = codex_program() {
+        if let Some(program) = codex::program() {
             cmd.env("MONOT_CODEX", program);
         }
     }
@@ -1210,8 +1186,8 @@ fn codex_turn(job: &Value, sid: &str, path: &str, last: &str) -> Result<(turn::T
     Ok((turn, counts, joined.inherited))
 }
 
-/// Spec section 5: a Stop whose transcript gives no turn or lacks the hook's last answer is unread. Only a paginated
-/// transcript writes `codex-unread`, and only a readable Stop removes it.
+/// A Stop whose transcript gives no turn or lacks the hook's last answer is unread. Only a paginated transcript writes
+/// `codex-unread`, and only a readable Stop removes it.
 fn codex_compare(sid: &str, meta: Option<&codex::Meta>, read: bool) {
     let marker = home().join("codex-unread");
     let (version, mode) = meta.map_or(("", ""), |m| {

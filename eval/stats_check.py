@@ -6,8 +6,10 @@
     python3 eval/stats_check.py --home COPY [--days 3] [--sample 10] [--seed 0]
 
 The count follows the GLOSSARY.md definitions ("Cached input share", "Split by model", "Uses file", "Used signal"),
-not src/stats.rs. It takes from harness.py only the match of a recall line to its turn, the address-to-file path and the
-identifiers of a recall line logged without them. Writes report.md under ~/.monot/eval/stats-check/ (--out).
+not src/stats.rs. It takes from harness.py only the reader of the live log, the match of a recall line to its turn, the
+address-to-file path and the identifiers of a recall line logged without them. It counts Claude Code sessions: the log
+lines without "coding_agent": "codex", against the row minus its codex block, without the memories that a Codex session
+got. Writes report.md under ~/.monot/eval/stats-check/ (--out).
 """
 import argparse
 import glob
@@ -162,6 +164,27 @@ def logged_idents(listed, address, home):
     return harness.line_idents(path) if path and os.path.exists(path) else None
 
 
+def given_of(e):
+    """The memories a log line says reached Claude: a gate's injections, or a delivered pick."""
+    if e.get("event") == "recall":
+        candidates = {c["address"] for c in e.get("candidates") or []}
+        return [a for a in e.get("injected") or [] if a in candidates]
+    return [e["memory"]] if e.get("event") == "deliver" and e.get("memory") else []
+
+
+def claude_of(row):
+    """A daily row minus its codex block: what the day's Claude Code sessions gave."""
+    codex = row.get("codex")
+    if not codex:
+        return row
+    none = dict(read=0, total=0)
+    cached, theirs = row.get("cached_input") or none, codex.get("cached_input") or none
+    models = {m: v.get("sessions", 0) - (codex.get("models") or {}).get(m, {}).get("sessions", 0)
+              for m, v in (row.get("models") or {}).items()}
+    return dict(row, cached_input={k: cached[k] - theirs[k] for k in none},
+                models={m: dict(sessions=n) for m, n in models.items() if n})
+
+
 def uses(log, transcripts, queued, home, odd, need_file=False, guard=True):
     """address -> delivered, used, sessions_used over the whole log: the gate's injections and the delivered picks.
     With `need_file`, a line without identifiers whose memory file is gone is not judged. Without `guard`, a queued
@@ -170,9 +193,8 @@ def uses(log, transcripts, queued, home, odd, need_file=False, guard=True):
     count = defaultdict(lambda: dict(delivered=0, used=0, sessions=set()))
     for e in log:
         turns = transcripts.get(e.get("session"), [])
+        given = given_of(e)
         if e.get("event") == "recall":
-            candidates = {c["address"] for c in e.get("candidates") or []}
-            given = [a for a in e.get("injected") or [] if a in candidates]
             turn = None
             if given:
                 turn = harness.turn_of(e, turns, queued=queued.get(e.get("session"), []) if guard else [])
@@ -180,7 +202,6 @@ def uses(log, transcripts, queued, home, odd, need_file=False, guard=True):
                     odd["recall lines matched to a turn by time, not by prompt hash"] += 1
             listed = {a: e["identifiers"].get(a, []) for a in given} if "identifiers" in e else {}
         elif e.get("event") == "deliver" and e.get("memory"):
-            given = [e["memory"]]
             same = [t for t in turns if e.get("prompt_id") and t["prompt_id"] == e["prompt_id"]]
             odd["delivered picks whose prompt id opens more than one turn"] += len(same) > 1
             # the pick reaches Claude inside the prompt's turns, so each of them can show the use
@@ -227,7 +248,7 @@ def compare(rows, uses_lines, mine_days, mine_uses, variants, sample, seed):
     table = []
     pct = lambda read, total: 100 * read / total if total else 0.0
     for day, m in mine_days.items():
-        row = rows.get(day, {})
+        row = claude_of(rows.get(day, {}))
         c = row.get("cached_input") or dict(read=0, total=0)
         table.append((day, "cache_read tokens", c["read"], m["read"], False))
         table.append((day, "all input tokens", c["total"], m["total"], False))
@@ -257,7 +278,9 @@ def compare(rows, uses_lines, mine_days, mine_uses, variants, sample, seed):
 def run(home, projects, days=3, sample=10, seed=0):
     rows = {r["day"]: r for r in jsonl(os.path.join(home, "stats", "daily.jsonl"))}
     until = max(r["written_at"] for r in rows.values())
-    log = [e for e in jsonl(os.path.join(home, "log", "monot.jsonl")) if e.get("at") and e["at"] <= until]
+    codex = []
+    log = [e for e in harness.live_log(home, codex)[0] if e.get("at") and e["at"] <= until]
+    codex = [e for e in codex if e.get("at") and e["at"] <= until]
     complete = [d for d in sorted(rows) if d < day_of(until)][-days:]
     paths = defaultdict(list)
     for path in sorted(glob.glob(os.path.join(projects, "*", "*.jsonl"))):
@@ -272,9 +295,14 @@ def run(home, projects, days=3, sample=10, seed=0):
     mine_days = shares(log, transcripts, complete)
     mine = uses(log, transcripts, queued, home, odd)
     variants = [(why, uses(log, transcripts, queued, home, Counter(), **rule)) for why, rule in CAUSES]
+    got = {a for e in codex for a in given_of(e)} & (set(uses_lines) | set(mine))
+    for counts in (uses_lines, mine, *(v for _, v in variants)):
+        for address in got:
+            counts.pop(address, None)
+    left_out = dict(sessions=len({e["session"] for e in codex if e.get("session")}), lines=len(codex), memories=len(got))
     table, over, every = compare(rows, uses_lines, mine_days, mine, variants, sample, seed)
     return dict(until=until, days=complete, per_day=mine_days, table=table, over=over,
-                uses_differences=every, addresses=len(uses_lines), odd=dict(odd))
+                uses_differences=every, addresses=len(uses_lines), odd=dict(odd), left_out=left_out)
 
 
 def render(r, seed):
@@ -283,6 +311,9 @@ def render(r, seed):
     head = ("day or address", "field", "binary", "check")
     out = ["# Stats check", "", "Days %s. Log and transcripts cut at %s. Sample seed %s." % (
         ", ".join(r["days"]), datetime.fromtimestamp(r["until"] / 1000).isoformat(timespec="seconds"), seed), ""]
+    if r["left_out"]["lines"]:
+        out += ["Left out %(sessions)d Codex sessions (%(lines)d log lines), and %(memories)d memories that they got "
+                "from the uses check." % r["left_out"], ""]
     out += grid(head, r["table"])
     out += ["", "## Over the limit, over every day and address (count off by more than 1, else more than 1%%): %d"
             % len(r["over"]), ""]
