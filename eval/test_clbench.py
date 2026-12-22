@@ -197,11 +197,8 @@ class Plugin(unittest.TestCase):
         for event in new:
             a, b = old[event][0]["hooks"][0], new[event][0]["hooks"][0]
             self.assertEqual(a.get("timeout"), b.get("timeout"))
-            if "args" in a:
-                self.assertEqual([b["command"]] + b["args"], ["env", clbench.ENTRYPOINT, "monot"] + a["args"])
-            else:
-                self.assertEqual(b["command"].replace("env %s " % clbench.ENTRYPOINT, ""), a["command"])
-                self.assertIn("exec env %s monot handoff" % clbench.ENTRYPOINT, b["command"])
+            self.assertEqual(b["command"].replace("env %s " % clbench.ENTRYPOINT, ""), a["command"])
+            self.assertIn("exec env %s monot " % clbench.ENTRYPOINT, b["command"])
 
     def test_pick_at_prompt_adds_one_prompt_hook_after_recall(self):
         waits = os.path.join(self.dir, "waits.jsonl")

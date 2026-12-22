@@ -457,35 +457,48 @@ fn plugin_state(list: &Value, binary: &str) -> Check {
             "claude plugin list --json printed a shape Monot does not know. Run: claude plugin list",
         );
     };
-    let named: Vec<&Value> = all.iter().filter(|p| p["id"] == update::PLUGIN).collect();
-    let Some(found) = named
+    let named: Vec<(&str, &Value)> = all
         .iter()
-        .find(|p| p["enabled"] == true)
-        .or(named.first())
-    else {
+        .filter_map(|p| Some((p["id"].as_str()?, p)))
+        .filter(|(id, _)| id.starts_with("monot@"))
+        .collect();
+    let mut checks: Vec<Check> = named
+        .iter()
+        .filter(|(_, p)| p["enabled"] == true)
+        .map(|(id, p)| copy_state(id, p, binary))
+        .collect();
+    if checks.is_empty() {
+        checks.extend(named.first().map(|(id, p)| copy_state(id, p, binary)));
+    }
+    if checks.is_empty() {
         return fail(format!(
             "{} is not installed. Run: claude plugin marketplace add rajnandan1/monot && claude plugin install {}",
             update::PLUGIN,
             update::PLUGIN
         ));
-    };
+    }
+    // Claude Code runs only one of several enabled copies, and its list does not say which.
+    let shown = checks.iter().position(|c| c.0 != State::Ok).unwrap_or(0);
+    checks.swap_remove(shown)
+}
+
+fn copy_state(id: &str, found: &Value, binary: &str) -> Check {
     let Some(version) = found["version"].as_str() else {
         return skip("the plugin entry has no version. Run: claude plugin list");
     };
     if found["enabled"] != true {
         return fail(format!(
-            "{} {version} is installed but disabled. Run: claude plugin enable {}",
-            update::PLUGIN,
-            update::PLUGIN
+            "{id} {version} is installed but disabled. Run: claude plugin enable {id}"
         ));
     }
-    if version == binary {
+    // Anthropic's directory adds "-<commit>" to the version, and Claude Code updates that copy itself, after the binary.
+    let number = update::parse(version.split('-').next().unwrap_or(version));
+    if version == binary || id != update::PLUGIN && number <= update::parse(binary) {
         return ok(format!(
-            "{} {version} is installed and enabled in Claude Code",
-            update::PLUGIN
+            "{id} {version} is installed and enabled in Claude Code"
         ));
     }
-    if update::parse(version) > update::parse(binary) {
+    if number > update::parse(binary) {
         return fail(format!(
             "plugin {version} is newer than binary {binary}. Update the binary: {}",
             crate::INSTALL
@@ -722,12 +735,55 @@ mod tests {
     }
 
     #[test]
+    fn plugin_state_knows_a_copy_from_anthropics_directory() {
+        let listed = |id: &str, version: &str, enabled: bool| {
+            plugin_state(
+                &json!([{"id": id, "version": version, "enabled": enabled}]),
+                "0.26.0",
+            )
+        };
+        let directory = "monot@anthropic-plugin-directory";
+        let (state, text) = listed(directory, "0.26.0-9cadd78e8fcd", true);
+        assert_eq!(state, State::Ok, "{text}");
+        assert!(text.starts_with(directory), "{text}");
+        assert_eq!(listed("monot@synced", "0.26.0", true).0, State::Ok);
+        assert_eq!(
+            listed(directory, "0.25.0-9cadd78e8fcd", true).0,
+            State::Ok,
+            "Claude Code updates this copy itself, after the binary"
+        );
+        let (state, text) = listed(directory, "0.27.0-9cadd78e8fcd", true);
+        assert!(
+            state == State::Fail && text.contains("Update the binary"),
+            "{text}"
+        );
+        let (state, text) = listed("monot@synced", "0.26.0", false);
+        assert!(
+            state == State::Fail && text.ends_with("claude plugin enable monot@synced"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn plugin_state_prefers_the_enabled_entry() {
         let list = json!([
             {"id": "monot@monot", "version": "0.20.0", "enabled": false},
             {"id": "monot@monot", "version": "0.26.0", "enabled": true},
         ]);
         assert_eq!(plugin_state(&list, "0.26.0").0, State::Ok);
+    }
+
+    #[test]
+    fn plugin_state_checks_every_enabled_copy() {
+        let list = json!([
+            {"id": "monot@anthropic-plugin-directory", "version": "0.26.0-9cadd78e8fcd", "enabled": true},
+            {"id": "monot@monot", "version": "0.25.0", "enabled": true},
+        ]);
+        let (state, text) = plugin_state(&list, "0.26.0");
+        assert!(
+            state == State::Fail && text.contains("claude plugin update monot@monot"),
+            "{text}"
+        );
     }
 
     #[test]

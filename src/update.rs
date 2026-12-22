@@ -150,9 +150,22 @@ pub fn session_plugin() -> Option<String> {
     manifest["version"].as_str().map(str::to_string)
 }
 
+/// The session's plugin came from Monot's own marketplace. Claude Code updates a copy from Anthropic's directory itself.
+fn own_copy() -> bool {
+    std::env::var_os("CLAUDE_PLUGIN_ROOT").is_some_and(|root| {
+        Path::new(&root)
+            .parent()
+            .is_some_and(|p| p.ends_with("cache/monot/monot"))
+    })
+}
+
 /// The version warning, only where the user may need to act.
 pub fn version_mismatch() -> Option<String> {
-    warning(&session_plugin()?, VERSION, &load().plugin, on())
+    let plugin = session_plugin()?;
+    if !own_copy() && parse(&plugin) < parse(VERSION) {
+        return None;
+    }
+    warning(&plugin, VERSION, &load().plugin, on())
 }
 
 fn warning(
@@ -211,7 +224,8 @@ pub fn job() -> crate::Result<()> {
             Attempt::Failed(why) => log("binary", "failed", VERSION, "", &why),
         }
     }
-    if let Some(session) = session_plugin()
+    if own_copy()
+        && let Some(session) = session_plugin()
         && plugin_due(&session, &state.plugin, &on_disk)
     {
         match plugin_step(&on_disk) {
