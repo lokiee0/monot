@@ -1,0 +1,8 @@
+target/
+.git/
+.github/
+eval/
+site/
+tests/
+*.log
+.env
