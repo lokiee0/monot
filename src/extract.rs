@@ -306,7 +306,7 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
 /// one can still become due (issue #37). `MONOT_POLL=0` makes one pass. After an update the new binary's worker goes on.
 pub fn work() -> crate::Result<()> {
     let dir = crate::home().join("extract");
-    fs::create_dir_all(&dir)?;
+    crate::create_private_dir(&dir)?;
     let codex = crate::codex();
     let lock = fs::File::create(dir.join(if codex { "lock-codex" } else { "lock" }))?;
     if lock.try_lock().is_err() {
@@ -1578,7 +1578,7 @@ fn ask<T>(
 /// One call through the program of the session's coding agent: `claude -p` or `codex exec`.
 pub fn post(s: &Settings, body: &Value, usage: &mut Usage) -> Result<String, Fail> {
     let dir = crate::home().join("extract");
-    fs::create_dir_all(&dir)?;
+    crate::create_private_dir(&dir)?;
     if crate::codex() {
         return codex_exec(&s.model, body, &dir, usage);
     }
@@ -1765,7 +1765,7 @@ fn codex_exec(model: &str, body: &Value, dir: &Path, usage: &mut Usage) -> Resul
     let format = &body["response_format"]["json_schema"];
     let effort = if format["name"] == "facts" { EXTRACT_EFFORT } else { CODEX_EFFORT };
     let files = dir.join(CALL_FILES);
-    fs::create_dir_all(&files)?;
+    crate::create_private_dir(&files)?;
     let files = ["md", "json"].map(|x| files.join(format!("{}.{x}", std::process::id())));
     fs::write(&files[0], system)?;
     fs::write(&files[1], format["schema"].to_string())?;

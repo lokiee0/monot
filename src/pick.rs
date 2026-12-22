@@ -63,7 +63,7 @@ pub fn job(started: u128) -> crate::Result<()> {
     let sid = crate::session_id(&input)?;
     let id = prompt_id(&input).ok_or("no usable prompt_id")?;
     let dir = dir(&sid);
-    fs::create_dir_all(&dir)?;
+    crate::create_private_dir(&dir)?;
     let running = dir.join(format!("{id}.running"));
     if !claim(&running, &sid)? {
         crate::log(json!({"event": "pick", "session": sid, "prompt_id": id, "memory": null, "skip": "running",

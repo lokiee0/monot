@@ -115,7 +115,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn open(home: &Path) -> rusqlite::Result<Cache> {
-        let _ = fs::create_dir_all(home);
+        let _ = crate::create_private_dir(home);
         let conn = Connection::open(home.join("history.db"))?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;

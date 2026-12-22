@@ -893,6 +893,58 @@ fn idle_records_retire_at_session_start() {
     assert!(w.record("feat--old").is_none());
 }
 
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn open_home(w: &World) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let home = w.home.join(".monot");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("kept"), "x").unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
+    home
+}
+
+#[test]
+fn a_hook_that_creates_the_home_makes_it_private() {
+    for (name, hook, input) in [
+        ("private-start", "handoff", json!({"source": "startup"})),
+        ("private-recall", "recall", json!({"prompt": "why do exports fail"})),
+    ] {
+        let w = World::new(name);
+        w.hook(&[hook], "S", input);
+        assert_eq!(mode(&w.home.join(".monot")), 0o700, "{hook}");
+    }
+}
+
+#[test]
+fn session_start_closes_an_open_home_and_keeps_its_files() {
+    let w = World::new("private-open");
+    let home = open_home(&w);
+    w.hook(&["handoff"], "S", json!({"source": "startup"}));
+    assert_eq!(mode(&home), 0o700);
+    assert_eq!(fs::read_to_string(home.join("kept")).unwrap(), "x");
+}
+
+#[test]
+fn an_off_session_leaves_an_open_home_open() {
+    let w = World::new("private-off");
+    let home = open_home(&w);
+    let status = Command::new(&w.exe)
+        .arg("handoff")
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("MONOT_HOME", &home)
+        .env("MONOT", "0")
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(mode(&home), 0o755);
+}
+
 #[test]
 fn skipped_sessions_write_nothing_and_every_exit_is_zero() {
     let mut w = World::new("skip");
