@@ -159,6 +159,15 @@ cargo build --release              # Builds target/release/monot, which the eval
 python3 tests/repo_rules.py        # Checks the rules of the repo: names, docs, site and private text.
 ```
 
+The HOL plugin scanner checks the Codex plugin packaging. To reproduce its scan locally from the repo root:
+
+```sh
+pipx install "plugin-scanner==3.62.0"
+plugin-scanner scan . --format text
+```
+
+CI runs the same scanner through `.github/workflows/hol-scanner.yml`.
+
 `GLOSSARY.md` defines the words that the code and the docs use, such as memory, fact, handoff record, extraction and pick.
 
 ## Sponsor
