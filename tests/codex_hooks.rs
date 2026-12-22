@@ -642,7 +642,7 @@ fn session_end_starts_the_codex_worker() {
 #[test]
 fn with_codex_a_plugin_root_gives_no_plugin_warning_and_no_plugin_update() {
     let mut w = World::new("plugin");
-    let plugin = w.root.join("plugin");
+    let plugin = w.root.join("plugins/cache/monot/monot/0.1.0");
     fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
     fs::write(
         plugin.join(".claude-plugin/plugin.json"),

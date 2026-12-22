@@ -1020,6 +1020,25 @@ fn session_start_shows_a_waiting_message_once_beside_the_version_warning() {
     assert_eq!(shown(&w), None);
 }
 
+#[test]
+fn an_older_plugin_warns_only_in_the_copy_that_monot_updates() {
+    let mut w = World::new("copies");
+    w.branch("feat/x");
+    let mut shown = |copy: &str| {
+        let root = w.root.join("plugins").join(copy);
+        fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+        fs::write(root.join(".claude-plugin/plugin.json"), r#"{"version": "0.0.1"}"#).unwrap();
+        w.plugin = Some(root);
+        w.hook(&["handoff"], "S", json!({"source": "startup"}))
+    };
+    let own = shown("cache/monot/monot/0.0.1");
+    assert!(own.contains("claude plugin update monot@monot"), "{own}");
+    for copy in ["cache/anthropic-plugin-directory/monot/0.0.1-9cadd78e8fcd", "synced/account/monot"] {
+        let out = shown(copy);
+        assert!(!out.contains("older than"), "{copy}: {out}");
+    }
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {

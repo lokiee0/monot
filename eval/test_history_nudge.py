@@ -116,7 +116,7 @@ class Plugin(unittest.TestCase):
     def test_arm_a_is_the_plugin_as_shipped_plus_the_entrypoint(self):
         hooks = self.hooks("A")
         self.assertEqual([len(hooks[e]) for e in ("SessionStart", "UserPromptSubmit")], [1, 1])
-        self.assertIn("CLAUDE_CODE_ENTRYPOINT=cli", hooks["UserPromptSubmit"][0]["hooks"][0]["args"])
+        self.assertIn("CLAUDE_CODE_ENTRYPOINT=cli", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
 
     def test_arms_b_and_c_print_their_lines_as_additional_context(self):
         b, c = self.hooks("B"), self.hooks("C")

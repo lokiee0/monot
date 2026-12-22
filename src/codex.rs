@@ -344,12 +344,21 @@ pub fn other_account(meta: &Meta, codex_home: &Path) -> bool {
     meta.creator_account_id.as_deref() != auth["tokens"]["account_id"].as_str()
 }
 
-/// Monot is installed in Claude Code: the entry `monot@monot` in `~/.claude/plugins/installed_plugins.json`.
+/// Monot is installed in Claude Code: an entry `monot@<origin>` in `~/.claude/plugins/installed_plugins.json`. A copy
+/// added on claude.ai has no entry, only the folder `monot` or `monot~g<n>` in `~/.claude/plugins/synced/<account>`.
 pub fn installed_in_claude_code(user_home: &Path) -> bool {
-    let list = fs::read_to_string(user_home.join(".claude/plugins/installed_plugins.json"))
-        .unwrap_or_default();
-    serde_json::from_str::<Value>(&list)
-        .is_ok_and(|l| !l["plugins"][crate::update::PLUGIN].is_null())
+    let plugins = user_home.join(".claude/plugins");
+    let list = fs::read_to_string(plugins.join("installed_plugins.json")).unwrap_or_default();
+    let listed = serde_json::from_str::<Value>(&list).is_ok_and(|l| {
+        l["plugins"]
+            .as_object()
+            .is_some_and(|all| all.keys().any(|id| id.starts_with("monot@")))
+    });
+    let entries = |dir: PathBuf| fs::read_dir(dir).into_iter().flatten().flatten();
+    listed
+        || entries(plugins.join("synced"))
+            .flat_map(|account| entries(account.path()))
+            .any(|e| e.file_name().to_string_lossy().split('~').next() == Some("monot"))
 }
 
 /// Monot is installed in Codex: the folder `plugins/cache/monot/monot` in the Codex home.
@@ -1252,6 +1261,18 @@ mod tests {
         )
         .unwrap();
         assert!(installed_in_claude_code(&user));
+        fs::write(
+            &list,
+            r#"{"version": 2, "plugins": {"monot@anthropic-plugin-directory": [{"scope": "user"}]}}"#,
+        )
+        .unwrap();
+        assert!(installed_in_claude_code(&user), "Anthropic's directory");
+        fs::remove_file(&list).unwrap();
+        let account = user.join(".claude/plugins/synced/account");
+        fs::create_dir_all(account.join("monotone")).unwrap();
+        assert!(!installed_in_claude_code(&user));
+        fs::create_dir_all(account.join("monot~g2")).unwrap();
+        assert!(installed_in_claude_code(&user), "added on claude.ai");
         fs::create_dir_all(codex.join("plugins/cache/monot/monot")).unwrap();
         assert!(installed_in_codex(&codex));
         fs::remove_dir_all(user).unwrap();
