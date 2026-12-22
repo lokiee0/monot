@@ -909,3 +909,60 @@ fn a_keychain_login_that_the_call_cannot_use_says_so_in_the_stop_line() {
         assert_eq!(stop.ends_with(KEYCHAIN), said, "{name}: {line}");
     }
 }
+
+#[test]
+fn each_coding_agent_imports_only_its_own_sessions_and_the_newer_one_wins() {
+    let w = World::new("import");
+    let folder = w.root.join("w");
+    let codex = |id: &str, provider: &str, source: &str| {
+        let mut meta: Value = serde_json::from_str(first_line(provider, None).trim()).unwrap();
+        meta["payload"]["id"] = json!(id);
+        meta["payload"]["cwd"] = json!(folder);
+        meta["payload"]["source"] = json!(source);
+        let text = format!("{meta}\n{}{}", asked("make the walrus dump flush twice"), answered("src/walrus.py flushes twice."));
+        let path = w.root.join(format!("codex/sessions/2026/01/05/rollout-2026-01-05T10-00-00-{id}.jsonl"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    codex("00000000-0000-7000-8000-000000000001", "openai", "cli");
+    codex("00000000-0000-7000-8000-000000000002", "local", "cli");
+    codex("00000000-0000-7000-8000-000000000003", "openai", "exec");
+    let claude = w.root.join("home/.claude/projects/p/C1.jsonl");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    let at = "2026-01-09T10:00:00.000Z";
+    fs::write(&claude, format!("{}\n{}\n",
+        json!({"type": "user", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": "one walrus flush is enough"}}),
+        json!({"type": "assistant", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": [{"type": "text", "text": "src/walrus.py flushes once now."}]}}))).unwrap();
+    let fact = |text: &str| json!({"facts": [{"lines": [1], "type": "decision", "name": "walrus-flush", "description": text, "body": text,
+                                              "scope": "repo", "said": ""}], "claude_md_rules": []}).to_string();
+    let replace = |text: &str| json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/walrus-flush"),
+                                                     "description": text, "body": text}]}).to_string();
+    let import = |job: Value| w.run(&["import", "--job"], &job.to_string());
+    let memory = || fs::read_to_string(w.monot(&format!("repos/{APP}/walrus-flush.md"))).unwrap();
+
+    w.reply(&in_turn(&[codex_says(&fact("The walrus dump flushes twice")), claude_says(&fact("The walrus dump flushes once")), claude_says(&replace("The walrus dump flushes once"))]));
+    import(json!({"cwd": folder, "session_id": "N1", "coding_agent": "codex"}));
+    assert_eq!(w.calls(), 1);
+    let sent = w.call(1, "stdin");
+    assert!(sent.contains("Entries: 1, ") && sent.contains("flush twice") && !sent.contains("one walrus flush"), "{sent}");
+    let system = w.call(1, "system");
+    assert!(system.starts_with(AGENTS_RULE) && system.contains("from many Codex sessions") && !system.contains("Claude"), "{system}");
+    assert!(memory().ends_with("flushes twice\n"));
+
+    import(json!({"cwd": folder, "session_id": "N2"}));
+    assert_eq!(w.calls(), 3);
+    let sent = w.call(2, "stdin");
+    assert!(sent.contains("Entries: 1, ") && sent.contains("one walrus flush") && !sent.contains("flush twice"), "{sent}");
+    assert!(memory().ends_with("flushes once\n"), "the newer session wins: {}", memory());
+
+    // The other order: the Claude Code sessions first, then the older Codex session.
+    fs::remove_dir_all(w.monot("import")).unwrap();
+    fs::remove_dir_all(w.monot("repos")).unwrap();
+    fs::remove_dir_all(w.root.join("calls")).unwrap();
+    fs::create_dir_all(w.root.join("calls")).unwrap();
+    w.reply(&in_turn(&[claude_says(&fact("The walrus dump flushes once")), codex_says(&fact("The walrus dump flushes twice")), codex_says(&replace("The walrus dump flushes twice"))]));
+    import(json!({"cwd": folder, "session_id": "N2"}));
+    import(json!({"cwd": folder, "session_id": "N1", "coding_agent": "codex"}));
+    assert_eq!(w.calls(), 3);
+    assert!(memory().ends_with("flushes once\n"), "an older session never wins: {}", memory());
+}

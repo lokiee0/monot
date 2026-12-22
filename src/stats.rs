@@ -572,7 +572,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
                 bump(&mut r.pushes, &e["how"]);
                 chars.pushes += n(&e["chars"]);
             }
-            "extract" => {
+            "extract" | "import" => {
                 r.extraction_runs += u64::from(e.get("to").is_some() && e.get("skip").is_none());
                 r.strikes += u64::from(e.get("strike").is_some());
                 r.failed_sessions += u64::from(e["failed"] == true);

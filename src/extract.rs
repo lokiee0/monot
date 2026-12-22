@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, SystemTime};
 
+pub mod import;
+
 pub(crate) const QUIET: Duration = Duration::from_secs(30 * 60);
 const POLL: Duration = Duration::from_secs(60);
 // ken: 1 MB tail, whole file past it; raise when a live check finds a worker slow on a long last line
@@ -161,13 +163,17 @@ pub(crate) fn system(text: &str) -> String {
 }
 
 fn extract_system() -> String {
-    let mut text = system(EXTRACT);
+    facts_system(EXTRACT, EXTRACT_SCHEMA)
+}
+
+fn facts_system(text: &str, schema: &str) -> String {
+    let mut text = system(text);
     if crate::codex() {
         for (after, added) in CODEX_ADDS {
             text = text.replacen(after, &format!("{after} {added}"), 1);
         }
     }
-    text + EXTRACT_SCHEMA
+    text + schema
 }
 
 /// A session's place in the extraction queue (ticket 17): one file per session under `extract/`.
@@ -541,6 +547,8 @@ struct Fact {
     demoted: bool,
     /// The address of the memory that `remember` stored, for a remembered fact.
     remembered: Option<String>,
+    /// For an imported fact, the session that it comes from and the time of its prompt in ms.
+    from: Option<(String, i64)>,
 }
 
 #[derive(Clone)]
@@ -626,40 +634,11 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         extracted,
     )?;
 
-    let mut dropped: HashMap<&str, usize> = HashMap::new();
-    let mut secrets = vec![];
-    let mut normalized = 0;
-    let mut facts = vec![];
+    let mut screen = Screen::default();
     let own = own_words(&turns);
-    for v in &proposed {
-        let mut f = match fact_of(v) {
-            Ok(f) => f,
-            Err(why) => {
-                *dropped.entry(why).or_default() += 1;
-                continue;
-            }
-        };
-        let (_, hits) = scanner.redact(&format!("{}\n{}\n{}", f.name, f.description, f.body));
-        if !hits.is_empty() {
-            *dropped.entry("secret").or_default() += 1;
-            secrets.extend(hits);
-            continue;
-        }
-        let name = index::name_of(&f.name);
-        normalized += usize::from(name != f.name);
-        f.name = name;
-        f.demoted = f.global && !said_in(&f.said, &own);
-        f.global &= !f.demoted;
-        facts.push(f);
-    }
-
-    let home = crate::home();
-    let dir = home.join("repos").join(&e.identity);
+    let mut facts: Vec<Fact> = proposed.iter().filter_map(|v| screen.fact(v, &own, scanner)).collect();
+    let (ix, scopes) = open_index(e)?;
     let own = format!("{}/", e.identity);
-    let main = (!e.main.is_empty()).then(|| PathBuf::from(&e.main));
-    let scopes = index::scopes(&home, &crate::user_home(), Some(&e.identity), main);
-    let mut ix = index::Index::open(&home)?;
-    ix.sync(&scopes)?;
     let remembers = turns[split..]
         .iter()
         .flat_map(|(t, _)| &t.events)
@@ -684,6 +663,83 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
             Some((c, note))
         })
         .collect();
+    let last = if e.codex() { codex::last_time(&data) } else { turn::last_time(&data) };
+    let ended = last.map_or(now, |ms| ms as u128);
+    detail["proposed"] = json!(proposed.len());
+    store(Run { sid, e, s, scanner, ix, scopes, ended, date, facts, rules, given, flagged, screen, usage, detail })
+}
+
+/// The facts of a run and all that the dedupe call and the writes need.
+struct Run<'a> {
+    sid: &'a str,
+    e: &'a Entry,
+    s: &'a Settings,
+    scanner: &'a scan::Scanner,
+    ix: index::Index,
+    scopes: Vec<index::Scope>,
+    /// When the run's last new turn ended, in ms.
+    ended: u128,
+    date: String,
+    facts: Vec<Fact>,
+    rules: Vec<String>,
+    given: Vec<Candidate>,
+    flagged: Vec<(Candidate, String)>,
+    screen: Screen,
+    usage: Usage,
+    detail: Value,
+}
+
+/// What the proposed facts lost before the writes.
+#[derive(Default)]
+struct Screen {
+    dropped: HashMap<&'static str, usize>,
+    secrets: Vec<String>,
+    normalized: usize,
+}
+
+impl Screen {
+    /// A proposed fact with a usable name and scope, or None when it is malformed or holds a secret.
+    fn fact(&mut self, v: &Value, own: &[Vec<String>], scanner: &scan::Scanner) -> Option<Fact> {
+        let mut f = match fact_of(v) {
+            Ok(f) => f,
+            Err(why) => {
+                *self.dropped.entry(why).or_default() += 1;
+                return None;
+            }
+        };
+        let (_, hits) = scanner.redact(&format!("{}\n{}\n{}", f.name, f.description, f.body));
+        if !hits.is_empty() {
+            *self.dropped.entry("secret").or_default() += 1;
+            self.secrets.extend(hits);
+            return None;
+        }
+        let name = index::name_of(&f.name);
+        self.normalized += usize::from(name != f.name);
+        f.name = name;
+        f.demoted = f.global && !said_in(&f.said, own);
+        f.global &= !f.demoted;
+        Some(f)
+    }
+}
+
+fn open_index(e: &Entry) -> rusqlite::Result<(index::Index, Vec<index::Scope>)> {
+    let home = crate::home();
+    let main = (!e.main.is_empty()).then(|| PathBuf::from(&e.main));
+    let scopes = index::scopes(&home, &crate::user_home(), Some(&e.identity), main);
+    let mut ix = index::Index::open(&home)?;
+    ix.sync(&scopes)?;
+    Ok((ix, scopes))
+}
+
+/// The dedupe call, and once it succeeded the writes. Returns the run's log line.
+fn store(run: Run) -> Result<Value, Fail> {
+    let Run { sid, e, s, scanner, ix, scopes, ended, date, facts, rules, given, flagged, screen, mut usage, mut detail } = run;
+    let Screen { mut dropped, mut secrets, normalized } = screen;
+    let home = crate::home();
+    let dir = home.join("repos").join(&e.identity);
+    let own = format!("{}/", e.identity);
+    let secs = crate::now_secs();
+    let today = &record::iso(secs)[..10];
     let (found, ranked): (Vec<_>, Vec<_>) = facts
         .iter()
         .map(|f| candidates(&ix, &scopes, f, today))
@@ -707,13 +763,21 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         .filter(|c| c.address.starts_with(&own) || c.address.starts_with("global/"))
         .map(|c| (c.address.as_str(), stat(&c.address)))
         .collect();
-    let last = if e.codex() { codex::last_time(&data) } else { turn::last_time(&data) };
-    let ended = last.map_or_else(crate::now_ms, |ms| ms as u128);
-    let stamp = format!("{sid} {}", record::iso_ms(ended));
+    let stamp = |f: Option<&Fact>| match f.and_then(|f| f.from.as_ref()) {
+        Some((sid, ms)) => format!("{sid} {}", record::iso_ms(*ms as u128)),
+        None => format!("{sid} {}", record::iso_ms(ended)),
+    };
+    // A state expires 14 days after this run, or after the session that an imported one comes from.
+    let since = |f: Option<&Fact>| f.and_then(|f| f.from.as_ref()).map_or(secs, |(_, ms)| (ms / 1000) as u64);
+    let older = |f: Option<&Fact>, c: &Candidate| {
+        let changed = changed_at(c).and_then(|t| record::parse_iso(&t));
+        f.is_some_and(|f| f.from.is_some()) && changed.is_some_and(|t| t > since(f))
+    };
+    let imported = facts.iter().any(|f| f.from.is_some());
     let decided = if found.iter().any(|c| !c.is_empty()) || !(facts.is_empty() || given.is_empty()) || !flagged.is_empty() {
         ask(
             s,
-            &system(&merge_system(!flagged.is_empty())),
+            &system(&if imported { import::merge_system() } else { merge_system(!flagged.is_empty()) }),
             &merge_input(&e.identity, &record::iso((ended / 1000) as u64), &facts, &found, &given, &flagged),
             ("decisions", MERGE_SCHEMA),
             &mut usage,
@@ -723,7 +787,6 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         vec![]
     };
 
-    let secs = (now / 1000) as u64;
     let suggested = suggest(&dir, &rules, sid, &date, scanner, &mut secrets)?;
     let mut actions: HashMap<&str, usize> = HashMap::new();
     let mut changed: HashSet<&str> = HashSet::new();
@@ -759,12 +822,13 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     let new_fact = |f: &Fact, line: &mut Value| {
         let (description, body) = with_full_paths(&f.kind, &f.description, &f.body, line);
         let (dir, scope) = if f.global { (home.join("global"), "global") } else { (dir.clone(), e.identity.as_str()) };
-        write_new(&dir, scope, &Fact { description, body, ..f.clone() }, &stamp, secs)
+        write_new(&dir, scope, &Fact { description, body, ..f.clone() }, &stamp(Some(f)), since(Some(f)))
     };
     let rewrite = |path: &Path, kind: &str, d: &Decision, line: &mut Value| {
         let (description, body) = with_full_paths(kind, &d.description, &d.body, line);
         let scope = if d.address.starts_with("global/") { "global" } else { e.identity.as_str() };
-        replace(path, scope, kind, &Decision { description, body, ..d.clone() }, &stamp, secs)
+        let f = facts.get(d.fact);
+        replace(path, scope, kind, &Decision { description, body, ..d.clone() }, &stamp(f), secs, since(f))
     };
     // A repo fact skipped onto a global memory that this run also replaces may sit inside that rewrite.
     let folded: HashSet<&str> = decided
@@ -786,7 +850,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
                 v
             })
             .collect();
-        let mut line = json!({"event": "dedupe", "session": sid, "name": f.name, "candidates": shown});
+        let mut line = json!({"event": "dedupe", "session": f.from.as_ref().map_or(sid, |(sid, _)| sid), "name": f.name, "candidates": shown});
         if f.demoted {
             line["own_words"] = json!(false);
         }
@@ -802,6 +866,11 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
                 if !listed(d) {
                     line["why"] = json!("not a candidate");
                 }
+                "skip"
+            }
+            Some(d) if d.action == "replace" && cands.iter().any(|c| c.address == d.address && older(Some(f), c)) => {
+                line["why"] = json!("older");
+                line["address"] = json!(d.address);
                 "skip"
             }
             Some(d) if d.action == "replace" => {
@@ -861,6 +930,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
                 line["received"] = json!(true);
             }
             let why = match target {
+                Some(c) if older(facts.get(i), c) => Some("older"),
                 Some(_) => refused(d, &changed),
                 None => Some("not a candidate"),
             };
@@ -879,7 +949,6 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         }
     }
     for (key, value) in [
-        ("proposed", json!(proposed.len())),
         ("new", json!(actions.get("new").unwrap_or(&0))),
         ("replaced", json!(actions.get("replace").unwrap_or(&0))),
         ("reconciled", json!(reconciled)),
@@ -927,6 +996,7 @@ fn remembered(
                 said: String::new(),
                 demoted: false,
                 remembered: Some(c.address),
+                from: None,
             });
         }
     }
@@ -1159,8 +1229,9 @@ fn merge_input(
                 (None, true) => ", global",
                 (None, false) => "",
             };
+            let time = f.from.as_ref().map_or(String::new(), |(_, ms)| format!(" {}", record::iso((ms / 1000) as u64)));
             format!(
-                "Fact {i} [{}{mark}] {}\n{}\n{}\nLooks like: {}",
+                "Fact {i} [{}{mark}] {}{time}\n{}\n{}\nLooks like: {}",
                 f.kind,
                 f.name,
                 f.description,
@@ -1178,8 +1249,12 @@ fn merge_input(
         .enumerate()
         .map(|(k, (c, note))| format!("Flag {} {}\nNote: {note}", facts.len() + k, c.address))
         .collect();
+    let ended = match facts.iter().any(|f| f.from.is_some()) {
+        true => String::new(),
+        false => format!("Last new turn ended: {ended}\n"),
+    };
     let mut input = format!(
-        "Repository: {identity}\nLast new turn ended: {ended}\n\nExisting memories:\n\n{}\n\nNew facts:\n\n{}",
+        "Repository: {identity}\n{ended}\nExisting memories:\n\n{}\n\nNew facts:\n\n{}",
         memories.join("\n\n"),
         if new.is_empty() { "none".into() } else { new.join("\n\n") }
     );
@@ -1242,6 +1317,7 @@ fn replace(
     d: &Decision,
     stamp: &str,
     secs: u64,
+    since: u64,
 ) -> std::io::Result<String> {
     let text = fs::read_to_string(path)?;
     let old = index::parse(&text);
@@ -1265,7 +1341,7 @@ fn replace(
             },
             source: old.source,
             updated: stamp.into(),
-            expires: expiry(kind, secs),
+            expires: expiry(kind, since),
             body: d.body.clone(),
         }),
     )?;
@@ -1366,6 +1442,7 @@ fn fact_of(v: &Value) -> Result<Fact, &'static str> {
         said: o.get("said").and_then(Value::as_str).unwrap_or("").into(),
         demoted: false,
         remembered: None,
+        from: None,
     })
 }
 
@@ -1452,6 +1529,9 @@ pub struct Settings {
     pub extract: bool,
     pub pick: bool,
     pub pick_cap: u64,
+    /// How long one model call may take, and how often a request whose reply is malformed is sent.
+    deadline: Duration,
+    tries: usize,
 }
 
 /// The text of `extract.toml`, empty when the file is missing.
@@ -1520,6 +1600,8 @@ impl Settings {
             extract,
             pick,
             pick_cap,
+            deadline: DEADLINE,
+            tries: 2,
         })
     }
 }
@@ -1551,7 +1633,7 @@ impl Usage {
     }
 }
 
-/// One strict-schema request, sent again once when the reply is not what the schema asks (ticket 24).
+/// One strict-schema request, sent again when the reply is not what the schema asks (ticket 24).
 fn ask<T>(
     s: &Settings,
     system: &str,
@@ -1566,7 +1648,7 @@ fn ask<T>(
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "response_format": {"type": "json_schema", "json_schema": {"name": name, "strict": true, "schema": schema}},
     });
-    for _ in 0..2 {
+    for _ in 0..s.tries {
         let content = post(s, &body, usage)?;
         if let Some(parsed) = parse(&content) {
             return Ok(parsed);
@@ -1580,9 +1662,9 @@ pub fn post(s: &Settings, body: &Value, usage: &mut Usage) -> Result<String, Fai
     let dir = crate::home().join("extract");
     crate::create_private_dir(&dir)?;
     if crate::codex() {
-        return codex_exec(&s.model, body, &dir, usage);
+        return codex_exec(s, body, &dir, usage);
     }
-    plan(&s.model, body, &dir, usage)
+    plan(s, body, &dir, usage)
 }
 
 pub const DEADLINE: Duration = Duration::from_secs(300);
@@ -1631,9 +1713,9 @@ fn plan_call<'a>(
     Ok((cmd, user, pick))
 }
 
-fn plan(model: &str, body: &Value, dir: &Path, usage: &mut Usage) -> Result<String, Fail> {
-    let (mut cmd, user, schema) = plan_call(model, body, dir)?;
-    let run = crate::update::run_for(&mut cmd, Some(user.as_bytes()), DEADLINE);
+fn plan(s: &Settings, body: &Value, dir: &Path, usage: &mut Usage) -> Result<String, Fail> {
+    let (mut cmd, user, schema) = plan_call(&s.model, body, dir)?;
+    let run = crate::update::run_for(&mut cmd, Some(user.as_bytes()), s.deadline);
     plan_reply(run, schema, usage)
 }
 
@@ -1746,7 +1828,7 @@ fn codex_call(program: &OsStr, model: &str, effort: &str, [system, schema]: &[Pa
     cmd
 }
 
-fn codex_exec(model: &str, body: &Value, dir: &Path, usage: &mut Usage) -> Result<String, Fail> {
+fn codex_exec(s: &Settings, body: &Value, dir: &Path, usage: &mut Usage) -> Result<String, Fail> {
     usage.provider = "plan".into();
     let text = |i: usize| body["messages"][i]["content"].as_str().unwrap_or("");
     let (system, user) = (text(0), text(1));
@@ -1769,8 +1851,8 @@ fn codex_exec(model: &str, body: &Value, dir: &Path, usage: &mut Usage) -> Resul
     let files = ["md", "json"].map(|x| files.join(format!("{}.{x}", std::process::id())));
     fs::write(&files[0], system)?;
     fs::write(&files[1], format["schema"].to_string())?;
-    let mut cmd = codex_call(&program, model, effort, &files, dir);
-    let run = crate::update::run_for(&mut cmd, Some(user.as_bytes()), DEADLINE);
+    let mut cmd = codex_call(&program, &s.model, effort, &files, dir);
+    let run = crate::update::run_for(&mut cmd, Some(user.as_bytes()), s.deadline);
     for file in &files {
         let _ = fs::remove_file(file);
     }

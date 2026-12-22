@@ -55,7 +55,7 @@
     <article>
       <h1 id="configuration">Configuration</h1>
       <p class="doc-lede">Every setting lives in one file: <code>~/.monot/extract.toml</code>.</p>
-<p>Its main settings control the two features that call a model: <a href="#extraction">extraction</a>, which writes memories after a session, and <a href="#picks">picks</a>, which add one memory per prompt. Monot writes the file at the first session start, with both on. It never replaces a file that exists, so you can edit it.</p>
+<p>Its main settings control the two features that call a model on their own: <a href="#extraction">extraction</a>, which writes memories after a session, and <a href="#picks">picks</a>, which add one memory per prompt. Monot writes the file at the first session start, with both on. It never replaces a file that exists, so you can edit it.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="k">pick</span> = true
 <span class="k">pick_cap</span> = 50</code></pre></div>
 <h2 id="what-leaves-your-machine">What leaves your machine</h2>

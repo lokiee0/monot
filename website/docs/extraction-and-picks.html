@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Extraction and picks · Monot docs</title>
-<meta name="description" content="A short introduction to the two features that call a model.">
+<meta name="description" content="A short introduction to the two features that call a model on their own, and to the import of old sessions.">
 <link rel="canonical" href="https://monot.dev/docs/extraction-and-picks.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Monot">
 <meta property="og:title" content="Extraction and picks · Monot docs">
-<meta property="og:description" content="A short introduction to the two features that call a model.">
+<meta property="og:description" content="A short introduction to the two features that call a model on their own, and to the import of old sessions.">
 <meta property="og:url" content="https://monot.dev/docs/extraction-and-picks.html">
 <meta property="og:image" content="https://monot.dev/assets/og/docs-extraction-and-picks.png">
 <meta property="og:image:width" content="1200">
@@ -17,7 +17,7 @@
 <meta property="og:image:alt" content="The Monot docs page Extraction and picks: What each one does, and what leaves your machine.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Extraction and picks · Monot docs">
-<meta name="twitter:description" content="A short introduction to the two features that call a model.">
+<meta name="twitter:description" content="A short introduction to the two features that call a model on their own, and to the import of old sessions.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/docs-extraction-and-picks.png">
 <meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
@@ -54,13 +54,20 @@
     <details class="side-mobile"><summary>Docs menu: Extraction and picks</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html" aria-current="page">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
     <article>
       <h1 id="extraction-and-picks">Extraction and picks</h1>
-      <p class="doc-lede">A short introduction to the two features that call a model.</p>
+      <p class="doc-lede">A short introduction to the two features that call a model on their own, and to the import of old sessions.</p>
 <p>Extraction is a background worker that reads a session after it ends, or after 30 minutes without a new line in its transcript, and writes the facts that a later session would still need. A pick is one extra memory that an LLM (a large language model, such as Claude or GPT) chooses for your prompt in the background. Both are on by default for a new install. Both send text through the session's own program, to Anthropic through <code>claude</code> or to OpenAI through <code>codex</code>: extraction sends your session and some stored memories, and a pick sends your prompt, the session so far, the names and descriptions of stored memories, and sometimes a document that your prompt names. <a href="configuration.html">Configuration</a> has the keys that turn them off, and all the details.</p>
 <h2 id="global-habits">Global habits</h2>
 <p>Extraction gives each fact a scope. A preference that you state in your own words and that would hold in any repo, such as how you want commits written, goes to <code>~/.monot/global/</code>, so sessions in every repo get it. Every other fact stays with its repo, and so does a rule that only appears in text you pasted or in a prompt that a tool such as Orca typed for you.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># a session in github.com/acme/exporter ends; extraction writes</span>
 ~/.monot/global/small-commits.md
 ~/.monot/repos/github.com/acme/exporter/windows-runner-timeout.md</code></pre></div>
+<h2 id="import">Import old sessions</h2>
+<p>A new install knows nothing about the sessions you had before it. Type <code>monot import</code> as a prompt in Claude Code or Codex, and Monot reads the repo's old sessions in the background and saves their lasting facts as memories. That prompt itself gets no reply. The import takes some minutes, and your first prompt after it is done shows the result.</p>
+<div class="code" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this example"><span>Copy</span></button></div><pre><code><span class="c"># you type this in a session of github.com/acme/exporter</span>
+monot import
+<span class="c"># some minutes later, with your next prompt</span>
+Monot read 40 old sessions of this repo, back to 2026-10-02, and saved 55 memories. 12 older sessions are left. To go further back, type: monot import.</code></pre></div>
+<details class="more"><summary>Details</summary><p>One import sends a short form of as many sessions as fit, newest first: your prompts, the answers you clicked, the last message of each turn and the names of the changed files, after the <a href="privacy-and-tokens.html#secret-redaction">secret scan</a>. It uses up to 200,000 tokens of your plan, or bills them on an API key login, and nothing is sent until you type the command. The work in between is left out, so an import saves fewer facts than extraction saves from the same sessions.</p><p>Claude Code imports its own sessions and Codex imports its own, so if you use both in a repo, type the command in each, in any order. Where an old session and a newer memory disagree, the newer memory stays. An import leaves out sessions that a script started, and sessions whose folder is gone when Monot cannot tell which repo it was.</p><p>At the first three session starts in a repo that has unread sessions, Monot shows one line that offers the import. You can ignore it, and <code>extract = false</code> in <code>~/.monot/extract.toml</code> hides it. In a terminal, <code>monot import</code> reads the Claude Code sessions of the folder's repo, and <code>monot import --codex</code> reads the Codex ones.</p></details>
     </article>
     <nav class="pager" aria-label="previous and next"><a class="prev" href="mcp-tools.html"><span>Previous</span>MCP tools</a><a class="next" href="claude-code-memory-comparison.html"><span>Next</span>Auto memory vs Monot</a></nav>
   </main>
