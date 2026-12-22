@@ -81,7 +81,7 @@ What a handoff record belongs to: one branch of one repo identity, also known by
 _Avoid_: work item, job, worktree
 
 **Alias**:
-A ticket ID that names a task, learned from the user's prompts. Always in upper case. A lower-case form in a prompt counts as the alias only when a handoff record that is not retired already has it.
+A ticket ID that names a task, learned from the user's prompts, or from the branch name when the record's identifiers also hold it. Always in upper case. A lower-case form in a prompt counts as the alias only when a handoff record that is not retired already has it.
 _Avoid_: tag, label, ticket key
 
 **Folder**:

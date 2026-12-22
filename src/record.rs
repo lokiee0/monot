@@ -162,6 +162,14 @@ impl Record {
             ],
             20,
         );
+        // Issue 27: a ticket in the branch name, such as `abc-12` in `abc-12-empty-rows`, is an alias once the
+        // record's identifiers hold it too.
+        for m in TICKET.find_iter(&self.branch.to_uppercase()) {
+            let t = m.as_str().to_string();
+            if self.tickets.contains(&t) && !self.aliases.contains(&t) {
+                self.aliases.push(t);
+            }
+        }
         self.prs = fold(&found.prs, &self.prs, 10);
         self.commits = shortest_forms(fold(&found.commits, &self.commits, usize::MAX), 6);
         let commands: Vec<String> = found
@@ -658,6 +666,34 @@ mod tests {
             old_record.answered_at, "2026-09-30T10:00:00Z",
             "a record from before `answered_at` keeps its last write as the answer's time"
         );
+    }
+
+    #[test]
+    fn a_ticket_in_the_branch_name_becomes_an_alias_once_the_identifiers_hold_it() {
+        let mut r = Record {
+            branch: "abc-12-empty-rows".into(),
+            ..Default::default()
+        };
+        let none = Found::default();
+        r.merge(&none, "", "", true, "s1", "2026-09-30T10:00:00Z");
+        assert!(r.aliases.is_empty(), "a ticket only in the branch name is no alias");
+
+        let seen = Found {
+            tickets: vec!["ABC-12".into(), "DEF-34".into()],
+            ..Default::default()
+        };
+        r.merge(&seen, "", "", true, "s1", "2026-09-30T11:00:00Z");
+        assert_eq!(r.aliases, ["ABC-12"], "DEF-34 is in the identifiers but not in the branch name");
+        r.merge(&seen, "", "", true, "s1", "2026-09-30T12:00:00Z");
+        assert_eq!(r.aliases, ["ABC-12"], "added once");
+
+        let mut upper = Record {
+            branch: "feat/QRS-56-export".into(),
+            tickets: vec!["QRS-56".into()],
+            ..Default::default()
+        };
+        upper.merge(&none, "", "", true, "s1", "2026-09-30T10:00:00Z");
+        assert_eq!(upper.aliases, ["QRS-56"]);
     }
 
     #[test]
