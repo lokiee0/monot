@@ -770,8 +770,13 @@ fn store(run: Run) -> Result<Value, Fail> {
     // A state expires 14 days after this run, or after the session that an imported one comes from.
     let since = |f: Option<&Fact>| f.and_then(|f| f.from.as_ref()).map_or(secs, |(_, ms)| (ms / 1000) as u64);
     let older = |f: Option<&Fact>, c: &Candidate| {
-        let changed = changed_at(c).and_then(|t| record::parse_iso(&t));
-        f.is_some_and(|f| f.from.is_some()) && changed.is_some_and(|t| t > since(f))
+        let stamped = changed_at(c, false).and_then(|t| record::parse_iso(&t)).map_or(0, |secs| secs as i64 * 1000);
+        f.and_then(|f| f.from.as_ref()).is_some_and(|(_, ms)| stamped.max(c.mtime / 1_000_000) > *ms)
+    };
+    // An imported fact's old session was not active today, so it is no `session` that the daily stats count.
+    let origin = |f: Option<&Fact>| match f.and_then(|f| f.from.as_ref()) {
+        Some((old, _)) => ("from", json!(old)),
+        None => ("session", json!(sid)),
     };
     let imported = facts.iter().any(|f| f.from.is_some());
     let decided = if found.iter().any(|c| !c.is_empty()) || !(facts.is_empty() || given.is_empty()) || !flagged.is_empty() {
@@ -822,13 +827,15 @@ fn store(run: Run) -> Result<Value, Fail> {
     let new_fact = |f: &Fact, line: &mut Value| {
         let (description, body) = with_full_paths(&f.kind, &f.description, &f.body, line);
         let (dir, scope) = if f.global { (home.join("global"), "global") } else { (dir.clone(), e.identity.as_str()) };
-        write_new(&dir, scope, &Fact { description, body, ..f.clone() }, &stamp(Some(f)), since(Some(f)))
+        let address = write_new(&dir, scope, &Fact { description, body, ..f.clone() }, &stamp(Some(f)), since(Some(f)))?;
+        date_file(&path_of(&address), Some(f)).map(|()| address)
     };
     let rewrite = |path: &Path, kind: &str, d: &Decision, line: &mut Value| {
         let (description, body) = with_full_paths(kind, &d.description, &d.body, line);
         let scope = if d.address.starts_with("global/") { "global" } else { e.identity.as_str() };
         let f = facts.get(d.fact);
-        replace(path, scope, kind, &Decision { description, body, ..d.clone() }, &stamp(f), secs, since(f))
+        let copy = replace(path, scope, kind, &Decision { description, body, ..d.clone() }, &stamp(f), secs, since(f))?;
+        date_file(path, f).map(|()| copy)
     };
     // A repo fact skipped onto a global memory that this run also replaces may sit inside that rewrite.
     let folded: HashSet<&str> = decided
@@ -850,7 +857,8 @@ fn store(run: Run) -> Result<Value, Fail> {
                 v
             })
             .collect();
-        let mut line = json!({"event": "dedupe", "session": f.from.as_ref().map_or(sid, |(sid, _)| sid), "name": f.name, "candidates": shown});
+        let (key, id) = origin(Some(f));
+        let mut line = json!({"event": "dedupe", key: id, "name": f.name, "candidates": shown});
         if f.demoted {
             line["own_words"] = json!(false);
         }
@@ -912,7 +920,8 @@ fn store(run: Run) -> Result<Value, Fail> {
     let mut reconciled = 0;
     for i in 0..facts.len() + flagged.len() {
         for d in decided.iter().filter(|d| d.fact == i && d.action == "reconcile") {
-            let mut line = json!({"event": "dedupe", "session": sid, "action": "reconcile", "address": d.address});
+            let (key, id) = origin(facts.get(i));
+            let mut line = json!({"event": "dedupe", key: id, "action": "reconcile", "address": d.address});
             match facts.get(i) {
                 Some(f) => {
                     line["name"] = json!(f.name);
@@ -1207,6 +1216,7 @@ fn merge_input(
     flagged: &[(Candidate, String)],
 ) -> String {
     let mut seen = HashSet::new();
+    let imported = facts.iter().any(|f| f.from.is_some());
     let memories: Vec<String> = found
         .iter()
         .flatten()
@@ -1214,7 +1224,7 @@ fn merge_input(
         .chain(flagged.iter().map(|(c, _)| c))
         .filter(|c| seen.insert(c.address.as_str()))
         .map(|c| {
-            let time = changed_at(c).map_or(String::new(), |t| format!(" {t}"));
+            let time = changed_at(c, imported).map_or(String::new(), |t| format!(" {t}"));
             format!("{} [{}]{time}\n{}\n{}", c.address, c.kind, c.description, c.body)
         })
         .collect();
@@ -1249,7 +1259,7 @@ fn merge_input(
         .enumerate()
         .map(|(k, (c, note))| format!("Flag {} {}\nNote: {note}", facts.len() + k, c.address))
         .collect();
-    let ended = match facts.iter().any(|f| f.from.is_some()) {
+    let ended = match imported {
         true => String::new(),
         false => format!("Last new turn ended: {ended}\n"),
     };
@@ -1265,15 +1275,24 @@ fn merge_input(
 }
 
 /// A candidate's last change to the second: the time in its `updated`, else in its `source`; a built-in file's mtime.
-fn changed_at(c: &Candidate) -> Option<String> {
+/// `by_file` also counts a change that leaves the stamp as it was, such as a hand edit or `monot restore`.
+fn changed_at(c: &Candidate, by_file: bool) -> Option<String> {
+    let file = u64::try_from(c.mtime / 1_000_000_000).ok();
     let secs = if c.address.starts_with("builtin/") {
-        u64::try_from(c.mtime / 1_000_000_000).ok()
+        file
     } else {
         [&c.updated, &c.source]
             .into_iter()
             .find_map(|stamp| record::parse_iso(stamp.split_whitespace().nth(1)?))
     };
-    secs.map(record::iso)
+    secs.max(file.filter(|_| by_file)).map(record::iso)
+}
+
+/// An imported memory's file takes the time of its session, so a later file time means that something changed it since.
+fn date_file(path: &Path, f: Option<&Fact>) -> std::io::Result<()> {
+    let Some((_, ms)) = f.and_then(|f| f.from.as_ref()) else { return Ok(()) };
+    let time = SystemTime::UNIX_EPOCH + Duration::from_millis(*ms as u64);
+    fs::File::options().write(true).open(path)?.set_modified(time)
 }
 
 fn expiry(kind: &str, secs: u64) -> String {

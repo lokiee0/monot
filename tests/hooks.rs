@@ -4718,8 +4718,12 @@ fn an_import_never_puts_an_older_fact_over_a_newer_memory() {
     let repo = w.home.join(".monot/repos/github.com/someone/app");
     w.memory(&repo, "export-retries", "decision", "source: S9 2026-01-15T00:00:00.000Z\n", "The export job retries 5 times", "The export job retries 5 times.");
     w.memory(&repo, "import-batch", "decision", "source: S1 2026-01-01T00:00:00.000Z\n", "The import job reads 100 rows", "The import job reads 100 rows.");
+    let written = std::time::UNIX_EPOCH + Duration::from_secs(1_767_225_600);
+    fs::File::options().write(true).open(repo.join("import-batch.md")).unwrap().set_modified(written).unwrap();
+    // A hand edit or `monot restore` leaves the stamp as it was.
+    w.memory(&repo, "export-start", "decision", "source: S1 2026-01-01T00:00:00.000Z\n", "The export job starts at 9", "The export job starts at 9.");
     old_session(&w, "OLD", &w.folder, "cli", &[
-        ("2026-01-10T09:00:00Z", user("the export job retries 3 times and the import job reads 500 rows")),
+        ("2026-01-10T09:00:00Z", user("the export job retries 3 times, the import job reads 500 rows and the export job starts at 6")),
         ("2026-01-10T09:05:00Z", said("Done.", None)),
     ]);
     let fact = |name: &str, text: &str| json!({"lines": [1], "type": "decision", "name": name, "description": text, "body": text, "scope": "repo", "said": ""});
@@ -4727,9 +4731,11 @@ fn an_import_never_puts_an_older_fact_over_a_newer_memory() {
         json!({"fact": fact, "action": "replace", "address": format!("github.com/someone/app/{name}"), "description": text, "body": text})
     };
     let p = Provider::start(vec![
-        answer(json!({"facts": [fact("export-retry-count", "The export job retries 3 times"), fact("import-batch-size", "The import job reads 500 rows")],
+        answer(json!({"facts": [fact("export-retry-count", "The export job retries 3 times"), fact("import-batch-size", "The import job reads 500 rows"),
+                                fact("export-start-hour", "The export job starts at 6")],
                       "claude_md_rules": []})),
-        answer(json!({"decisions": [change(0, "export-retries", "The export job retries 3 times"), change(1, "import-batch", "The import job reads 500 rows")]})),
+        answer(json!({"decisions": [change(0, "export-retries", "The export job retries 3 times"), change(1, "import-batch", "The import job reads 500 rows"),
+                                    change(2, "export-start", "The export job starts at 6")]})),
     ]);
     extraction_on(&w, &p);
     assert_eq!(import(&w, "NOW"), "Monot read 1 old session of this repo, back to 2026-01-10, and saved 1 memory.");
@@ -4739,6 +4745,7 @@ fn an_import_never_puts_an_older_fact_over_a_newer_memory() {
     assert!(input.contains("Fact 0 [decision] export-retry-count 2026-01-10T09:00:00Z\n") && !input.contains("Last new turn"), "{input}");
     assert!(fs::read_to_string(repo.join("export-retries.md")).unwrap().ends_with("The export job retries 5 times.\n"));
     assert!(!repo.join("export-retry-count.md").exists());
+    assert!(fs::read_to_string(repo.join("export-start.md")).unwrap().ends_with("The export job starts at 9.\n"));
     let batch = fs::read_to_string(repo.join("import-batch.md")).unwrap();
     assert!(batch.contains("\nupdated: OLD 2026-01-10T09:00:00.000Z\n") && batch.ends_with("The import job reads 500 rows\n"), "{batch}");
 }
@@ -4752,7 +4759,7 @@ fn a_failed_import_saves_nothing_and_can_run_again() {
     let p = Provider::start(vec![bad, answer(json!({"facts": [], "claude_md_rules": []}))]);
     extraction_on(&w, &p);
     let message = import(&w, "NOW");
-    assert_eq!(message, "Monot could not import this repo's old sessions: invalid json. It saved nothing. To try again, type: monot import.");
+    assert_eq!(message, "Monot could not import this repo's old sessions: invalid json. To try again, type: monot import.");
     assert_eq!(p.requests().len(), 1, "a long request is not sent a second time by itself");
     assert_eq!(import(&w, "NOW"), "Monot read 1 old session of this repo, back to 2026-01-10, and saved 0 memories.");
 }
@@ -4768,7 +4775,7 @@ fn three_session_starts_offer_the_import_of_old_sessions() {
         serde_json::from_str::<Value>(&out).ok().and_then(|v| v["systemMessage"].as_str().map(str::to_string)).unwrap_or_default()
     };
     let offer = "This repo has 1 earlier Claude Code session that Monot has not read. To save their lasting facts as memories, type: monot \
-                 import. That uses up to 200,000 tokens of your plan. Nothing is sent until you type it.";
+                 import. That can use about 200,000 tokens of your plan. Nothing is sent until you type it.";
     assert_eq!(shown(&w, "S1", "resume"), "", "only a new session shows it");
     for _ in 0..3 {
         assert_eq!(shown(&w, "S1", "startup"), offer);
@@ -4781,11 +4788,32 @@ fn three_session_starts_offer_the_import_of_old_sessions() {
 #[test]
 fn a_terminal_starts_the_import_of_its_folders_repo() {
     let w = World::new("import-terminal");
-    let run = |args: &[&str], folder: &Path| {
-        let out = Command::new(&w.exe).args(args).env_clear().env("HOME", &w.home).env("PATH", w.path.as_ref().unwrap()).env("MONOT", "0").current_dir(folder).output().unwrap();
+    let run = |args: &[&str], folder: &Path, monot: &str| {
+        let out = Command::new(&w.exe).args(args).env_clear().env("HOME", &w.home).env("PATH", w.path.as_ref().unwrap()).env("MONOT", monot).current_dir(folder).output().unwrap();
         String::from_utf8(out.stdout).unwrap()
     };
-    assert!(run(&["import"], &w.folder).starts_with("Monot is reading this repo's old sessions in the background."));
-    assert!(run(&["import"], &w.root).contains("this folder is in no git repo"));
-    assert!(run(&["import", "--help"], &w.root).starts_with("Usage: monot import"));
+    assert!(run(&["import"], &w.folder, "0").starts_with("Monot is off here, because MONOT=0 is set"));
+    assert!(run(&["import"], &w.root, "").contains("this folder is in no git repo"));
+    assert!(run(&["import", "--help"], &w.root, "").starts_with("Usage: monot import"));
+    assert!(run(&["import"], &w.folder, "").starts_with("Monot is reading this repo's old sessions in the background."));
+    let started = Instant::now();
+    while w.hook(&["recall"], "NOW", json!({"prompt": "go on"})) != "{\"systemMessage\":\"Monot found no old session of this repo that it has not read.\"}\n" {
+        assert!(started.elapsed() < Duration::from_secs(20), "the import left no message");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn an_import_leaves_out_a_session_that_ran_with_monot_off() {
+    let w = World::new("import-off");
+    w.branch("main");
+    old_session(&w, "PRIVATE", &w.folder, "cli", &[("2026-01-10T09:00:00Z", user("keep this between us")), ("2026-01-10T09:05:00Z", said("Done.", None))]);
+    let p = Provider::start(vec![]);
+    extraction_on(&w, &p);
+    let input = json!({"session_id": "PRIVATE", "cwd": w.folder, "source": "startup"}).to_string();
+    let mut hook = Command::new(&w.exe).arg("handoff").env_clear().env("HOME", &w.home).env("MONOT", "0").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    hook.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    assert!(hook.wait_with_output().unwrap().stdout.is_empty());
+    assert_eq!(import(&w, "NOW"), "Monot found no old session of this repo that it has not read.");
+    assert!(p.requests().is_empty());
 }

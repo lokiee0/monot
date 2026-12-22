@@ -1176,7 +1176,9 @@ fn summary(rows: &[&Value]) -> Vec<String> {
     // A row is both coding agents and its `codex` block only Codex, so Claude Code is the difference.
     let in_codex = |p: &str| sum(&format!("/codex{p}"));
     let in_claude = |p: &str| sum(p) - in_codex(p);
-    let (claude, codex) = (in_claude("/sessions") > 0, in_codex("/sessions") > 0);
+    // An import counts no session, so its tokens alone show the program.
+    let seen = |sum: &dyn Fn(&str) -> u64| sum("/sessions") + sum("/model_tokens/extraction/runs") > 0;
+    let (claude, codex) = (seen(&in_claude), seen(&in_codex));
     let calls = |program: &str, sum: &dyn Fn(&str) -> u64| {
         let model = |of: &str| {
             let n = |k: &str| sum(&format!("/model_tokens/{of}/{k}"));

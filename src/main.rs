@@ -115,6 +115,9 @@ fn run(args: &[String], started: u128) {
         return codex_hook(&args, started);
     }
     if session_skipped() {
+        if args == ["handoff"] && monot_off() {
+            leave_out();
+        }
         return;
     }
     let result = match args.as_slice() {
@@ -209,6 +212,16 @@ fn monot_off() -> bool {
     std::env::var("MONOT").as_deref() == Ok("0")
 }
 
+/// A session that the user keeps from Monot stays out of a later `monot import` too. `MONOT=0` never creates the home.
+fn leave_out() {
+    if !home().is_dir() {
+        return;
+    }
+    if let Err(e) = read_input().and_then(|input| extract::import::leave_out(&session_id(&input)?)) {
+        log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
+    }
+}
+
 /// A Codex hook does nothing in a session that the first line of its transcript skips, except that the session start
 /// hook always prints one JSON object.
 fn codex_hook(args: &[&str], started: u128) {
@@ -276,6 +289,7 @@ fn codex_handoff() -> Result<Value> {
     let skip = codex::skip(meta.as_ref());
     let line = match (&skip, &meta) {
         (Some(codex::Skip::TooOld) | None, Some(meta)) if off => {
+            leave_out();
             if meta.source == "vscode" && meta.originator == "codex-tui" {
                 "Monot is off in every session of Codex's background server, because the server was started with \
                  MONOT=0. To turn Monot on again, run: codex app-server daemon stop. That also ends the Codex sessions \

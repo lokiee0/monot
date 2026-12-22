@@ -112,6 +112,10 @@ fn key(identity: &str) -> String {
     if crate::codex() { format!("{identity} codex") } else { identity.to_string() }
 }
 
+fn lock_file(identity: &str) -> std::io::Result<fs::File> {
+    fs::File::create(dir().join(format!("{}.lock", crate::fnv(&key(identity)))))
+}
+
 fn message_path(identity: &str) -> PathBuf {
     dir().join(format!("{}.txt", crate::fnv(&key(identity))))
 }
@@ -124,12 +128,23 @@ pub fn take_message(identity: &str) -> Option<String> {
     Some(text)
 }
 
+/// Keeps a session that ran with `MONOT=0` out of every import.
+pub fn leave_out(sid: &str) -> crate::Result<()> {
+    change_state(|s| {
+        s.read.insert(sid.to_string(), 0);
+    })
+}
+
 pub fn asked(prompt: &str) -> bool {
-    prompt[codex::request_at(prompt)..].trim().eq_ignore_ascii_case("monot import")
+    let from = if crate::codex() { codex::request_at(prompt) } else { 0 };
+    prompt[from..].trim().eq_ignore_ascii_case("monot import")
 }
 
 /// Starts the import in the background and says so. `input` is a hook's input, or its `cwd` alone from a terminal.
 pub fn start(mut input: Value) -> crate::Result<String> {
+    if crate::session_skipped() {
+        return Ok("Monot is off here, because MONOT=0 is set or a script runs this session. It imported nothing.".into());
+    }
     let Some(repo) = git::Repo::find(input["cwd"].as_str().unwrap_or("")) else {
         return Ok("Monot imports the old sessions of one repo, and this folder is in no git repo.".into());
     };
@@ -138,9 +153,9 @@ pub fn start(mut input: Value) -> crate::Result<String> {
     if let Err(why) = Settings::load(&crate::home()) {
         return Ok(format!("Monot cannot import, because it makes no model calls: {why}."));
     }
-    let lock = fs::File::create(dir().join("lock"))?;
+    let lock = lock_file(&repo.identity)?;
     if lock.try_lock().is_err() {
-        return Ok("Monot is already importing old sessions. Its result shows at your next prompt after it is done.".into());
+        return Ok("Monot is already importing this repo's old sessions. Your next prompt after it is done shows what it saved.".into());
     }
     drop(lock);
     if crate::codex() {
@@ -182,7 +197,7 @@ pub fn offer(input: &Value) -> crate::Result<Option<String>> {
     Ok((n > 0).then(|| {
         crate::said(&format!(
             "This repo has {sessions} that Monot has not read. To save their lasting facts as memories, type: monot \
-             import. That uses up to 200,000 tokens of your plan. Nothing is sent until you type it."
+             import. That can use about 200,000 tokens of your plan. Nothing is sent until you type it."
         ))
     }))
 }
@@ -191,12 +206,12 @@ fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-/// `monot import --job`: at most one import at a time. Its result waits for the repo's next prompt or session start.
+/// `monot import --job`: at most one import of a repo at a time. Its result waits for the repo's next prompt or session start.
 pub fn job() -> crate::Result<()> {
     let input = crate::read_input()?;
     crate::create_private_dir(&dir())?;
-    let lock = fs::File::create(dir().join("lock"))?;
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or("")).ok_or("no repo")?;
+    let lock = lock_file(&repo.identity)?;
     if lock.try_lock().is_err() {
         return Ok(());
     }
@@ -213,7 +228,7 @@ pub fn job() -> crate::Result<()> {
                 Fail::Stop(why) => ("stop", why),
             };
             crate::log(json!({"event": "import", kind: why}));
-            format!("Monot could not import this repo's old sessions: {why}. It saved nothing. To try again, type: monot import.")
+            format!("Monot could not import this repo's old sessions: {why}. To try again, type: monot import.")
         }
     };
     Ok(crate::write_atomic(&message_path(&repo.identity), &text)?)
@@ -273,25 +288,29 @@ fn scripted(line: &Value) -> bool {
         || line["cwd"].as_str().is_some_and(|c| c.starts_with("/private/tmp/claude-") || c.starts_with("/tmp/claude-"))
 }
 
-/// The repo of a deleted folder: that of the folders beside it, when each repo folder there is a worktree of one repo.
+/// The repo of a deleted folder: that of the folders beside it, when they are in a place for the worktrees of that repo.
+/// Such a place has only worktrees of it, and is inside its main checkout or has its name.
 fn beside(folder: &Path, parents: &mut HashMap<PathBuf, Option<String>>) -> Option<String> {
     let parent = folder.ancestors().take_while(|d| !d.exists()).last()?.parent()?;
     let repo = || {
-        let mut repo = None;
+        let mut repo: Option<git::Repo> = None;
         for dir in fs::read_dir(parent).ok()?.flatten().map(|d| d.path()) {
             let git = dir.join(".git");
             if git.is_dir() {
                 return None;
             }
             if git.is_file() {
-                let identity = git::Repo::find(dir.to_str()?)?.identity;
-                if repo.as_ref().is_some_and(|r| *r != identity) {
+                let found = git::Repo::find(dir.to_str()?)?;
+                if repo.as_ref().is_some_and(|r| r.identity != found.identity) {
                     return None;
                 }
-                repo = Some(identity);
+                repo = Some(found);
             }
         }
-        repo
+        let (repo, name) = (repo?, parent.file_name()?.to_str()?);
+        let main = repo.main_checkout()?;
+        let its_own = parent.starts_with(&main) || main.ends_with(name) || repo.identity.ends_with(&format!("/{name}"));
+        its_own.then_some(repo.identity)
     };
     parents.entry(parent.to_path_buf()).or_insert_with(repo).clone()
 }
@@ -322,18 +341,31 @@ impl Row {
     }
 }
 
-fn cut_part(text: &str) -> String {
+/// The secret scan runs before the cut, because half a secret matches no rule.
+fn cut_part(text: &str, scanner: &scan::Scanner) -> String {
+    if text.chars().count() <= PART_CHARS {
+        return text.to_string();
+    }
+    let text = redacted(text, scanner);
     let n = text.chars().count();
     if n <= PART_CHARS {
-        return text.to_string();
+        return text;
     }
     let head: String = text.chars().take(PART_CHARS * 7 / 10).collect();
     let tail: String = text.chars().skip(n - PART_CHARS * 3 / 10).collect();
     format!("{head} ... {tail}")
 }
 
+fn redacted(text: &str, scanner: &scan::Scanner) -> String {
+    let (text, hits) = scanner.redact(text);
+    for rule in hits {
+        crate::log(json!({"event": "redacted", "rule": rule, "section": "import"}));
+    }
+    text
+}
+
 /// A session's prompts before `below`, oldest first.
-fn rows(sid: &str, turns: &[(Turn, usize)], folder: &str, below: i64) -> Vec<Row> {
+fn rows(sid: &str, turns: &[(Turn, usize)], folder: &str, below: i64, scanner: &scan::Scanner) -> Vec<Row> {
     let user_home = crate::user_home().display().to_string();
     let root = git::Repo::find(folder).map_or(folder.to_string(), |r| r.folder.display().to_string());
     let mut out: Vec<Row> = vec![];
@@ -351,7 +383,7 @@ fn rows(sid: &str, turns: &[(Turn, usize)], folder: &str, below: i64) -> Vec<Row
                 at: t.at,
                 sid: sid.into(),
                 branch: t.branch.clone(),
-                asked: ask_lines(t).into_iter().chain(clicked).map(|part| cut_part(&part)).collect(),
+                asked: ask_lines(t).into_iter().chain(clicked).map(|part| cut_part(&part, scanner)).collect(),
                 closing: t.answer(),
                 later: String::new(),
                 changed: changed.collect(),
@@ -378,7 +410,7 @@ struct List {
 }
 
 /// The newest prompts of the sessions, as many as fit in `cap` characters.
-fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize) -> List {
+fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Scanner) -> List {
     let mut newest: Vec<(i64, &Old)> = old
         .iter()
         .map(|o| {
@@ -397,6 +429,8 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize) -> List {
             break;
         }
         let sid = &o.session.id;
+        // Also one that cannot be read, or every later import would call it left.
+        out.read.insert(sid.clone(), 0);
         let turns = match &o.session.codex {
             Some(_) => codex::read(&o.session.path).map(|j| codex::turns(&j.data)),
             None => fs::read(&o.session.path).map(|data| turn::turns(&data)),
@@ -409,8 +443,7 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize) -> List {
             }
         };
         out.own.extend(own_words(&turns));
-        out.rows.extend(rows(sid, &turns, &o.folder, read.get(sid).copied().unwrap_or(i64::MAX)));
-        out.read.insert(sid.clone(), 0);
+        out.rows.extend(rows(sid, &turns, &o.folder, read.get(sid).copied().unwrap_or(i64::MAX), scanner));
     }
     out.rows.sort_by_key(|r| std::cmp::Reverse(r.at));
     let mut size = 0;
@@ -448,19 +481,16 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
     let identity = &repo.identity;
     let before = state().read;
     let found = find(identity, current, &before, s.extract);
-    let List { rows, own, read } = list(&found.old, &before, LIST_CHARS);
+    let scanner = scan::Scanner::new();
+    let List { rows, own, read } = list(&found.old, &before, LIST_CHARS, &scanner);
     let left = found.old.iter().filter(|o| read.get(&o.session.id) != Some(&0)).count();
     let sessions = rows.iter().map(|r| &r.sid).collect::<HashSet<_>>().len();
     let mut line = json!({"event": "import", "sessions": sessions, "entries": rows.len(), "left": left,
                           "no_folder": found.no_folder, "other_account": found.other_account, "model": s.model});
     let keep = |read: HashMap<String, i64>| change_state(|s| s.read.extend(read)).map_err(|e| Fail::Stop(e.to_string()));
     let mut text = if let (Some(newest), Some(oldest)) = (rows.first(), rows.last()) {
-        let scanner = scan::Scanner::new();
         let entries: String = rows.iter().enumerate().map(|(i, r)| r.text(i + 1)).collect();
-        let (entries, hits) = scanner.redact(&entries);
-        for rule in hits {
-            crate::log(json!({"event": "redacted", "rule": rule, "section": "import"}));
-        }
+        let entries = redacted(&entries, &scanner);
         let day = |r: &Row| record::iso((r.at / 1000) as u64)[..10].to_string();
         let user = format!(
             "Repository: {identity}\nEntries: {}, from {} back to {}\n\nList:\n{entries}",
@@ -568,12 +598,16 @@ mod tests {
     }
 
     #[test]
-    fn a_long_paste_keeps_its_start_and_its_end() {
+    fn a_long_paste_keeps_its_start_and_its_end_and_no_part_of_a_secret() {
+        let scanner = scan::Scanner::new();
+        let key = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
+        let across = format!("{} {key} {}", "a ".repeat(690), "b ".repeat(1000));
+        assert!(cut_part(&across, &scanner).contains("[REDACTED:") && !cut_part(&across, &scanner).contains("Zq8X"));
         let long = format!("start {} end", "é".repeat(5000));
-        let cut = cut_part(&long);
+        let cut = cut_part(&long, &scanner);
         assert!(cut.starts_with("start é") && cut.ends_with("é end") && cut.contains(" ... "));
         assert_eq!(cut.chars().count(), PART_CHARS + 5);
-        assert_eq!(cut_part("short"), "short");
+        assert_eq!(cut_part("short", &scanner), "short");
     }
 
     #[test]
@@ -591,14 +625,17 @@ mod tests {
             fs::write(root.join(path).join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
         };
         let (app, api) = (repo("app"), repo("api"));
-        worktree("trees/one", &app);
-        worktree("trees/two", &app);
+        worktree("trees/app/one", &app);
+        worktree("app/.claude/worktrees/one", &app);
+        worktree("mixed/one", &app);
         let place = |path: &str| beside(&root.join(path), &mut HashMap::new());
-        assert_eq!(place("trees/gone/src").as_deref(), Some("github.com/someone/app"));
-        assert_eq!(place("trees/one"), None, "a folder that exists");
+        assert_eq!(place("trees/app/gone/src").as_deref(), Some("github.com/someone/app"));
+        assert_eq!(place("app/.claude/worktrees/gone").as_deref(), Some("github.com/someone/app"));
+        assert_eq!(place("trees/app/one"), None, "a folder that exists");
+        assert_eq!(place("mixed/gone"), None, "nothing says that this folder is for one repo");
         assert_eq!(place("gone"), None, "a main checkout beside it can be of any repo");
-        worktree("trees/three", &api);
-        assert_eq!(place("trees/gone"), None, "worktrees of two repos");
+        worktree("trees/app/three", &api);
+        assert_eq!(place("trees/app/gone"), None, "worktrees of two repos");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -629,11 +666,12 @@ mod tests {
             old("C", &[("01T09:00", "c1")]),
         ];
         let asks = |l: &List| l.rows.iter().map(|r| r.asked[0].clone()).collect::<Vec<_>>();
-        let first = list(&sessions, &HashMap::new(), 600);
+        let scanner = scan::Scanner::new();
+        let first = list(&sessions, &HashMap::new(), 600, &scanner);
         assert_eq!(asks(&first), ["[user] a2", "[user] b1"]);
         assert_eq!((first.read.get("A"), first.read.get("B"), first.read.get("C")), (Some(&first.rows[0].at), Some(&0), None));
         let left: Vec<Old> = sessions.into_iter().filter(|o| first.read.get(&o.session.id) != Some(&0)).collect();
-        let second = list(&left, &first.read, 600);
+        let second = list(&left, &first.read, 600, &scanner);
         assert_eq!(asks(&second), ["[user] a1", "[user] c1"]);
         assert_eq!((second.read.get("A"), second.read.get("C")), (Some(&0), Some(&0)));
         fs::remove_dir_all(&root).unwrap();
