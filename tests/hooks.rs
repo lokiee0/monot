@@ -259,6 +259,9 @@ fn a_new_session_gets_the_earlier_sessions_state() {
         w.pushed("S", "continue please").is_none(),
         "not settled before one completed turn"
     );
+    // A path that is only said is kept when it is on disk (issue 10).
+    fs::create_dir_all(w.folder.join("src")).unwrap();
+    fs::write(w.folder.join("src/other.py"), "").unwrap();
     w.turn(
         "S",
         &[

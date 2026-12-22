@@ -714,7 +714,7 @@ mod tests {
         );
         assert_eq!(edit[0].1["change"]["type"], "update");
         assert_eq!(
-            t[1].mine("/home/dev/app", "/home/dev").paths,
+            t[1].mine("/home/dev/app", "/home/dev", |_| true).paths,
             ["src/export.rs"]
         );
         assert_eq!(

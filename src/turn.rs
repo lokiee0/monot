@@ -128,10 +128,15 @@ pub fn pasted(ask: &str) -> Vec<(bool, &str)> {
     out
 }
 
+/// Standards whose names have a ticket's shape, such as `SHA-256` and `ISO-8601`.
+const NOT_TICKETS: [&str; 8] = ["SHA", "AES", "ISO", "RSA", "UTF", "RFC", "CVE", "HMAC"];
+
 pub fn tickets(text: &str) -> Vec<String> {
     TICKET
         .find_iter(text)
-        .map(|m| m.as_str().to_string())
+        .map(|m| m.as_str())
+        .filter(|t| !t.split_once('-').is_some_and(|(prefix, _)| NOT_TICKETS.contains(&prefix)))
+        .map(str::to_string)
         .collect()
 }
 
@@ -406,12 +411,14 @@ impl Turn {
         }
     }
 
-    pub fn mine(&self, folder: &str, home: &str) -> Found {
+    /// `exists` says whether a path, as `norm_path` gives it, is on disk; a path from a tool's file input is kept without it.
+    pub fn mine(&self, folder: &str, home: &str, exists: impl Fn(&str) -> bool) -> Found {
         let mut f = Found::default();
         if self.real {
             f.aliases = tickets(&self.ask);
         }
         let path = |p: &str| norm_path(p, folder, home);
+        let said = |p: &str| path(p).filter(|p| exists(p));
         for e in &self.events {
             match e {
                 Event::Tool(name, input) => {
@@ -425,7 +432,7 @@ impl Turn {
                         continue;
                     }
                     let cmd = input["command"].as_str().unwrap_or("");
-                    f.paths.extend(paths_in(cmd).into_iter().filter_map(path));
+                    f.paths.extend(paths_in(cmd).into_iter().filter_map(said));
                     f.prs.extend(
                         GH_PR
                             .captures_iter(cmd)
@@ -433,7 +440,7 @@ impl Turn {
                             .map(|c| c[1].to_string()),
                     );
                     f.commits.extend(commits_in(cmd).map(str::to_string));
-                    let first = cmd.trim().lines().next().unwrap_or("");
+                    let first = cmd.trim();
                     let verb = first
                         .split(' ')
                         .next()
@@ -441,7 +448,8 @@ impl Turn {
                         .rsplit('/')
                         .next()
                         .unwrap_or("");
-                    if CMD_VERBS.contains(&verb) {
+                    // A heredoc or a multi-line string cut at its first line is a broken command.
+                    if CMD_VERBS.contains(&verb) && !first.contains('\n') {
                         f.commands.push(first.to_string());
                     }
                 }
@@ -462,7 +470,7 @@ impl Turn {
                     f.tickets.extend(tickets(text));
                     f.prs.extend(prs_in(text).into_iter().map(|(_, p)| p));
                     f.commits.extend(commits_in(text).map(str::to_string));
-                    f.paths.extend(paths_in(text).into_iter().filter_map(path));
+                    f.paths.extend(paths_in(text).into_iter().filter_map(said));
                 }
             }
         }
@@ -774,6 +782,27 @@ mod tests {
             ["docs/plan.md", "node_modules/@types/a.ts"]
         );
         assert_eq!(tickets("ABC-12 and abc-12 and ABCDEF-1"), ["ABC-12"]);
+        assert_eq!(
+            tickets("hash with SHA-256 or AES-256, dates in ISO-8601, UTF-16 text, then DEF-34"),
+            ["DEF-34"]
+        );
+
+        // Issue 10: a path only said must be on disk, a tool's file input need not be, and a cut command is dropped.
+        let heredoc = json!({"type": "tool_use", "id": "t1", "name": "Bash", "input":
+            {"command": "python3 - <<'EOF'\nprint(1)\nEOF"}});
+        let quote = json!({"type": "tool_use", "id": "t2", "name": "Bash", "input":
+            {"command": "python3 -c \"\nprint(1)\""}});
+        let whole = json!({"type": "tool_use", "id": "t3", "name": "Bash", "input": {"command": "cargo test"}});
+        let edit = json!({"type": "tool_use", "id": "t4", "name": "Edit", "input": {"file_path": "/w/app/src/gone.py"}});
+        let data = lines(&[
+            json!({"type": "user", "message": {"content": "fix the export"}}),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "docs/plan.md links notes/a.md, which is docs/notes/a.md."},
+                heredoc, quote, whole, edit]}}),
+        ]);
+        let f = last_turn(&data, "").unwrap().mine("/w/app", "/h", |p| p != "notes/a.md");
+        assert_eq!(f.paths, ["src/gone.py", "docs/notes/a.md", "docs/plan.md"]);
+        assert_eq!(f.commands, ["cargo test"]);
     }
 
     #[test]
@@ -816,7 +845,7 @@ mod tests {
             json!({"type": "user", "message": {"content": "check the logs"}}),
             json!({"type": "assistant", "message": {"content": [bash]}}),
         ]);
-        let found = last_turn(&data, "").unwrap().mine("/w/app", "/h");
+        let found = last_turn(&data, "").unwrap().mine("/w/app", "/h", |_| true);
         assert!(found.paths.is_empty(), "{:?}", found.paths);
     }
 
@@ -828,7 +857,7 @@ mod tests {
             json!({"type": "user", "message": {"content": "<command-name>/implement</command-name>\n<command-args>ABC-12 next step</command-args>"}}),
             json!({"type": "assistant", "message": {"id": "m2", "content": [
                 {"type": "text", "text": "Opening PR #345; see src/export.py."},
-                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "gh pr create --fill\nmore"}}]}}),
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "gh pr create --fill"}}]}}),
             json!({"type": "user", "toolUseResult": {"stdout": "https://github.com/o/r/pull/346"},
                    "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}}),
             json!({"type": "assistant", "message": {"id": "m3", "content": [
@@ -842,7 +871,7 @@ mod tests {
             turn.answer(),
             "Done: commit abc1234def pushed. Next: review."
         );
-        let f = turn.mine("/w/app", "/h");
+        let f = turn.mine("/w/app", "/h", |_| true);
         assert_eq!(f.aliases, ["ABC-12"]);
         assert_eq!(f.prs, ["346", "345"]);
         assert_eq!(f.commits, ["abc1234def"]);
@@ -853,7 +882,7 @@ mod tests {
             json!({"type": "user", "message": {"content": "<task-notification><task-id>t</task-id></task-notification>"}}),
         ]);
         let turn = last_turn(&note, "").unwrap();
-        assert!(!turn.real && turn.mine("/w", "/h").aliases.is_empty());
+        assert!(!turn.real && turn.mine("/w", "/h", |_| true).aliases.is_empty());
 
         let all = turns(&data);
         assert_eq!(all.len(), 2);
