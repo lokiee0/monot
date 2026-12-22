@@ -127,9 +127,9 @@ class Code(unittest.TestCase):
         for path in sorted(p for p in TRACKED if p.startswith("codex-plugin/")):
             with open(path, "rb") as fh:
                 folder.update(path.encode() + b"\0" + fh.read() + b"\0")
-        self.assertEqual(folder.hexdigest(), "2072c7bd7a04475bc3ffd4736431b0f1c615261f05e7b205783d6d68fc5b3af4",
-                         "codex-plugin/ changed. The change turns Monot off for every Codex user until they approve the hooks "
-                         "again, and it needs a published release first.")
+        self.assertEqual(folder.hexdigest(), "62d152ee9709a15619d26fc8730bcd6103217553b7e90c2996412e88210b18e5",
+                         "codex-plugin/ changed. Codex installs it from main, not from a release, so the merge turns Monot off "
+                         "for every Codex user until they approve the hooks again. A newer binary that it needs must be released first.")
 
     def test_each_database_is_opened_in_one_place(self):
         opens = [p for p in TRACKED if p.startswith("src/") and p.endswith(".rs")
