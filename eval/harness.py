@@ -2394,14 +2394,51 @@ def xr_expiry(tracked, at):
                 fh.write(want)
 
 
-def xr_session(s, copy, orhome, job):
-    """Runs `job` (one `extract --job`) on the session's queue entry until its cursor reaches the cut or the entry
-    fails, at most 8 times. A failed entry is reset once and run again. Returns (tries, retried, entry)."""
+def xr_branch(path, cut):
+    """The `gitBranch` of the last line in the transcript's first `cut` bytes that has one, else ""."""
+    with open(path, "rb") as fh:
+        data = fh.read(cut)
+    branch = ""
+    for line in data.split(b"\n"):
+        try:
+            branch = json.loads(line).get("gitBranch") or branch
+        except (ValueError, AttributeError):
+            continue
+    return branch
+
+
+def xr_folder(run, main, branch, at):
+    """The session's folder as it stood at `at` (issue 51): the last commit before `at` on `branch`, else on the HEAD
+    of the main checkout `main`, checked out in a clone that shares `main`'s objects, one per commit under
+    `run/folders/`. "" when `main` is gone or has no such commit: the binary then skips what needs the folder."""
+    if not main or not os.path.isdir(main):
+        return ""
+    git = lambda *args: subprocess.run(("git",) + args, capture_output=True, text=True)
+    refs = (["refs/heads/" + branch] if branch else []) + ["HEAD"]
+    commit = next((r.stdout.strip() for r in (git("-C", main, "rev-list", "-1", "--before=" + at.isoformat(), ref, "--")
+                                             for ref in refs) if r.returncode == 0 and r.stdout.strip()), "")
+    if not commit:
+        return ""
+    folder = os.path.join(os.path.abspath(run), "folders", commit)
+    if not os.path.isdir(folder):
+        tmp = folder + ".tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        if git("clone", "-q", "--shared", "--no-checkout", main, tmp).returncode or git("-C", tmp, "checkout", "-q", commit).returncode:
+            shutil.rmtree(tmp, ignore_errors=True)
+            return ""
+        os.rename(tmp, folder)
+    return folder
+
+
+def xr_session(s, copy, orhome, folder, job):
+    """Runs `job` (one `extract --job`) on the session's queue entry, with `folder` as its folder, until its cursor
+    reaches the cut or the entry fails, at most 8 times. A failed entry is reset once and run again. Returns
+    (tries, retried, entry)."""
     path, log = os.path.join(orhome, "extract", s["session"] + ".json"), os.path.join(orhome, "log", "monot.jsonl")
     tries = stops = 0
     for retried in (False, True):
         with open(path, "w") as fh:
-            json.dump(dict(transcript=copy, identity=s["identity"], main=s["main"], folder="", cursor=s["cursor"],
+            json.dump(dict(transcript=copy, identity=s["identity"], main=s["main"], folder=folder, cursor=s["cursor"],
                            ended=True, strikes=0, failed=False), fh)
         for _ in range(XR_TRIES):
             job()
@@ -2612,7 +2649,8 @@ def xr_run(run, binary, folder, labels, plan, remembered, renamed, start, label_
         with open(s["path"], "rb") as src, open(copy, "wb") as dst:
             dst.write(src.read(s["cut"]))
         os.utime(copy, (s["time"].timestamp(), s["time"].timestamp()))
-        tries, retried, entry = xr_session(s, copy, orhome, job)
+        folder_then = xr_folder(run, s["main"], xr_branch(s["path"], s["cut"]), s["time"])
+        tries, retried, entry = xr_session(s, copy, orhome, folder_then, job)
         xr_rename(orhome, s, renamed)
         with open(done_path, "a") as fh:
             fh.write(json.dumps(dict(session=s["session"], time=s["time"].isoformat(), tries=tries, retried=retried,
