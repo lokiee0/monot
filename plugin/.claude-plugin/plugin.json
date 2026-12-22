@@ -1,8 +1,10 @@
 {
   "name": "monot",
-  "version": "0.29.1",
+  "version": "0.29.2",
   "description": "Hands a new Claude Code session the state its task was left in by the last session",
   "author": {
     "name": "Raj Nandan Sharma"
-  }
+  },
+  "license": "MIT",
+  "privacyPolicyUrl": "https://monot.dev/docs/privacy-and-tokens.html"
 }

@@ -1,0 +1,42 @@
+# Monot
+
+Monot gives a new Claude Code session the memory of your earlier ones.
+
+- It keeps one handoff record per Git branch: the goal, the tickets and PRs, the commands that Claude ran, your last request and Claude's last answer. When you open a new session and your prompt names the ticket, the PR or a file from that record, Claude gets the record together with your prompt.
+- It saves decisions, preferences and other lasting facts from past sessions as memories. With each prompt, Claude gets the few memories that match it. A model can choose one more in the background, which is called a pick.
+
+The records and memories are plain Markdown files under `~/.monot/` on your computer.
+
+## Install the monot program first
+
+The plugin does nothing until you install a program called `monot`, which its hooks and MCP server run. The program supports macOS on Apple silicon and Linux. It does not support Intel Macs, and on Windows it needs WSL. In chat on claude.ai the plugin does nothing.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
+```
+
+Then start a new Claude Code session, and run `monot doctor` in your terminal to check the install.
+
+## Try it
+
+Work on a feature branch for a session first, so that Monot has something to remember. Then type prompts like these in a new Claude Code session:
+
+- "Pick up ABC-12, the export job times out." Claude starts with the record of the branch where you worked on ABC-12.
+- "What did we decide about export retries?" Claude searches the saved memories.
+- "Remember that we release only from main." Claude saves it for later sessions.
+
+## Data and network use
+
+Monot reads the transcripts of your Claude Code sessions and Claude Code's own memory files on your computer, so that Claude can search them. If you also install Monot in Codex, it reads your Codex sessions too, and what it sends about a Codex session goes to OpenAI.
+
+Three parts of Monot use the network. All three are on by default. To turn one off, change or add its line in `~/.monot/extract.toml`, which Monot creates in your first session:
+
+- `extract = false` stops extraction. After a session ends, extraction sends Anthropic a condensed copy of that session, so that a model can write down the facts worth keeping. It also sends the saved memories that are most like those facts, so that Monot does not save one fact twice.
+- `pick = false` stops picks. During a session, a pick sends Anthropic your prompt, a condensed copy of the session so far, and the names and descriptions of saved memories, so that a model can choose one. If your prompt names a text document on your computer, such as a `.md` file, and has 10 words or fewer besides the path, the pick also sends the text of that document.
+- `update = false` stops updates. At most once a day, Monot checks github.com for a new release of the `monot` program and installs it without asking.
+
+Extraction and picks run through your own `claude` login, so they count against your plan's limits or your API billing. Before Monot sends session text, a prompt or a document, it replaces the secrets that it recognizes. It cannot recognize every secret. Monot has no server of its own and collects no telemetry.
+
+To remove Monot, uninstall the plugin, then delete `~/.local/bin/monot` and the `~/.monot/` folder, which holds every memory, record and setting.
+
+[Docs](https://monot.dev/docs/) · [Privacy and tokens](https://monot.dev/docs/privacy-and-tokens.html) · [Source and issues](https://github.com/rajnandan1/monot) · MIT license
