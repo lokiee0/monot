@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -298,6 +299,7 @@ fn codex_start() -> Result<Value> {
 fn handoff() -> Result<Value> {
     let shown = start_session();
     let steps = [
+        close_home(&home()).map_err(Into::into),
         extract::default_settings(&home()).map_err(Into::into),
         codex_path(),
         detach(&["extract", "--job"], Stdio::null()).map(drop),
@@ -326,6 +328,18 @@ fn handoff() -> Result<Value> {
         out["systemMessage"] = json!(due);
     }
     Ok(out)
+}
+
+fn close_home(home: &Path) -> std::io::Result<()> {
+    let mut permissions = match fs::metadata(home) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        meta => meta?.permissions(),
+    };
+    if permissions.mode() & 0o077 != 0 {
+        permissions.set_mode(permissions.mode() & !0o077);
+        fs::set_permissions(home, permissions)?;
+    }
+    Ok(())
 }
 
 /// The Codex session start hook keeps the path of `codex` for `monot doctor`, rewritten only when it changed.
@@ -1405,7 +1419,7 @@ fn plain(id: &str) -> bool {
 /// and save it whole, so each keeps the lock from this read to its save.
 fn load_session(sid: &str) -> Result<(fs::File, Value)> {
     let dir = home().join("sessions");
-    fs::create_dir_all(&dir)?;
+    create_private_dir(&dir)?;
     let lock = fs::File::create(dir.join(format!("{sid}.lock")))?;
     lock.lock()?;
     let text = fs::read_to_string(dir.join(format!("{sid}.json"))).unwrap_or_default();
@@ -1437,16 +1451,20 @@ fn log(mut event: Value) {
         event["coding_agent"] = json!("codex");
     }
     let path = home().join("log").join("monot.jsonl");
-    let _ = fs::create_dir_all(home().join("log"));
+    let _ = create_private_dir(&home().join("log"));
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(format!("{event}\n").as_bytes());
     }
 }
 
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
 /// Temp file, then rename: two detached writers can race on one record.
 pub fn write_atomic(path: &Path, text: &(impl AsRef<[u8]> + ?Sized)) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
     }
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     fs::write(&tmp, text)?;

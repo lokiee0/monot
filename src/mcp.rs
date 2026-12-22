@@ -297,7 +297,7 @@ impl Server {
         }
         let at = crate::now_ms() as i64;
         let line = json!({"address": address, "note": note, "session": self.session, "at": at});
-        fs::create_dir_all(&self.home)
+        crate::create_private_dir(&self.home)
             .and_then(|()| fs::OpenOptions::new().create(true).append(true).open(self.home.join("flags.jsonl")))
             .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
             .map_err(|e| e.to_string())?;

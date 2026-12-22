@@ -454,7 +454,7 @@ impl Index {
 
 /// The index file's connection, in WAL mode.
 fn connect(home: &Path) -> rusqlite::Result<Connection> {
-    let _ = fs::create_dir_all(home);
+    let _ = crate::create_private_dir(home);
     let conn = Connection::open(home.join("index.db"))?;
     // Under the 5 s hook timeout, so a hook that cannot get the lock still exits and logs why.
     conn.busy_timeout(std::time::Duration::from_secs(2))?;

@@ -202,7 +202,7 @@ pub fn uses_file() -> PathBuf {
 /// The stats lock of the job, held until the file drops; None while another process holds it. A lock file that cannot be
 /// made is an error.
 fn lock() -> std::io::Result<Option<fs::File>> {
-    fs::create_dir_all(dir())?;
+    crate::create_private_dir(&dir())?;
     let file = fs::File::create(dir().join("lock"))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),

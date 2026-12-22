@@ -124,7 +124,7 @@ fn save(state: &State) -> crate::Result<()> {
 
 /// The update lock, held until the file drops; None while another process holds it.
 fn lock() -> Option<fs::File> {
-    fs::create_dir_all(dir()).ok()?;
+    crate::create_private_dir(&dir()).ok()?;
     let file = fs::File::create(dir().join("lock")).ok()?;
     file.try_lock().ok()?;
     Some(file)
