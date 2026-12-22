@@ -159,6 +159,14 @@ cargo build --release              # Builds target/release/monot, which the eval
 python3 tests/repo_rules.py        # Checks the rules of the repo: names, docs, site and private text.
 ```
 
+The [awesome-codex-plugins](https://github.com/hashgraph-online/awesome-codex-plugins) catalog scans the repo and the Codex plugin folder, and each needs a score of 75 out of 100. CI runs both scans (`.github/workflows/hol-scanner.yml`). To run them yourself from the repo root:
+
+```sh
+pipx install "plugin-scanner==3.0.123"           # The version that the action in CI installs.
+plugin-scanner scan . --format text
+plugin-scanner scan codex-plugin --format text
+```
+
 `GLOSSARY.md` defines the words that the code and the docs use, such as memory, fact, handoff record, extraction and pick.
 
 ## Sponsor
