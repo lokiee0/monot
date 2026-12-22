@@ -37,6 +37,6 @@ Three parts of Monot use the network. All three are on by default. To turn one o
 
 Extraction and picks run through your own `claude` login, so they count against your plan's limits or your API billing. Before Monot sends session text, a prompt or a document, it replaces the secrets that it recognizes. It cannot recognize every secret, and it does not look for secrets in the saved memories and Claude Code memory files that it sends. Monot has no server of its own and collects no telemetry.
 
-To remove Monot, uninstall the plugin. If you still use Monot in Codex, keep the program and the memories, because Codex uses the same ones. If you do not, also delete `~/.local/bin/monot` and the `~/.monot/` folder, which holds every memory, record and setting.
+To remove Monot, uninstall the plugin. If you still use Monot in Codex, keep the program and the memories, because Codex uses the same ones. If you do not, also delete `~/.local/bin/monot` and the `~/.monot/` folder, which holds every memory, record and setting. If you set `MONOT_HOME`, look in that folder first, because it can also hold files that are not Monot's.
 
 [Docs](https://monot.dev/docs/) · [Privacy and tokens](https://monot.dev/docs/privacy-and-tokens.html) · [Source and issues](https://github.com/rajnandan1/monot) · MIT license
