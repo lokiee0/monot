@@ -1498,8 +1498,37 @@ mod tests {
         );
         assert_eq!(
             hooks["hooks"]["PostToolUse"],
-            serde_json::json!([{"hooks": [{"type": "command", "command": "monot", "args": ["deliver"], "timeout": 5}]}])
+            serde_json::json!([{"hooks": [{"type": "command", "command": "command -v monot >/dev/null 2>&1 || exit 0; exec monot deliver", "timeout": 5}]}])
         );
+    }
+
+    #[test]
+    fn without_monot_on_path_only_the_install_message_shows() {
+        let hooks: serde_json::Value =
+            serde_json::from_str(include_str!("../plugin/hooks/hooks.json")).unwrap();
+        let groups = hooks["hooks"].as_object().unwrap().values();
+        for hook in groups
+            .flat_map(|g| g.as_array().unwrap())
+            .flat_map(|g| g["hooks"].as_array().unwrap())
+        {
+            assert!(hook["args"].is_null(), "not a shell line: {hook}");
+            let line = hook["command"].as_str().unwrap();
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", line])
+                .env("PATH", "/nowhere")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success() && out.stderr.is_empty(),
+                "{line}: {out:?}"
+            );
+            let shown = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(
+                shown.contains("Monot is off"),
+                line.ends_with("exec monot handoff"),
+                "{line}: {shown}"
+            );
+        }
     }
 
     #[test]

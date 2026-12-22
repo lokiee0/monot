@@ -547,15 +547,12 @@ def plugin_copy(src, dst, waits=None, habits=True):
         config = json.load(fh)
     if not habits:
         config["hooks"]["SessionStart"] = [g for g in config["hooks"]["SessionStart"]
-                                           if not any(h.get("args") == ["habits"] for h in g["hooks"])]
+                                           if not any(h["command"].endswith("exec monot habits") for h in g["hooks"])]
     for hook in (h for groups in config["hooks"].values() for g in groups for h in g["hooks"]):
-        if "args" in hook:
-            hook["command"], hook["args"] = "env", [ENTRYPOINT, hook["command"]] + hook["args"]
-        else:
-            # SessionStart is a shell line; a prefix on the whole line would reach only its first command.
-            if hook["command"].count("exec monot ") != 1:
-                sys.exit("hooks.json: no single `exec monot` in a shell hook")
-            hook["command"] = hook["command"].replace("exec monot ", "exec env %s monot " % ENTRYPOINT)
+        # Each hook is a shell line; a prefix on the whole line would reach only its first command.
+        if hook["command"].count("exec monot ") != 1:
+            sys.exit("hooks.json: no single `exec monot` in a hook")
+        hook["command"] = hook["command"].replace("exec monot ", "exec env %s monot " % ENTRYPOINT)
     if waits:
         # sys.executable: the hooks' PATH need not hold the harness's python3.
         config["hooks"]["UserPromptSubmit"][0]["hooks"].append(dict(
