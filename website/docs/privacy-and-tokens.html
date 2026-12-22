@@ -66,7 +66,7 @@
         <li><strong>Two rebuildable SQLite caches</strong>: <code>index.db</code> (FTS5 search index of Markdown files) and <code>history.db</code> (redacted cache of the transcripts of Claude Code and Codex for the <code>history</code> tool). Both are safe to delete at any time.</li>
         <li><strong>Local state &amp; logs</strong>: <code>extract.toml</code>, <code>log/monot.jsonl</code>, <code>flags.jsonl</code>, <code>uses.jsonl</code>, <code>sessions/</code>, <code>status/</code>, and temporary <code>picks/</code>.</li>
       </ul>
-      <p>Only your user account can open that folder, because Monot creates it with permission 700 and closes an open one at the start of the next session.</p>
+      <p>Only your user account can open that folder, because Monot creates it with permission 700 and closes an open one at the start of the next session that Monot runs in.</p>
       <p>Monot runs no telemetry server and contacts no Monot-hosted backend.</p>
 
       <h2 id="what-goes-online">What leaves your machine (and how to stop each one)</h2>
