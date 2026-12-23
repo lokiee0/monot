@@ -599,6 +599,7 @@ mod tests {
         let fact = &schema["properties"]["facts"]["items"];
         assert_eq!(fact["required"].as_array().unwrap().len(), fact["properties"].as_object().unwrap().len());
         assert_eq!(fact["properties"]["lines"], json!({"type": "array", "items": {"type": "integer"}}));
+        assert!(text.contains("\n- when: ") && fact["required"].as_array().unwrap().contains(&json!("when")));
     }
 
     #[test]

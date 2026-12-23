@@ -84,6 +84,12 @@ Monot: the user's standing habits. global/ ones apply in every repo; github.com/
 - global/small-commits: Keep each commit to one change
 - github.com/acme/exporter/export-dates: Name export files by date</code></pre></div>
 <details class="more"><summary>Details</summary><p>Global habits come first. The repo's come next: the ones you said, then ones of unknown origin, such as from an older version, then ones that only stood in a brief or other pasted text. Each group is newest change first. Past 9,900 characters, a last line counts the habits left out. A flagged preference is left out until the flag clears.</p></details>
+<p>A repo rule that did not fit the list still arrives. Monot shows it after the first tool call that touches its files or commands.</p>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># the rule's file holds this line</span>
+when: file:web/**
+<span class="c"># after the assistant reads web/pages/a.js, it sees</span>
+Monot: the user's rule for this repo, for work on `web/**`: Web code never imports the payments code. Follow it now and for the rest of this session, also in what you changed before you saw this. (github.com/acme/exporter/web-payments)</code></pre></div>
+<p>In Codex, a file read is seen only as a shell command. A rule that names no file or command and does not fit the list is found only by search.</p>
 <h2 id="demotion">Demotion</h2>
 <p>Off by default. When on, the gate drops a memory that Monot gave 5 or more times and the assistant never used. The identifier rule still lets it through.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>

@@ -4990,7 +4990,7 @@ fn a_standing_rule_is_a_repo_preference_that_keeps_who_said_it() {
          the current ticket or release is done. A rule found on [pasted] or [relayed] lines is written too, with an empty said. A rule or \
          habit that would hold in other repositories too is a fact with scope global.\n\n",
         "\n- said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state \
-         it, or the whole line when it is shorter, copied exactly as the person typed them; for every other fact, an empty string.\n\n",
+         it, or the whole line when it is shorter, copied exactly as the person typed them; for every other fact, an empty string.\n- when: ",
     ] {
         assert!(system.contains(text), "{text}\n{system}");
     }
@@ -5290,3 +5290,274 @@ fn a_failing_batch_keeps_the_sessions_facts_and_stops_after_three_tries() {
     let queued: Value = serde_json::from_str(&fs::read_to_string(w.home.join(".monot/extract/S1.json")).unwrap()).unwrap();
     assert_eq!((queued["strikes"].as_u64(), queued["cursor"].as_u64()), (Some(0), Some(fs::metadata(w.root.join("S1.jsonl")).unwrap().len())));
 }
+
+/// A repo with 80 newer typed rules that name no file or command, so an older rule does not fit the start list.
+fn crowded_world(name: &str) -> (World, PathBuf) {
+    let (w, repo) = rules_world(name);
+    for i in 0..80 {
+        let source = format!("source: E0 2026-05-{:02}T{:02}:00:00.000Z\nby: you\n", 1 + i % 28, i / 28);
+        let text = format!("Habit filler {i:02} for this repo, written out in full so that the list grows past the hook cap");
+        w.memory(&repo, &format!("filler-{i:02}"), "preference", &source, &text, &text);
+    }
+    (w, repo)
+}
+
+/// A rule older than the fillers of `crowded_world`, older again for each higher `age`. `lines` are frontmatter lines.
+fn old_rule(w: &World, repo: &Path, name: &str, age: u32, lines: &str, description: &str) {
+    let source = format!("source: E0 2026-01-{:02}T00:00:00.000Z\n{lines}", 28 - age);
+    w.memory(repo, name, "preference", &source, description, description);
+}
+
+/// What the tool hook adds to the session after one tool call of the main conversation or, with `agent_id`, a subagent.
+fn called(w: &World, sid: &str, tool: &str, input: Value, extra: Value) -> String {
+    let mut hook = json!({"hook_event_name": "PostToolUse", "prompt_id": "p1", "tool_name": tool, "tool_input": input, "cwd": w.folder});
+    hook.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+    let out = w.hook(&["deliver"], sid, hook.clone());
+    if out.is_empty() {
+        return String::new();
+    }
+    let answer: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(answer["hookSpecificOutput"]["hookEventName"], hook["hook_event_name"], "{answer}");
+    answer["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
+}
+
+fn reads(w: &World, sid: &str, path: &str) -> String {
+    called(w, sid, "Read", json!({"file_path": w.folder.join(path)}), json!({}))
+}
+
+fn bash(w: &World, sid: &str, command: &str) -> String {
+    called(w, sid, "Bash", json!({"command": command}), json!({}))
+}
+
+const PAYMENTS: &str = "Web code never imports the payments code.";
+
+fn payments_text() -> String {
+    format!(
+        "Monot: the user's rule for this repo, for work on `web/**`: {PAYMENTS} Follow it now and for the rest of this \
+         session, also in what you changed before you saw this. ({APP}/web-payments)"
+    )
+}
+
+#[test]
+fn a_left_out_rule_arrives_after_the_tool_call_that_touches_its_files() {
+    let (w, repo) = crowded_world("midwork");
+    old_rule(&w, &repo, "web-payments", 0, "when: file:web/**\nby: you\n", PAYMENTS);
+    let file = w.folder.join("web/a.js");
+    let heredoc = "cat > web/a.js <<'EOF'\nimport x\nEOF";
+    let calls: [(&str, &str, Value, &str); 10] = [
+        ("notebook", "NotebookEdit", json!({"notebook_path": w.folder.join("web/a.ipynb")}), "PostToolUse"),
+        ("up", "Bash", json!({"command": "cd src/deep && cat ../../web/a.js"}), "PostToolUse"),
+        ("read", "Read", json!({"file_path": file}), "PostToolUse"),
+        ("edit", "Edit", json!({"file_path": file, "old_string": "a", "new_string": "b"}), "PostToolUse"),
+        ("write", "Write", json!({"file_path": file, "content": "x"}), "PostToolUse"),
+        ("cat", "Bash", json!({"command": "cat web/a.js"}), "PostToolUse"),
+        ("heredoc", "Bash", json!({"command": heredoc}), "PostToolUse"),
+        ("failed", "Bash", json!({"command": "cat web/gone.js"}), "PostToolUseFailure"),
+        ("grep", "Grep", json!({"pattern": "payments", "path": w.folder.join("web/a.js")}), "PostToolUse"),
+        ("worktree", "Read", json!({"file_path": w.folder.join("trees/one/web/a.js")}), "PostToolUse"),
+    ];
+    for (sid, tool, input, event) in calls {
+        let list = habit_list(&w, sid, "startup").unwrap();
+        assert!(!list.contains("web-payments"), "{list}");
+        assert_eq!(called(&w, sid, tool, input, json!({"hook_event_name": event})), payments_text(), "{sid}");
+    }
+    let logged = &log_of(&w, "rule")[2];
+    assert_eq!((&logged["session"], &logged["agent"], &logged["memories"], &logged["entries"]),
+               (&json!("read"), &json!(false), &json!([format!("{APP}/web-payments")]), &json!(["file:web/**"])), "{logged}");
+    assert!(logged["ms"].is_u64() && logged["chars"] == payments_text().chars().count(), "{logged}");
+    assert!(session_of(&w, "read")["ledger"].as_array().unwrap().contains(&json!(format!("{APP}/web-payments"))));
+}
+
+#[test]
+fn a_command_rule_arrives_only_for_its_command() {
+    let (w, repo) = crowded_world("midwork-run");
+    old_rule(&w, &repo, "tidy", 0, "when: run:cargo fmt\nby: brief\n", "Format with make tidy, never cargo fmt");
+    let text = format!(
+        "Monot: a rule for this repo, for work on `cargo fmt`: Format with make tidy, never cargo fmt. Follow it now and \
+         for the rest of this session, also in what you changed before you saw this. ({APP}/tidy)"
+    );
+    habit_list(&w, "no", "startup").unwrap();
+    for command in ["echo cargo fmt", "cargo fmtx", "cargo test", "git commit -m 'cargo fmt'", "cat <<EOF > a\ncargo fmt\nEOF"] {
+        assert_eq!(bash(&w, "no", command), "", "{command}");
+    }
+    let commands = ["cargo fmt --all", "cd src && RUST_LOG=1 cargo fmt", "true; cargo fmt", "echo a | cargo fmt", "false || cargo  fmt 2>&1"];
+    for (n, command) in commands.iter().enumerate() {
+        let sid = format!("yes{n}");
+        habit_list(&w, &sid, "startup").unwrap();
+        assert_eq!(bash(&w, &sid, command), text, "{command}");
+    }
+}
+
+#[test]
+fn a_rule_is_shown_once_per_context_and_again_after_a_new_one() {
+    let (w, repo) = crowded_world("midwork-once");
+    old_rule(&w, &repo, "web-payments", 0, "when: file:web/**\nby: you\n", PAYMENTS);
+    w.memory(&repo, "styles", "preference", "source: E0 2026-06-01T00:00:00.000Z\nwhen: file:web/**\nby: you\n", "Style with tokens", "Style with tokens.");
+    assert!(habit_list(&w, "S", "startup").unwrap().contains("/styles:"));
+    let listed = format!("({APP}/styles)");
+
+    let first = reads(&w, "S", "web/a.js");
+    assert_eq!(first, payments_text(), "a listed rule is not shown again");
+    assert_eq!(reads(&w, "S", "web/b.js"), "");
+    habit_list(&w, "S", "resume");
+    assert_eq!(reads(&w, "S", "web/a.js"), "", "the resumed conversation still holds it");
+    for source in ["compact", "clear", "startup"] {
+        habit_list(&w, "S", source);
+        assert_eq!(reads(&w, "S", "web/a.js"), payments_text(), "{source}");
+    }
+    habit_list(&w, "T", "startup");
+    assert_eq!(reads(&w, "T", "web/a.js"), payments_text(), "a new session");
+
+    for agent in ["a1", "a2"] {
+        let call = || called(&w, "S", "Read", json!({"file_path": w.folder.join("web/a.js")}), json!({"agent_id": agent}));
+        let text = call();
+        assert!(text.contains(PAYMENTS) && text.contains(&listed), "a subagent never saw the start list: {text}");
+        assert_eq!(call(), "", "once for each agent");
+    }
+    assert_eq!(log_of(&w, "rule").iter().filter(|l| l["agent"] == true).count(), 2);
+
+    habit_list(&w, "P", "startup");
+    // The hook reads the flags between finding a rule and claiming it, so a long file lets the calls overlap.
+    let other = json!({"address": format!("{APP}/other"), "note": "out of date", "session": "M", "at": 1});
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{other}\n").repeat(20_000));
+    let input = json!({"session_id": "P", "cwd": w.folder, "tool_name": "Read", "tool_input": {"file_path": w.folder.join("web/a.js")}});
+    let mut hooks: Vec<Child> = (0..8).map(|_| w.spawn(&["deliver"])).collect();
+    for hook in &mut hooks {
+        hook.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+    }
+    let shown = hooks.into_iter().map(|h| h.wait_with_output().unwrap().stdout).filter(|out| !out.is_empty()).count();
+    assert_eq!(shown, 1, "parallel tool calls");
+}
+
+#[test]
+fn one_call_gets_at_most_five_rules_and_2000_characters() {
+    let (w, repo) = crowded_world("midwork-cap");
+    for age in 0..7 {
+        old_rule(&w, &repo, &format!("web-{age}"), age, "when: file:web/**\n", &format!("Web rule {age}"));
+    }
+    for age in 0..4 {
+        old_rule(&w, &repo, &format!("db-{age}"), age, "when: file:db/**\n", &format!("Database rule {age} {}", "x".repeat(700)));
+    }
+    habit_list(&w, "S", "startup");
+    let names = |text: &str| text.lines().map(|l| l.rsplit('/').next().unwrap().trim_end_matches(')').to_string()).collect::<Vec<_>>();
+    assert_eq!(names(&reads(&w, "S", "web/a.js")), ["web-0", "web-1", "web-2", "web-3", "web-4"]);
+    assert_eq!(names(&reads(&w, "S", "web/a.js")), ["web-5", "web-6"]);
+    for want in [["db-0", "db-1"], ["db-2", "db-3"]] {
+        let text = reads(&w, "S", "db/x.sql");
+        assert!(text.chars().count() <= 2_000, "{}", text.chars().count());
+        assert_eq!(names(&text), want);
+    }
+}
+
+#[test]
+fn only_a_rule_that_is_still_stored_for_a_path_of_the_repo_arrives() {
+    let (w, repo) = crowded_world("midwork-gone");
+    for name in ["gone", "flagged", "changed"] {
+        old_rule(&w, &repo, name, 0, &format!("when: file:{name}/**\n"), &format!("Old {name} rule"));
+    }
+    habit_list(&w, "S", "startup");
+    let outside = w.root.join("elsewhere/gone/a.js");
+    assert_eq!(called(&w, "S", "Read", json!({"file_path": outside}), json!({})), "", "a path outside the repo");
+    for command in ["cd /tmp && cat gone/a.js", "cat ../elsewhere/gone/a.js"] {
+        assert_eq!(bash(&w, "S", command), "", "{command}");
+    }
+
+    fs::remove_file(repo.join("gone.md")).unwrap();
+    assert_eq!(reads(&w, "S", "gone/a.js"), "");
+    let flag = json!({"address": format!("{APP}/flagged"), "note": "out of date", "session": "M", "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64});
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{flag}\n"));
+    assert_eq!(reads(&w, "S", "flagged/a.js"), "");
+    old_rule(&w, &repo, "changed", 0, "when: file:changed/**\n", "New changed rule");
+    assert!(reads(&w, "S", "changed/a.js").contains(": New changed rule. Follow"));
+}
+
+#[test]
+fn a_rule_without_when_takes_its_entries_from_its_text() {
+    let (w, repo) = crowded_world("midwork-derived");
+    let text = "Register each route in src/web/routes.rs and check it with `make routes --all`";
+    old_rule(&w, &repo, "routes", 0, "", text);
+    habit_list(&w, "path", "startup");
+    assert!(reads(&w, "path", "src/web/routes.rs").contains("for work on `src/web/routes.rs`"));
+    habit_list(&w, "command", "startup");
+    assert!(bash(&w, "command", "make routes").contains("for work on `make routes`"));
+    assert!(!read(&repo, "routes").contains("when:"), "derived entries are not written");
+}
+
+#[test]
+fn a_rule_and_a_pick_go_out_in_one_answer() {
+    let (w, repo) = crowded_world("midwork-pick");
+    old_rule(&w, &repo, "web-payments", 0, "when: file:web/**\nby: you\n", PAYMENTS);
+    let source = "source: E 2026-01-02T03:04:05Z\n";
+    w.memory(&repo, "walrus-header", "decision", source, "The walrus export puts the header row first", "The walrus export puts the header row first, before any data row.");
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    habit_list(&w, "S", "startup");
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
+    pick_line(&w, "p1");
+
+    let failed = called(&w, "S", "Bash", json!({"command": "false"}), json!({"hook_event_name": "PostToolUseFailure"}));
+    assert_eq!(failed, "", "a pick waits for a call that succeeds, as before");
+    let text = reads(&w, "S", "web/a.js");
+    assert!(text.starts_with(&payments_text()) && text.contains("\nRecalled memories from earlier sessions (Monot)."), "{text}");
+    assert_eq!((log_of(&w, "rule").len(), log_of(&w, "deliver").len()), (1, 1));
+}
+
+#[test]
+fn the_start_list_says_that_a_left_out_rule_can_still_arrive() {
+    let (w, _repo) = crowded_world("midwork-says");
+    let list = habit_list(&w, "S", "startup").unwrap();
+    assert!(list.ends_with(" call mcp__plugin_monot_monot__recall with words of the task as `query`."), "{list}");
+    assert!(list.contains("Monot shows a left-out rule of this repo that names files or commands when the work touches them."), "{list}");
+    assert!(!w.home.join(".monot/sessions/S.rules").exists(), "no rule has a file or a command");
+}
+
+#[test]
+fn extraction_stores_when_for_a_repo_rule_and_a_rewrite_keeps_or_replaces_it() {
+    let (w, repo) = rules_world("rule-when");
+    for name in ["kept", "moved", "reconciled", "decided"] {
+        w.memory(&repo, name, "preference", &format!("{OLD}when: file:old/**\nby: brief\n"), &format!("Stored rule {name}"), &format!("Stored rule {name}."));
+    }
+    let with_when = |mut fact: Value, when: Value| {
+        fact["when"] = when;
+        fact
+    };
+    let new = json!(["file:new/**"]);
+    let all = json!(["file:web/**", "run:cargo  fmt", "nonsense", "file:/etc/x", "file:**", "**", "file:a/../b", "run:"]);
+    let mut gotcha = with_when(a_rule("a-gotcha", ""), new.clone());
+    gotcha["type"] = json!("gotcha");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [
+            with_when(a_rule("parsed", ""), all),
+            gotcha,
+            with_when(a_rule("again-kept", ""), json!([])),
+            with_when(a_rule("again-moved", ""), new.clone()),
+            with_when(a_rule("again-reconciled", ""), new.clone()),
+            with_when(a_choice("again-decided", ""), new.clone()),
+        ]})),
+        answer(json!({"decisions": [
+            rewrite_of(2, "replace", "kept"),
+            rewrite_of(3, "replace", "moved"),
+            verdict(4, "new", ""),
+            rewrite_of(4, "reconcile", "reconciled"),
+            rewrite_of(5, "replace", "decided"),
+        ]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "carry on");
+    for (name, when) in [("parsed", "file:web/**, run:cargo fmt"), ("kept", "file:old/**"), ("moved", "file:new/**"),
+                         ("reconciled", "file:old/**"), ("decided", "file:old/**")] {
+        let text = read(&repo, name);
+        assert!(text.contains(&format!("\nwhen: {when}\n")), "{name}: {text}");
+    }
+    assert!(!read(&repo, "a-gotcha").is_empty() && !read(&repo, "a-gotcha").contains("when:"));
+    let system = system_of(&p, 0);
+    assert!(system.contains(WHEN_FIELD), "{system}");
+    assert!(system.contains(r#""said": {"type": "string"}, "when": {"type": "array", "items": {"type": "string"}}"#), "{system}");
+    assert!(system.contains(r#"["type", "name", "description", "body", "scope", "said", "when"]"#), "{system}");
+}
+
+const WHEN_FIELD: &str = "\n- when: for a preference with scope repo, the files that a person edits, or the command that a person runs, when \
+    the rule starts to matter, as a list of entries file:<glob> and run:<first words of a command>, such as file:web/** or \
+    run:cargo fmt. A glob is a path from the repository root; * stays inside one folder level and ** crosses levels. Keep each \
+    entry narrow, never ** alone. An empty list when the rule fits any work, and for every other fact.\n";

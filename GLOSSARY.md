@@ -241,6 +241,10 @@ _Avoid_: standing suggestion, `claude_md_rules` (the field that versions before 
 Who said a rule, from the `by` line of its file: `by: you` when the person's own words state it, `by: brief` when they do not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule; a flag's rewrite keeps the rank. No global memory and no other type has the line.
 _Avoid_: priority, level (that is the recall level), trust
 
+**When line**:
+The `when:` line of a repo preference: the work at which the rule starts to matter, as `file:<glob>` and `run:<first words of a command>` entries, such as `when: file:web/**, run:cargo fmt`. A preference without the line takes its entries from the paths and backticked commands in its text. The tool hook shows a rule that the habit list left out, once per context, after the first tool call that touches an entry, and shows a subagent every rule with entries. In Codex a file read is seen only as a shell command, and a left-out rule with no entry is found only by recall.
+_Avoid_: trigger, scope (that is repo or global)
+
 **Demotion**:
 The part of the gate, off unless `extract.toml` holds `demote = true`, that drops a candidate the uses file shows delivered 5 or more times and never used, unless the identifier rule passes it. The recall log line counts the drops as `demoted`.
 _Avoid_: decay, penalty, blocklist

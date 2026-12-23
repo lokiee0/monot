@@ -87,7 +87,7 @@ monot restore github.com/acme/exporter/export-format
 <span class="c"># put copy 2 back; the current text is kept, so you can undo this too</span>
 monot restore github.com/acme/exporter/export-format --to 2</code></pre></div>
 <h3 id="standing-rules">Standing rules</h3>
-<p>A rule for one repo, such as "web code never imports the payments code", is saved as a <code>preference</code> of that repo. Later sessions get it in the <a href="recall.html#the-habit-list">habit list</a>.</p><p>To also put a rule in the repo's instruction file, run these in the repo. For Claude Code that file is <code>CLAUDE.md</code>, or <code>AGENTS.md</code> when the folder has no <code>CLAUDE.md</code>. For Codex it is <code>AGENTS.md</code>. With Monot in both, one rule can go to two files.</p>
+<p>A rule for one repo, such as "web code never imports the payments code", is saved as a <code>preference</code> of that repo. Later sessions get it in the <a href="recall.html#the-habit-list">habit list</a>. A rule can name the work it is for, such as <code>when: file:web/**</code>, so that it still arrives when the list is full.</p><p>To also put a rule in the repo's instruction file, run these in the repo. For Claude Code that file is <code>CLAUDE.md</code>, or <code>AGENTS.md</code> when the folder has no <code>CLAUDE.md</code>. For Codex it is <code>AGENTS.md</code>. With Monot in both, one rule can go to two files.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># list the repo's rules, numbered</span>
 monot suggestions
 <span class="c"># add rule 2 to CLAUDE.md, AGENTS.md or both</span>

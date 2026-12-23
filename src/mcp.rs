@@ -216,6 +216,7 @@ impl Server {
         let now = crate::now_ms();
         let file = index::render(&index::Memory {
             by: index::Rank::Unknown,
+            when: vec![],
             name: stem.clone(),
             description,
             expires: if p.kind == "state" {

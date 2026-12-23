@@ -1,6 +1,6 @@
 # Monot
 
-> Persistent, branch-aware memory plugin for Claude Code and Codex. One Rust binary (`monot`), local Markdown storage under `~/.monot/`, six hooks in each coding agent, and six MCP tools. MIT licensed.
+> Persistent, branch-aware memory plugin for Claude Code and Codex. One Rust binary (`monot`), local Markdown storage under `~/.monot/`, seven hooks in Claude Code and six in Codex, and six MCP tools. MIT licensed.
 
 Repository: https://github.com/rajnandan1/monot
 Releases: https://github.com/rajnandan1/monot/releases
@@ -14,7 +14,7 @@ Monot lets you start a fresh Claude Code or Codex session without reconstructing
 2. **Post-session fact extraction**: After a session ends (or sits quiet for 30 minutes), a background worker extracts lasting facts (`decision`, `preference`, `pointer`, `state`, `gotcha`), deduplicates repeats, and reconciles outdated facts.
 3. **Selective prompt recall**: On `UserPromptSubmit`, Monot searches its local SQLite FTS5 cache (`~/.monot/index.db`) in milliseconds — no LLM on the prompt path — injecting at most 3 memories (~400 tokens / 1,040 chars) clearing score `1.50` or matching a shared ticket ID, 3–6 digit PR number, or path. Silence is the default below 10 memories or on prompts under 4 words without an identifier.
 4. **Optional background pick**: When `pick = true` (default; Claude Code 2.1.196+, or Codex), a background model call can add at most 1 extra memory on the assistant's next tool call (capped at `pick_cap = 50` per context window, all the text the assistant sees at one time).
-5. **Standing habit list**: At `SessionStart`, `/clear`, and `/compact`, Monot lists global and repo `preference` facts, the repo rules you said first.
+5. **Standing habit list**: At `SessionStart`, `/clear`, and `/compact`, Monot lists global and repo `preference` facts, the repo rules you said first. A repo rule that does not fit the list is shown after the first tool call that touches its files or commands, such as `when: file:web/**`. In Codex a file read is seen only as a shell command, and a left-out rule with no file or command is found only by search.
 6. **Works alongside Claude Code's built-in memory**: Monot indexes `~/.claude/projects/<slug>/memory/` topic files read-only (skipping `MEMORY.md`) and never edits `CLAUDE.md` or `AGENTS.md` automatically (`monot suggestions --apply` adds a rule when you ask). It does not read Codex's own memories.
 
 ## Prerequisites and limitations

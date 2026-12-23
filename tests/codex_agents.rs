@@ -705,6 +705,38 @@ fn codex_gets_the_typed_rules_of_a_repo_first() {
     assert!(list.contains("mcp__monot__recall") && !list.contains("Claude"), "{list}");
 }
 
+/// Codex names a file only inside a shell command or an apply_patch.
+#[test]
+fn codex_gets_a_left_out_rule_from_a_shell_command_and_from_a_patch() {
+    let w = World::new("rule-midwork");
+    let repo = w.home.join(".monot/repos").join(APP);
+    fs::create_dir_all(&repo).unwrap();
+    let rule = |name: &str, month: u32, day: u32, when: &str, description: &str| {
+        let head = format!("---\nname: {name}\ndescription: {description}\nmetadata:\n  type: preference\nsource: s 2026-{month:02}-{day:02}T00:00:00.000Z\nby: you\n{when}---\n\n{description}\n");
+        fs::write(repo.join(format!("{name}.md")), head).unwrap();
+    };
+    for i in 0..80 {
+        rule(&format!("filler-{i:02}"), 5, 1 + i % 28, "", &format!("Habit filler {i:02} for this repo, written out in full so that the list grows past the hook cap"));
+    }
+    for (name, when) in [("shell", "when: file:web/**\n"), ("patched", "when: file:db/**\n"), ("moved", "when: file:api/**\n")] {
+        rule(name, 1, 1, when, &format!("Rule {name}"));
+    }
+    let s = w.session(C, true);
+    w.run(&["habits", "--codex"], &s.input(&w, json!({"source": "startup"})));
+    let call = |tool: &str, command: &str| {
+        let extra = json!({"hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": tool, "tool_input": {"command": command}});
+        w.run(&["deliver", "--codex"], &s.input(&w, extra))
+    };
+    let text = |out: String| {
+        let out: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+        out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
+    };
+    assert!(text(call("Bash", "sed -n 1,5p ../web/a.js")).contains(&format!("({APP}/shell)")));
+    let patch = "*** Begin Patch\n*** Update File: db/schema.sql\n*** Move to: api/schema.sql\n@@\n-a\n+b\n*** End Patch";
+    let both = text(call("apply_patch", patch));
+    assert!(both.contains(&format!("({APP}/patched)")) && both.contains(&format!("({APP}/moved)")), "{both}");
+}
+
 #[test]
 fn a_home_without_claude_runs_every_hook_and_creates_nothing_there() {
     let w = World::new("solo");

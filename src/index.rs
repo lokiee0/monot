@@ -151,6 +151,8 @@ pub struct Memory {
     pub expires: String,
     pub body: String,
     pub by: Rank,
+    /// The `file:` and `run:` entries of a repo preference: the work at which the rule starts to matter.
+    pub when: Vec<String>,
 }
 
 /// Who said a repo preference, lowest first: its file's `by` line, and no line is `Unknown`.
@@ -188,6 +190,7 @@ pub fn parse(text: &str) -> Memory {
             "expires" => m.expires = value,
             "by" if value == "you" => m.by = Rank::You,
             "by" if value == "brief" => m.by = Rank::Brief,
+            "when" => m.when = value.split(',').filter_map(crate::rules::entry).collect(),
             _ => {}
         }
     }
@@ -216,6 +219,9 @@ pub fn render(m: &Memory) -> String {
             Rank::Brief => "by: brief\n",
             Rank::Unknown => "",
         };
+        if !m.when.is_empty() {
+            s += &format!("when: {}\n", m.when.join(", "));
+        }
     }
     s + &format!("---\n\n{}\n", m.body.trim())
 }
@@ -273,16 +279,16 @@ pub fn changed_at(c: &Candidate) -> &str {
     stamp.split_whitespace().nth(1).unwrap_or("")
 }
 
-/// The repo's preferences in the order of the habit list: by rank, then the newest change first.
-pub fn repo_rules(home: &Path, memories: Vec<Candidate>, own: &str, now: i64) -> Vec<(Rank, Candidate)> {
-    let by = |address: &str| fs::read_to_string(home.join("repos").join(format!("{address}.md"))).map_or(Rank::Unknown, |t| parse(&t).by);
-    let mut rules: Vec<(Rank, Candidate)> = memories
+/// The repo's preferences, each with its file, in the order of the habit list: by rank, then the newest change first.
+pub fn repo_rules(home: &Path, memories: Vec<Candidate>, own: &str, now: i64) -> Vec<(Memory, Candidate)> {
+    let file = |address: &str| parse(&fs::read_to_string(home.join("repos").join(format!("{address}.md"))).unwrap_or_default());
+    let mut rules: Vec<(Memory, Candidate)> = memories
         .into_iter()
         .filter(|c| c.kind == "preference" && c.address.starts_with(own) && flag_note(c, now).is_none())
-        .map(|c| (by(&c.address), c))
+        .map(|c| (file(&c.address), c))
         .collect();
     rules.sort_by(|(a, x), (b, y)| {
-        b.cmp(a)
+        b.by.cmp(&a.by)
             .then_with(|| changed_at(y).cmp(changed_at(x)))
             .then_with(|| x.address.cmp(&y.address))
     });
@@ -626,8 +632,13 @@ const FILE_AT: &str = "mtime / 1000000000";
 pub fn flag_note(c: &Candidate, now_ms: i64) -> Option<&str> {
     c.flag
         .as_ref()
-        .filter(|(at, _)| *at >= c.mtime / 1_000_000 && now_ms - at < FLAG_MS)
+        .filter(|(at, _)| flag_holds(*at, c.mtime / 1_000_000, now_ms))
         .map(|(_, note)| note.as_str())
+}
+
+/// A flag holds until its memory's file changes or `FLAG_MS` pass.
+pub fn flag_holds(at: i64, changed_ms: i64, now_ms: i64) -> bool {
+    at >= changed_ms && now_ms - at < FLAG_MS
 }
 
 /// The candidates that pass, best score first, each with how: from `MIN_ROWS` rows, at the threshold (`"score"`), or
@@ -1095,6 +1106,7 @@ mod tests {
             expires: "2026-01-17".into(),
             body: "PR #345 is merged.\n".into(),
             by: Rank::Unknown,
+            when: vec![],
         };
         let text = render(&fact);
         assert!(!text.contains("\nby: "), "{text}");

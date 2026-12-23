@@ -9,6 +9,7 @@ mod index;
 mod mcp;
 mod pick;
 mod record;
+mod rules;
 mod scan;
 mod stats;
 mod turn;
@@ -439,15 +440,12 @@ fn habits() -> Result<()> {
     list.retain(|c| c.kind == "preference" && index::flag_note(c, now).is_none());
     list.sort_by_key(|c| (std::cmp::Reverse(index::changed_at(c).to_string()), c.address.clone()));
     let global = list.len();
-    let mut ranks = vec![];
-    if let Some(own) = &own {
-        for (rank, c) in index::repo_rules(&home(), rest, own, now) {
-            ranks.push(rank);
-            list.push(c);
-        }
-    }
+    let rules = own.as_ref().map(|own| index::repo_rules(&home(), rest, own, now)).unwrap_or_default();
+    let ranks: Vec<index::Rank> = rules.iter().map(|(m, _)| m.by).collect();
+    let folder = repo.as_ref().map(|r| r.folder.as_path());
+    let list: Vec<&index::Candidate> = list.iter().chain(rules.iter().map(|(_, c)| c)).collect();
     if list.is_empty() {
-        return Ok(());
+        return rules::arm(&sid, folder, &rules, 0);
     }
     let (here, order) = own.map_or((String::new(), ""), |o| {
         (format!("; {o} ones apply in this repo"), " When two lines of this repo disagree, follow the earlier one.")
@@ -457,7 +455,8 @@ fn habits() -> Result<()> {
         ", the ones changed longest ago."
     } else {
         ". Cut first are this repo's lines that are not from the user's own words, then ones of unknown origin, then the \
-         user's own, then global ones; in each group the ones changed longest ago go first."
+         user's own, then global ones; in each group the ones changed longest ago go first. Monot shows a left-out rule of this \
+         repo that names files or commands when the work touches them."
     };
     let text_of = |shown: usize| {
         let head = format!(
@@ -495,7 +494,7 @@ fn habits() -> Result<()> {
                "rules": count(seen), "rules_left_out": count(left_out),
                "chars": text.chars().count(), "left_out": lines.len() - shown}));
     println!("{}", json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
-    Ok(())
+    rules::arm(&sid, folder, &rules, seen.len())
 }
 
 /// What is due, the history line and the hot cache, in one JSON object. Codex has no plugin version to warn about.
@@ -1565,12 +1564,10 @@ mod tests {
         events.sort();
         assert_eq!(
             events,
-            ["PostToolUse", "SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"]
+            ["PostToolUse", "PostToolUseFailure", "SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"]
         );
-        assert_eq!(
-            hooks["hooks"]["PostToolUse"],
-            serde_json::json!([{"hooks": [{"type": "command", "command": "command -v monot >/dev/null 2>&1 || exit 0; exec monot deliver", "timeout": 5}]}])
-        );
+        let deliver = serde_json::json!([{"hooks": [{"type": "command", "command": "command -v monot >/dev/null 2>&1 || exit 0; exec monot deliver", "timeout": 5}]}]);
+        assert_eq!((&hooks["hooks"]["PostToolUse"], &hooks["hooks"]["PostToolUseFailure"]), (&deliver, &deliver));
     }
 
     #[test]
