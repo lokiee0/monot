@@ -72,7 +72,7 @@ struct FlagParams {
 struct HistoryParams {
     /// Words to search for in the turns of past sessions. Leave it out to read one session or to list sessions.
     query: Option<String>,
-    /// A session id, as a search hit, the list or a memory's `source` line shows it.
+    /// A session id, as a search hit, the list or a memory's `turn` line shows it, or else its `source` line.
     session: Option<String>,
     /// The first turn to read; 0 when left out.
     from: Option<usize>,
@@ -80,7 +80,7 @@ struct HistoryParams {
     to: Option<usize>,
     /// How many characters of the turn `from` to pass over, as a search hit or a cut read gives it.
     skip: Option<usize>,
-    /// A time such as 2026-01-10T08:00:01Z, as a memory's `source` line shows it: the read ends at the turn of that time.
+    /// A time such as 2026-01-10T08:00:01Z, as a memory's `turn` line shows it, or else its `source` line: the read ends at the turn of that time.
     at: Option<String>,
     /// True to search or list the sessions of every repository, not only this one.
     all: Option<bool>,
@@ -131,7 +131,7 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session.",
+        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from, and may have a `turn` line for the turn that states it; give `history` the `turn` line when there is one, and else `source`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
@@ -227,6 +227,7 @@ impl Server {
             kind: p.kind,
             scope: scope.clone(),
             source: format!("{} {}", self.session, record::iso_ms(now)),
+            turn: String::new(),
             updated: String::new(),
             body: text.to_string(),
         });
@@ -335,7 +336,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex keeps one until the user deletes the conversation. The running session is left out unless `session` names it.",
+        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `turn` line holds the session id and the time of the turn that states it; without one, use its `source` line. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex keeps one until the user deletes the conversation. The running session is left out unless `session` names it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn history(&self, Parameters(p): Parameters<HistoryParams>) -> Result<String, String> {

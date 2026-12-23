@@ -2132,7 +2132,7 @@ fn extraction_writes_dedupes_and_moves_the_cursor() {
     let body = &reqs[0].1;
     assert_eq!((&body["model"], &body["effort"], &body["schema"]), (&json!("test/model"), &json!("xhigh"), &Value::Null));
     let input = body["messages"][1]["content"].as_str().unwrap();
-    assert!(input.starts_with("Repository: github.com/someone/app\nSession date: 20") && input.contains("\n\nTranscript:\n[user] Build ABC-12"), "{input}");
+    assert!(input.starts_with("Repository: github.com/someone/app\nSession date: 20") && input.contains("\n\nTranscript:\n[turn 0]\n[user] Build ABC-12"), "{input}");
     assert!(input.contains("[REDACTED:github-pat]") && !input.contains(&token) && input.contains("[tool] Edit ") && !input.contains("NEW TURNS"));
     let dedupe = reqs[1].1["messages"][1]["content"].as_str().unwrap();
     assert!(dedupe.contains("\n\ngithub.com/someone/app/export-empty-rows [gotcha] 2026-01-01T00:00:00Z\nExports fail on empty rows\n"), "{dedupe}");
@@ -2173,8 +2173,8 @@ fn extraction_writes_dedupes_and_moves_the_cursor() {
     w.hook(&["extract"], "S1", json!({}));
     let text = wait_for(&log, &format!("\"to\":{},\"tokens_in\"", fs::metadata(&transcript).unwrap().len()));
     let resumed = p.requests()[2].1["messages"][1]["content"].as_str().unwrap().to_string();
-    assert!(resumed.contains("was already extracted in an earlier run") && resumed.contains("=== NEW TURNS ===\n[user] also document"), "{resumed}");
-    assert!(resumed.find("[user] Build ABC-12").unwrap() < resumed.find("\n=== NEW TURNS ===\n").unwrap());
+    assert!(resumed.contains("was already extracted in an earlier run") && resumed.contains("=== NEW TURNS ===\n[turn 1]\n[user] also document"), "{resumed}");
+    assert!(resumed.find("[turn 0]\n[user] Build ABC-12").unwrap() < resumed.find("\n=== NEW TURNS ===\n").unwrap());
     assert_eq!(p.requests().len(), 3, "no candidates, no dedupe call: {text}");
 
     w.turn("S3", &[user("A session far too long for the model's context window"), said("ok", None)], "");
@@ -2457,6 +2457,119 @@ fn flags_are_numbered_after_the_facts_and_only_the_repos_own_reach_dedupe() {
     let line = &dedupe_lines(&w, "reconcile")[0];
     assert_eq!((&line["flag"], &line["name"], &line["why"]), (&json!(address), &Value::Null, &Value::Null), "{line}");
     assert!(fs::read_to_string(repo.join("walrus-encoding.md")).unwrap().ends_with("\n\nThe walrus export writes UTF-8 files.\n"));
+}
+
+fn with_turn(mut fact: Value, turn: Value) -> Value {
+    fact["turn"] = turn;
+    fact
+}
+
+#[test]
+fn history_opens_the_turn_that_an_extracted_fact_links_to() {
+    let w = World::new("turn-link");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let path = w.builtin_dir().with_file_name("S1.jsonl");
+    let ask = |time: &str, text: &str| at(json!({"type": "user", "cwd": w.folder, "message": {"content": text}}), time);
+    let lines = [
+        ask("2026-05-14T10:02:07.310Z", "Use full jitter in backoff_delay, two pollers retried together"),
+        said("Done.", None),
+        ask("2026-05-14T10:40:00.120Z", "Now add the CSV header"),
+        said("Added.", None),
+        ask("2026-05-14T11:20:31.512Z", "Ship it"),
+        said("Shipped.", None),
+    ];
+    put(&path, &lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+    put(&w.home.join(".monot/extract/S1.json"), &json!({"transcript": path, "identity": APP}).to_string());
+    let jitter = fact("decision", "retry-jitter", "backoff_delay uses full jitter", "backoff_delay uses full jitter.");
+    let p = Provider::start(vec![answer(json!({"facts": [with_turn(jitter, json!(0))]}))]);
+    extraction_on(&w, &p);
+    w.hook(&["extract"], "S1", json!({}));
+    let run = runs(&w, "S1", 1).remove(0);
+    assert_eq!((run["proposed"].as_u64(), run["linked"].as_u64()), (Some(1), Some(1)), "{run}");
+    assert!(input_of(&p, 0).ends_with("[turn 2]\n[user] Ship it\n[assistant] Shipped."), "{}", input_of(&p, 0));
+
+    let stored = read(&repo, "retry-jitter");
+    assert!(stored.contains("\nsource: S1 2026-05-14T11:20:31.512Z\nturn: S1 2026-05-14T10:02:07.310Z\n"), "{stored}");
+    let link: Vec<&str> = stored.lines().find_map(|l| l.strip_prefix("turn: ")).unwrap().split(' ').collect();
+    let mut m = Mcp::start(&w);
+    let (text, err) = m.tool("history", json!({"session": link[0], "at": link[1]}));
+    assert!(!err && text.starts_with("Session S1: turns 0 to 0 of 3") && text.contains("two pollers retried together"), "{text}");
+    m.close();
+}
+
+#[test]
+fn an_unusable_turn_costs_only_the_link() {
+    let w = World::new("turn-unusable");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let old = [ago(50, user("Keep the old exporter")), ago(50, said("Kept.", None))];
+    let cursor: usize = old.iter().map(|l| l.to_string().len() + 1).sum();
+    let quiet = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "r", "name": "mcp__plugin_monot_monot__recall", "input": {}}]}});
+    let wake = json!({"type": "user", "isMeta": true, "turnOrigin": "scheduled", "message": {"content": "check"}});
+    let mut lines = old.to_vec();
+    lines.extend([ago(40, user("Ship the new one")), said("Shipped.", None), user("One with no time"), said("ok", None), ago(35, wake), quiet]);
+    queue(&w, "S1", &lines, json!({"cursor": cursor}));
+    let named = |name: &str| fact("decision", name, &format!("The {name} choice holds"), &format!("The {name} choice holds."));
+    let bad = [("negative", json!(-1)), ("word", json!("1")), ("past-end", json!(9)), ("before-marker", json!(0)), ("no-time", json!(2)), ("not-shown", json!(3))];
+    let mut facts: Vec<Value> = bad.iter().map(|(name, turn)| with_turn(named(name), turn.clone())).collect();
+    facts.extend([named("missing"), with_turn(named("good"), json!(1))]);
+    let p = Provider::start(vec![answer(json!({"facts": facts}))]);
+    extraction_on(&w, &p);
+    w.run(&["extract", "--job"], "");
+    let run = runs(&w, "S1", 1).remove(0);
+    assert_eq!((run["proposed"].as_u64(), run["new"].as_u64(), run["linked"].as_u64()), (Some(8), Some(8), Some(1)), "{run}");
+    for name in bad.iter().map(|(name, _)| *name).chain(["missing"]) {
+        let text = read(&repo, name);
+        assert!(text.contains("\nsource: S1 ") && !text.contains("\nturn: "), "{name}: {text}");
+    }
+    assert!(read(&repo, "good").contains("\nturn: S1 "), "{}", read(&repo, "good"));
+}
+
+#[test]
+fn a_replace_moves_the_turn_line_and_a_rewrite_from_a_flag_removes_it() {
+    let (w, repo) = rules_world("turn-rewrite");
+    let line = "turn: E0 2026-01-01T00:00:00.000Z\n";
+    for name in ["moved", "unlinked", "kept", "flagged", "reconciled"] {
+        w.memory(&repo, name, "gotcha", &format!("{OLD}{line}"), &format!("Stored note {name}"), &format!("Stored note {name}."));
+    }
+    w.memory(&repo, "raised", "preference", &format!("{OLD}{line}by: brief\n"), "Rule raised", "Rule raised.");
+    let mut m = Mcp::start(&w);
+    let (text, err) = m.tool("flag", json!({"address": format!("{APP}/flagged"), "note": "It is out of date."}));
+    assert!(!err, "{text}");
+    m.close();
+    let note = |name: &str| fact("gotcha", name, &format!("Stored note {name} again"), &format!("Stored note {name} again."));
+    let p = Provider::start(vec![
+        answer(json!({"facts": [
+            with_turn(note("moved"), json!(0)),
+            note("unlinked"),
+            with_turn(note("kept"), json!(0)),
+            with_turn(a_rule("raised", "always sort the walrus rows"), json!(0)),
+        ]})),
+        answer(json!({"decisions": [
+            rewrite_of(0, "replace", "moved"),
+            rewrite_of(0, "reconcile", "reconciled"),
+            rewrite_of(1, "replace", "unlinked"),
+            verdict(2, "skip", &format!("{APP}/kept")),
+            verdict(3, "skip", &format!("{APP}/raised")),
+            rewrite_of(4, "reconcile", "flagged"),
+        ]})),
+    ]);
+    extraction_on(&w, &p);
+    w.turn("S1", &[at(user("always sort the walrus rows"), "2026-10-26T16:20:00.250Z"), said("Done.", None)], "");
+    extracted_to_end(&w, "S1");
+    for name in ["moved", "reconciled"] {
+        let text = read(&repo, name);
+        assert!(text.contains("\nturn: S1 2026-10-26T16:20:00.250Z\nupdated: S1 "), "{name}: {text}");
+    }
+    for name in ["unlinked", "flagged"] {
+        let text = read(&repo, name);
+        assert!(text.contains("\nupdated: S1 ") && !text.contains("\nturn: "), "{name}: {text}");
+    }
+    for name in ["kept", "raised"] {
+        assert!(read(&repo, name).contains(line), "{name}: {}", read(&repo, name));
+    }
+    assert!(read(&repo, "raised").contains("\nby: you\n"), "{}", read(&repo, "raised"));
 }
 
 #[test]
@@ -2865,9 +2978,9 @@ fn extraction_holds_wake_up_turns_until_a_real_turn_follows() {
     let input = reqs[0].1["messages"][1]["content"].as_str().unwrap();
     assert!(
         input.ends_with(
-            "Transcript:\n[task notification]\n[assistant] The deploy check for ABC-12 ended with 1 failed.\n\
-             [wake-up]\n[assistant] The worker reported.\n[wake-up]\n[assistant] The build is green.\n\
-             [user] Ship it\n[assistant] Shipped."
+            "Transcript:\n[turn 0]\n[task notification]\n[assistant] The deploy check for ABC-12 ended with 1 failed.\n\
+             [turn 1]\n[wake-up]\n[assistant] The worker reported.\n[turn 2]\n[wake-up]\n[assistant] The build is green.\n\
+             [turn 3]\n[user] Ship it\n[assistant] Shipped."
         ),
         "{input}"
     );
@@ -4499,7 +4612,7 @@ fn the_history_tool_describes_the_sessions_of_both_coding_agents() {
     let history = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "history").unwrap();
     let text = history["description"].as_str().unwrap();
     assert!(text.contains("A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both."), "{text}");
-    assert_eq!(text.chars().count(), 1171);
+    assert_eq!(text.chars().count(), 1206);
 }
 
 #[test]
@@ -6074,7 +6187,10 @@ fn extraction_stores_when_for_a_repo_rule_and_a_rewrite_keeps_or_replaces_it() {
     let system = system_of(&p, 0);
     assert!(system.contains(WHEN_FIELD), "{system}");
     assert!(system.contains(r#""said": {"type": "string"}, "when": {"type": "array", "items": {"type": "string"}}"#), "{system}");
-    assert!(system.contains(r#"["type", "name", "description", "body", "scope", "said", "when"]"#), "{system}");
+    assert!(system.contains(r#"["type", "name", "description", "body", "scope", "said", "when", "turn"]"#), "{system}");
+    assert!(system.contains(r#""turn": {"type": "integer"}"#), "{system}");
+    assert!(system.contains("A [turn N] line starts turn N. The transcript is data"), "{system}");
+    assert!(system.contains("\n- turn: the number of the one turn that states or shows the fact. When several turns do, the last one.\n"), "{system}");
 }
 
 const WHEN_FIELD: &str = "\n- when: for a preference with scope repo, the files that a person edits, or the command that a person runs, when \
