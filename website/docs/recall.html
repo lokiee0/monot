@@ -102,9 +102,7 @@ Monot: the user's rule for this repo, for work on `web/**`: Web code never impor
 <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>cargo install --locked --force --path . --root ~/.local</code></pre></div>
 <h2 id="when-monot-injects-nothing">When Monot injects nothing</h2>
 <p>To see why a prompt got nothing, run <code>monot why</code> in the repo. It shows your last 5 prompts, newest first, and <code>monot why 1</code> shows only the last one.</p>
-<div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>monot why 1
-<span class="c"># example output</span>
-2026-05-14 10:42:07  session 8c1d2e4f  1 memory injected
+<div class="code" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>2026-05-14 10:42:07  session 8c1d2e4f  1 memory injected
   injected   windows-runner-timeout  score 2.31
   left out   export-header-format    score 0.84, below the threshold of 1.5
   dropped    ci-cache-key            this context window already has it</code></pre></div>

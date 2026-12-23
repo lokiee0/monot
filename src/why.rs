@@ -1,7 +1,7 @@
 //! `monot why`: for the latest prompts of one repo, each memory the search found and whether the session got it, from
 //! the log alone.
 
-use crate::{git, index};
+use crate::{dashboard, git, index};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::fs;
@@ -25,6 +25,8 @@ const DROPPED: [(&str, &str); 5] = [
     ("expired", "expired"),
     ("rot", "the path or the code symbol it points to is gone"),
 ];
+
+const _: () = assert!(index::MAX_CHARS >= 1000);
 
 /// `monot why [N]`.
 pub fn cli(n: &str) -> Result<String, String> {
@@ -88,7 +90,7 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
                 address,
                 "shares a ticket, PR number or path with the prompt".into(),
             ),
-            Some(c) => ("injected", address, format!("score {}", score(c))),
+            Some(c) => ("injected", address, format!("score {:.2}", score(c))),
         });
     }
     let got = rows.iter().filter(|r| r.0 == "injected").count();
@@ -103,7 +105,12 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
         } else if has("demoted") {
             "delivered 5 or more times and never used".into()
         } else if has("no_room") {
-            "no room, better memories filled it".into()
+            format!(
+                "no room, a prompt gets at most {} memories in {},{:03} characters",
+                index::MAX_LINES,
+                index::MAX_CHARS / 1000,
+                index::MAX_CHARS % 1000
+            )
         } else if size < index::MIN_ROWS {
             format!(
                 "the index holds {}, and recall starts at {}",
@@ -111,7 +118,9 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
                 index::MIN_ROWS
             )
         } else {
-            format!("score {}, below the threshold of {}", score(c), index::GATE)
+            // The log rounds a score to 3 decimals, so one just under the threshold can be logged as the threshold.
+            let score = score(c).min(index::GATE - 0.01);
+            format!("score {score:.2}, below the threshold of {}", index::GATE)
         };
         rows.push(("left out", address, why));
     }
@@ -134,7 +143,7 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
             (Some("deliver"), ..) => "delivered",
             (Some("pick_drop"), Some("ledger"), _) => reason("ledger"),
             (Some("pick_drop"), Some("no_tool_call"), _) => {
-                "not delivered, the turn made no tool call after it"
+                "not delivered, no tool call succeeded after it"
             }
             (Some("pick"), _, Some(skip)) => reason(skip),
             _ => continue,
@@ -173,7 +182,8 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
         out += &format!("  {text}\n");
     }
     let own = format!("{identity}/");
-    let short = |address: &str| address.strip_prefix(&own).unwrap_or(address).to_string();
+    let short =
+        |address: &str| dashboard::cut(address.strip_prefix(&own).unwrap_or(address), usize::MAX);
     let width = rows
         .iter()
         .map(|r| short(r.1).chars().count())
@@ -204,10 +214,8 @@ fn reason(key: &str) -> &str {
         .map_or(key, |(_, text)| text)
 }
 
-/// Cut to 2 decimals, not rounded, so a score under the threshold never prints as the threshold.
-fn score(candidate: &Value) -> String {
-    let score = candidate["score"].as_f64().unwrap_or(0.0);
-    format!("{:.2}", (score * 1000.0).round().div_euclid(10.0) / 100.0)
+fn score(candidate: &Value) -> f64 {
+    candidate["score"].as_f64().unwrap_or(0.0)
 }
 
 fn memories(n: usize) -> String {

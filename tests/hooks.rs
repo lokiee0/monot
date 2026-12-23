@@ -1224,7 +1224,7 @@ fn why_says_for_each_memory_of_a_prompt_whether_claude_got_it() {
     assert_eq!(got.matches("injected export-").count(), 3, "{out}");
     assert!(got.contains(" score "), "{out}");
     for row in [
-        "no room, better memories filled it",
+        "no room, a prompt gets at most 3 memories in 1,040 characters",
         "dropped own-note this session wrote it",
         "dropped release-steps expired",
         "dropped old-pointer the path or the code symbol it points to is gone",
@@ -1327,9 +1327,9 @@ fn why_prints_every_row_from_the_log_alone() {
     let all = recall(1778736605000, "p9", json!({
         "injected": [app("handoffs/feat--x"), app("by-ticket"), "global/short-docs"],
         "via": {app("by-ticket"): "identifier", "global/short-docs": "score"}, "index_size": 40,
-        "candidates": [candidate(app("by-ticket"), 0.2), candidate("global/short-docs".into(), 1.5),
+        "candidates": [candidate(app("by-ticket"), 0.2), candidate("global/short-docs".into(), 1.506),
                        candidate(app("echoed"), 3.0), candidate(app("demoted"), 2.0), candidate(app("crowded"), 1.9),
-                       candidate(app("close"), 1.497)],
+                       candidate(app("close"), 1.5)],
         "dropped_addresses": {"echo": [app("echoed")], "demoted": [app("demoted")], "no_room": [app("crowded")],
                               "own": [app("mine")], "flagged": [app("wrong")], "rot": [app("rotten")]}}));
     write(&[
@@ -1348,7 +1348,7 @@ fn why_prints_every_row_from_the_log_alone() {
             other["session"] = json!("T");
             other
         },
-        recall(1778736604000, "p8", json!({"index_size": 7, "candidates": [candidate(app("by-ticket"), 4.0)], "dropped_addresses": {}})),
+        recall(1778736604000, "p8", json!({"index_size": 7, "candidates": [candidate(app("by-ticket"), 4.0), candidate(app("two\nlines\u{1b}[2J"), 1.0)], "dropped_addresses": {}})),
         recall(1778736603000, "p7", json!({"index_size": 40, "candidates": [], "dropped_addresses": {}})),
         recall(1778736602000, "p6", json!({})),
         recall(1778736601000, "p5", json!({"skip": "empty-args"})),
@@ -1359,22 +1359,23 @@ fn why_prints_every_row_from_the_log_alone() {
 2026-05-14 11:00:05 session 8c1d2e4f 2 memories injected
 handoff handoffs/feat--x a pushed handoff record
 injected by-ticket shares a ticket, PR number or path with the prompt
-injected global/short-docs score 1.50
+injected global/short-docs score 1.51
 left out echoed the prompt already names its path
 left out demoted delivered 5 or more times and never used
-left out crowded no room, better memories filled it
+left out crowded no room, a prompt gets at most 3 memories in 1,040 characters
 left out close score 1.49, below the threshold of 1.5
 dropped mine this session wrote it
 dropped wrong flagged as wrong
 dropped rotten the path or the code symbol it points to is gone
 pick a this context window already has it
-pick b not delivered, the turn made no tool call after it
+pick b not delivered, no tool call succeeded after it
 pick c this session wrote it
 pick d the prompt already names its path
 pick e unpublished
 
 2026-05-14 11:00:04 session 8c1d2e4f no memory injected
 left out by-ticket the index holds 7 memories, and recall starts at 10
+left out two lines [2J the index holds 7 memories, and recall starts at 10
 
 2026-05-14 11:00:03 session 8c1d2e4f no memory injected
 no memory matches the words of the prompt
