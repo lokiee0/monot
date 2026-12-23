@@ -407,7 +407,7 @@ fn claim(running: &Path, sid: &str) -> crate::Result<bool> {
 }
 
 /// Codex hook input has no `prompt_id`; its `turn_id` names the prompt's turn.
-fn prompt_id(input: &Value) -> Option<&str> {
+pub(crate) fn prompt_id(input: &Value) -> Option<&str> {
     let key = if crate::codex() {
         "turn_id"
     } else {
