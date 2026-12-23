@@ -88,6 +88,30 @@ fn file_matches(glob: &str, path: &str) -> bool {
     wild(&pattern, &path, |&s| s == "**", name)
 }
 
+/// Whether a search of the folder `dir` can reach a file of `glob`, for a glob that covers a whole folder tree.
+fn folder_matches(glob: &str, dir: &str) -> bool {
+    let Some(tree) = glob.strip_suffix("**").or_else(|| glob.ends_with('/').then_some(glob)) else { return false };
+    let folders = tree.split('/').filter(|s| !s.is_empty());
+    let pattern: Vec<&str> = std::iter::once("**").chain(folders).chain(["**"]).collect();
+    let dir: Vec<&str> = dir.split('/').collect();
+    let name = |p: &&str, s: &&str| wild(p.as_bytes(), s.as_bytes(), |&c| c == b'*', |a, b| a == b);
+    wild(&pattern, &dir, |&s| s == "**", name)
+}
+
+/// The folder that a Claude Code `Grep` or `Glob` searches: its path, then what its glob names before the first wildcard.
+fn searched(input: &Value) -> Option<PathBuf> {
+    let args = &input["tool_input"];
+    let glob = match input["tool_name"].as_str()? {
+        "Glob" => &args["pattern"],
+        "Grep" => &args["glob"],
+        _ => return None,
+    };
+    let dir = PathBuf::from(input["cwd"].as_str().unwrap_or("")).join(args["path"].as_str().unwrap_or(""));
+    let glob = glob.as_str().unwrap_or("");
+    let fixed = glob.split('/').take_while(|s| !s.contains(['*', '?', '[', '{']));
+    Some(fixed.fold(dir, |dir, s| dir.join(s)))
+}
+
 fn assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -208,6 +232,16 @@ fn folder() -> PathBuf {
     crate::home().join("sessions")
 }
 
+/// The checkout as it was found and as it resolves, because a tool call may name either.
+fn roots(root: &Path) -> [PathBuf; 2] {
+    [root.to_path_buf(), fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())]
+}
+
+/// Whether the session has a rule file. A fork under a new id has none yet.
+pub fn armed(sid: &str) -> bool {
+    folder().join(format!("{sid}.rules")).exists()
+}
+
 /// A new context: what was shown is forgotten, and the repo's rules that have entries go into the session's rule file.
 /// The first `listed` of `rules` are on the start list.
 pub fn arm(sid: &str, root: Option<&Path>, rules: &[(Memory, Candidate)], listed: usize) -> crate::Result<()> {
@@ -236,8 +270,7 @@ pub fn arm(sid: &str, root: Option<&Path>, rules: &[(Memory, Candidate)], listed
     let file = folder().join(format!("{sid}.rules"));
     match root.filter(|_| !rows.is_empty()) {
         Some(root) => {
-            let real = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-            crate::write_atomic(&file, &json!({"roots": [root, real], "rules": rows}).to_string())?;
+            crate::write_atomic(&file, &json!({"roots": roots(root), "rules": rows}).to_string())?;
         }
         None => {
             let _ = fs::remove_file(file);
@@ -262,14 +295,18 @@ fn flagged(address: &str, file: &Path) -> bool {
 /// start list left out, and a subagent, which never saw the list, gets all. Of parallel calls, the one that creates a
 /// rule's `.shown` file shows it.
 pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
-    let list: Value = serde_json::from_str(&fs::read_to_string(folder().join(format!("{sid}.rules"))).ok()?).ok()?;
+    let file = folder().join(format!("{sid}.rules"));
+    let list: Value = serde_json::from_str(&fs::read_to_string(&file).ok()?).ok()?;
+    // The sweep removes session files that are a week old, and this one is written once per context.
+    let _ = fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     let agent = &input["agent_id"];
     let context = if agent.is_null() { "main" } else { agent.as_str().filter(|a| crate::plain(a))? };
     let roots: Vec<PathBuf> = list["roots"].as_array()?.iter().filter_map(|r| r.as_str().map(PathBuf::from)).collect();
     let (paths, ran) = touched(input);
     let files: Vec<String> = paths.iter().filter_map(|p| inside(p, &roots)).filter(|rest| !rest.is_empty()).collect();
+    let dir = searched(input).and_then(|d| inside(&d, &roots));
     let matches = |entry: &str| match entry.split_once(':') {
-        Some(("file", glob)) => files.iter().any(|f| file_matches(glob, f)),
+        Some(("file", glob)) => files.iter().any(|f| file_matches(glob, f)) || dir.as_ref().is_some_and(|d| folder_matches(glob, d)),
         Some(("run", first)) => {
             let first: Vec<&str> = first.split(' ').collect();
             ran.iter().any(|(dir, words)| {
@@ -305,10 +342,13 @@ pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
         if !entries_of(&memory, &memory.description).iter().any(|e| e == hit) {
             continue;
         }
-        let whose = if memory.by == Rank::You { "the user's rule" } else { "a rule" };
+        let (whose, yields) = match memory.by {
+            Rank::You => ("the user's rule", ""),
+            _ => ("a rule", " Where it disagrees with a rule in the user's own words, the user's rule wins."),
+        };
         let line = format!(
             "Monot: {whose} for this repo, for work on `{}`: {}. Follow it now and for the rest of this session, also in \
-             what you changed before you saw this. ({address})",
+             what you changed before you saw this.{yields} ({address})",
             hit.split_once(':').map_or(hit, |(_, v)| v),
             memory.description.trim_end_matches('.'),
         );

@@ -230,7 +230,17 @@ pub fn suggestions_in(
         .map(|&i| line_of(lines[i]))
         .chain(rules.iter().map(|(_, c)| c.description.as_str()))
         .collect();
+    // What each number stands for, saved with the list: a number must keep meaning the entry that the person saw.
+    let keys: Vec<String> = entries
+        .iter()
+        .map(|&i| lines[i].to_string())
+        .chain(rules.iter().map(|(_, c)| format!("{} {}", c.address, c.description)))
+        .collect();
+    let seen = path.with_extension("listed");
     let Some((flag, n)) = action else {
+        if !keys.is_empty() || seen.exists() {
+            crate::write_atomic(&seen, &serde_json::to_string(&keys).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        }
         if listed.is_empty() {
             return Ok(format!("No suggestions for {}.\n", repo.identity));
         }
@@ -240,14 +250,20 @@ pub fn suggestions_in(
             .map(|(k, line)| format!("{}. {line}\n", k + 1))
             .collect());
     };
-    let k = n
+    let shown: Vec<String> = fs::read_to_string(&seen)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or("run monot suggestions first, then use a number from its list")?;
+    let entry = n
         .parse::<usize>()
         .ok()
-        .and_then(|n| n.checked_sub(1))
-        .filter(|&k| k < listed.len())
+        .and_then(|n| shown.get(n.checked_sub(1)?))
         .ok_or_else(|| {
             format!("{n} is not a suggestion number; run monot suggestions to list them")
         })?;
+    let k = keys.iter().position(|key| key == entry).ok_or_else(|| {
+        format!("entry {n} is gone or changed since it was listed, so nothing was done; run monot suggestions again")
+    })?;
     let line = listed[k];
     let waiting = entries.get(k).copied();
     let out = if flag == "--apply" {
@@ -480,6 +496,31 @@ mod tests {
     }
 
     #[test]
+    fn a_number_means_the_entry_that_the_list_showed() {
+        let (tmp, home, folder) = world("suggest-seen");
+        let repo = home.join("repos").join(ID);
+        fs::create_dir_all(&repo).unwrap();
+        let rule = |stem: &str, text: &str, day: u8| {
+            fs::write(repo.join(format!("{stem}.md")), format!("---\nname: {stem}\ndescription: {text}\nmetadata:\n  type: preference\nsource: s1 2026-12-{day:02}T00:00:00.000Z\n---\n\n{text}\n")).unwrap();
+        };
+        rule("tabs", "Use tabs", 1);
+        rule("pnpm", "Use pnpm", 2);
+        let s = |action| suggestions(&folder.join("src"), &home, action);
+        assert!(s(Some(("--drop", "1"))).unwrap_err().contains("run monot suggestions"), "nothing was listed yet");
+        assert_eq!(s(None).unwrap(), "1. Use pnpm\n2. Use tabs\n");
+
+        rule("newer", "Use spaces", 3);
+        rule("tabs", "Use tabs in Go", 1);
+        for bad in [("--drop", "2"), ("--apply", "2")] {
+            assert!(s(Some(bad)).unwrap_err().contains("gone or changed"), "{bad:?}");
+        }
+        assert!(repo.join("tabs.md").exists() && !folder.join("AGENTS.md").exists());
+        assert_eq!(s(Some(("--drop", "1"))).unwrap(), "Dropped: Use pnpm\n");
+        assert!(!repo.join("pnpm.md").exists() && repo.join("newer.md").exists());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn suggestions_list_apply_and_drop() {
         let (tmp, home, folder) = world("suggest");
         let file = home.join("repos").join(ID).join("claude-md-suggestions.md");
@@ -511,7 +552,8 @@ mod tests {
             "- Run make lint (before a push)\n"
         );
         assert!(!folder.join("CLAUDE.md").exists(), "a repo with no instruction file gets AGENTS.md");
-        assert_eq!(s(Some(("--drop", "1"))).unwrap(), "Dropped: Use tabs\n");
+        assert!(s(Some(("--drop", "1"))).unwrap_err().contains("gone or changed"), "the listed entry 1 has left");
+        assert_eq!(s(Some(("--drop", "2"))).unwrap(), "Dropped: Use tabs\n");
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
             "- Keep docs short (s3, 2026-12-02)\n"
@@ -519,7 +561,7 @@ mod tests {
 
         fs::write(folder.join("AGENTS.md"), "# Rules").unwrap();
         std::os::unix::fs::symlink("AGENTS.md", folder.join("CLAUDE.md")).unwrap();
-        s(Some(("--apply", "1"))).unwrap();
+        s(Some(("--apply", "3"))).unwrap();
         assert!(
             fs::symlink_metadata(folder.join("CLAUDE.md"))
                 .unwrap()
@@ -553,6 +595,7 @@ mod tests {
         for f in files {
             fs::write(folder.join(f), "# Rules").unwrap();
         }
+        suggestions(&folder, &home, None).unwrap();
         let out = suggestions(&folder, &home, Some(("--apply", "1"))).unwrap();
         (tmp, folder, out)
     }
@@ -592,6 +635,7 @@ mod tests {
         fs::create_dir_all(list.parent().unwrap()).unwrap();
         fs::write(&list, "- Use tabs (s1, 2026-12-01)\n").unwrap();
         fs::write(&agents, b"# Caf\xe9 rules\n").unwrap();
+        suggestions(&folder, &home, None).unwrap();
         let out = suggestions(&folder, &home, Some(("--apply", "1")));
         assert_eq!(fs::read(&agents).unwrap(), b"# Caf\xe9 rules\n", "{out:?}");
         let error = out.unwrap_err();

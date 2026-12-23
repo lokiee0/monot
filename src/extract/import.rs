@@ -548,7 +548,7 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
             screen,
             usage,
             detail: line,
-            waiting: false,
+            waiting: None,
         })?;
         keep(read)?;
         let saved = line["new"].as_u64().unwrap_or(0) + line["replaced"].as_u64().unwrap_or(0) + line["reconciled"].as_u64().unwrap_or(0);

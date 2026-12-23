@@ -760,6 +760,31 @@ fn carry_hand_off_from_a_detached_worktree_to_a_new_branch_forks_the_waiting_tur
 }
 
 #[test]
+fn carry_a_fork_into_another_checkout_still_gets_its_parents_left_out_rules() {
+    let w = World::new("carry-rules");
+    let repo = w.monot().join("repos").join(APP);
+    fs::create_dir_all(&repo).unwrap();
+    let rule = |name: &str, month: u32, day: u32, when: &str, description: &str| {
+        let text = format!("---\nname: {name}\ndescription: {description}\nmetadata:\n  type: preference\nsource: s 2026-{month:02}-{day:02}T00:00:00.000Z\nby: you\n{when}---\n\n{description}\n");
+        fs::write(repo.join(format!("{name}.md")), text).unwrap();
+    };
+    for i in 0..80 {
+        rule(&format!("filler-{i:02}"), 5, 1 + i % 28, "", &format!("Habit filler {i:02} for this repo, written out in full so that the list grows past the hook cap"));
+    }
+    rule("web-rule", 1, 1, "when: file:web/**\n", "Old web rule");
+    let a = Sess::new(&w, A, &w.folder, json!({}));
+    w.start(&a, "startup");
+    w.run(&["habits", "--codex"], &w.input(&a.sid, &a.path, &a.cwd, json!({"source": "startup"})).to_string());
+    let wt = w.root.join("wt");
+    w.checkout(&wt, None);
+    let b = Sess::new(&w, B, &wt, json!({"forked_from_id": A}));
+    w.run(&["habits", "--codex"], &w.input(&b.sid, &b.path, &b.cwd, json!({"source": "fork"})).to_string());
+    let call = json!({"hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": "Bash", "tool_input": {"command": "cat ../web/a.js"}});
+    let out = w.run(&["deliver", "--codex"], &w.input(&b.sid, &b.path, &b.cwd, call).to_string());
+    assert!(out.contains(&format!("({APP}/web-rule)")), "{out}");
+}
+
+#[test]
 fn carry_hand_off_to_a_worktree_on_the_same_branch_goes_on_with_the_old_sessions_record() {
     let w = World::new("carry-back");
     let mut a = Sess::new(&w, A, &w.folder, json!({}));

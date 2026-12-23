@@ -238,7 +238,7 @@ A preference of one repo, stored as a memory. A person states it once, extractio
 _Avoid_: standing suggestion, `claude_md_rules` (the field that versions before 0.32.0 asked for)
 
 **Rank**:
-Who said a rule, from the `by` line of its file: `by: you` when the person's own words state it, `by: brief` when they do not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule; a flag's rewrite keeps the rank. No global memory and no other type has the line.
+Who said a rule, from the `by` line of its file: `by: you` when a preference or decision quotes the person's own typed words and the quote shares a word of four letters or more with it, `by: brief` when not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule, and none of its words enter a rewrite by a higher one; a flag's rewrite keeps the rank. No global memory and no other type has the line.
 _Avoid_: priority, level (that is the recall level), trust
 
 **When line**:
@@ -304,7 +304,7 @@ A failed extraction run that is the session's own fault: too long for the model,
 _Avoid_: error, retry
 
 **Suggestion**:
-A numbered line of `monot suggestions`: a rule of the repo, or a line that a version before 0.32.0 kept in `claude-md-suggestions.md` and that still waits. Applying appends it to the file that each coding agent with Monot reads at the folder root: for Claude Code that is CLAUDE.md, or AGENTS.md, created when it is missing, when the folder has neither CLAUDE.md nor .claude/CLAUDE.md. After an extraction run, Monot turns up to 25 waiting lines into rules of unknown rank and keeps their text under `replaced/`.
+A numbered line of `monot suggestions`: a rule of the repo, or a line that a version before 0.32.0 kept in `claude-md-suggestions.md` and that still waits. Applying appends it to the file that each coding agent with Monot reads at the folder root: for Claude Code that is CLAUDE.md, or AGENTS.md, created when it is missing, when the folder has none of CLAUDE.md, .claude/CLAUDE.md and CLAUDE.local.md. A number means the entry of the last printed list, and an entry that has changed since is neither applied nor dropped. After an extraction run, Monot turns up to 25 waiting lines into rules of unknown rank and keeps their text under `replaced/`.
 _Avoid_: tip, recommendation
 
 **Own tool call**:

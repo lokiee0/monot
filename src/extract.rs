@@ -412,9 +412,12 @@ pub fn work() -> crate::Result<()> {
             fresh.strikes = e.strikes;
             fresh.failed = e.failed;
         })?;
-        if stored {
+        // Read again: the person may have turned extraction off during the run.
+        if stored && let Ok(now) = Settings::load(&crate::home())
+            && now.extract
+        {
             one_run.lock()?;
-            if let Err(err) = store_waiting(&e, &settings, scanner.get_or_init(scan::Scanner::new)) {
+            if let Err(err) = store_waiting(&e, &now, scanner.get_or_init(scan::Scanner::new)) {
                 crate::log(json!({"event": "waiting_rules", "repo": e.identity, "error": err.to_string()}));
             }
             one_run.unlock()?;
@@ -692,7 +695,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     let last = if e.codex() { codex::last_time(&data) } else { turn::last_time(&data) };
     let ended = last.map_or(now, |ms| ms as u128);
     detail["proposed"] = json!(proposed.len());
-    store(Run { sid, e, s, scanner, ix, scopes, ended, facts, given, flagged, screen, usage, detail, waiting: false })
+    store(Run { sid, e, s, scanner, ix, scopes, ended, facts, given, flagged, screen, usage, detail, waiting: None })
 }
 
 /// The facts of a run and all that the dedupe call and the writes need.
@@ -711,8 +714,8 @@ struct Run<'a> {
     screen: Screen,
     usage: Usage,
     detail: Value,
-    /// The facts are the lines of an earlier version's suggestions file.
-    waiting: bool,
+    /// For facts that are lines of an earlier version's suggestions file: that file, and each fact's line.
+    waiting: Option<(PathBuf, Vec<String>)>,
 }
 
 /// What the proposed facts lost before the writes.
@@ -806,10 +809,13 @@ fn store(run: Run) -> Result<Value, Fail> {
     };
     // A state expires 14 days after this run, or after the session that an imported one comes from.
     let since = |f: Option<&Fact>| f.and_then(|f| f.from.as_ref()).map_or(secs, |(_, ms)| (ms / 1000) as u64);
-    let older = |f: Option<&Fact>, c: &Candidate| {
+    let changed_after = |c: &Candidate, ms: i64| {
         let stamped = changed_at(c, false).and_then(|t| record::parse_iso(&t)).map_or(0, |secs| secs as i64 * 1000);
-        f.and_then(|f| f.from.as_ref()).is_some_and(|(_, ms)| stamped.max(c.mtime / 1_000_000) > *ms)
+        stamped.max(c.mtime / 1_000_000) > ms
     };
+    // Batches of waiting lines go newest first, so a later batch's line of the same day is the older one.
+    let same_day = i64::from(waiting.is_some());
+    let older = |f: Option<&Fact>, c: &Candidate| f.and_then(|f| f.from.as_ref()).is_some_and(|(_, ms)| changed_after(c, ms - same_day));
     // An imported fact's old session was not active today, so it is no `session` that the daily stats count.
     let origin = |f: Option<&Fact>| match f.and_then(|f| f.from.as_ref()) {
         Some((old, _)) => ("from", json!(old)),
@@ -819,13 +825,13 @@ fn store(run: Run) -> Result<Value, Fail> {
     let compared = found.iter().any(|c| !c.is_empty())
         || !(facts.is_empty() || given.is_empty() && rules.is_empty())
         || !flagged.is_empty()
-        || waiting && !facts.is_empty();
-    let decided = if compared {
-        let text = if imported { import::merge_system(has_rule, waiting) } else { merge_system(!flagged.is_empty(), has_rule) };
+        || waiting.is_some() && !facts.is_empty();
+    let mut decided = if compared {
+        let text = if imported { import::merge_system(has_rule, waiting.is_some()) } else { merge_system(!flagged.is_empty(), has_rule) };
         ask(
             s,
             &system(&text),
-            &merge_input(&e.identity, &record::iso((ended / 1000) as u64), &facts, &found, &given, &rules, &flagged),
+            &merge_input(&e.identity, &record::iso((ended / 1000) as u64), &facts, &found, &given, &rules, &flagged, scanner),
             ("decisions", MERGE_SCHEMA),
             &mut usage,
             decisions,
@@ -834,6 +840,12 @@ fn store(run: Run) -> Result<Value, Fail> {
         vec![]
     };
 
+    // A waiting line that left the file during the call was dropped by the person, so it becomes no rule.
+    let gone: HashSet<usize> = waiting.as_ref().map_or_else(HashSet::new, |(list, lines)| {
+        let left = fs::read_to_string(list).unwrap_or_default();
+        (0..lines.len()).filter(|&i| !left.lines().any(|l| l == lines[i])).collect()
+    });
+    decided.retain(|d| !gone.contains(&d.fact));
     let stored = |address: &str| fs::read_to_string(path_of(address)).ok().map(|text| index::parse(&text));
     let outranks = |f: &Fact, address: &str| {
         address.starts_with(&own) && stored(address).is_some_and(|m| m.kind == "preference" && m.by > f.rank)
@@ -841,9 +853,10 @@ fn store(run: Run) -> Result<Value, Fail> {
     // A rule that the person typed and the store already holds is theirs from now on, before any rewrite is weighed.
     for d in decided.iter().filter(|d| d.action == "skip" && d.address.starts_with(&own)) {
         let Some(f) = facts.get(d.fact).filter(|f| new_rule(f) && f.rank == Rank::You) else { continue };
-        // A rule that changed during the call, or after an imported fact's session, is not what the person said.
+        // A rule that changed during the call, or after the fact's last turn, is not what the person said.
         let unmoved = before.get_mut(d.address.as_str()).filter(|seen| **seen == stat(&d.address));
-        let stale = rules.iter().any(|c| c.address == d.address && older(Some(f), c));
+        let turn = f.from.as_ref().map_or(ended as i64, |(_, ms)| *ms);
+        let stale = rules.iter().any(|c| c.address == d.address && changed_after(c, turn));
         let Some(seen) = unmoved.filter(|_| !stale) else { continue };
         let Some(old) = stored(&d.address).filter(|m| m.kind == "preference" && m.by < Rank::You) else { continue };
         let raised = Memory { by: Rank::You, updated: stamp(Some(f)), ..old };
@@ -888,7 +901,18 @@ fn store(run: Run) -> Result<Value, Fail> {
         let address = write_new(&dir, scope, &Fact { description, body, ..f.clone() }, &stamp(Some(f)), since(Some(f)))?;
         date_file(&path_of(&address), Some(f)).map(|()| address)
     };
+    // A weaker fact's words may sit in a rewrite of a rule that it was skipped onto, so the rewriting fact's text stands.
+    let unmixed = |d: &Decision| {
+        let weaker = |f: &Fact| {
+            decided.iter().any(|w| w.action == "skip" && w.address == d.address && facts.get(w.fact).is_some_and(|w| w.rank < f.rank))
+        };
+        match facts.get(d.fact).filter(|f| weaker(f) && stored(&d.address).is_some_and(|m| m.kind == "preference")) {
+            Some(f) if d.address.starts_with(&own) => Decision { description: f.description.clone(), body: f.body.clone(), ..d.clone() },
+            _ => d.clone(),
+        }
+    };
     let rewrite = |path: &Path, kind: &str, d: &Decision, line: &mut Value| {
+        let d = &unmixed(d);
         let (description, body) = with_full_paths(kind, &d.description, &d.body, line);
         let scope = if d.address.starts_with("global/") { "global" } else { e.identity.as_str() };
         let f = facts.get(d.fact);
@@ -902,7 +926,7 @@ fn store(run: Run) -> Result<Value, Fail> {
         .filter(|d| decided.iter().any(|r| r.action == "replace" && r.address == d.address))
         .map(|d| d.address.as_str())
         .collect();
-    let written = facts.iter().zip(&found).enumerate().filter(|(_, (f, _))| f.remembered.is_none());
+    let written = facts.iter().zip(&found).enumerate().filter(|(i, (f, _))| f.remembered.is_none() && !gone.contains(i));
     for (i, (f, cands)) in written {
         let shown: Vec<Value> = cands
             .iter()
@@ -1264,7 +1288,7 @@ fn rank_of(f: &Fact, own: &[Vec<String>]) -> Rank {
         let fact = words(&format!("{} {} {}", f.name, f.description, f.body));
         said.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 4 && fact.contains(w))
     };
-    if !f.demoted && found_in(&said, own) && (said.len() >= SAID_WORDS || names_the_fact()) {
+    if matches!(f.kind.as_str(), "preference" | "decision") && !f.demoted && found_in(&said, own) && names_the_fact() {
         Rank::You
     } else {
         Rank::Brief
@@ -1303,6 +1327,7 @@ fn session_date(transcript: &str) -> String {
 /// The dedupe call's input: when the run's last new turn ended, each candidate and each memory the session received
 /// once with its last change and indexed text, then each fact with its look-alikes. A built-in file goes in whole too:
 /// a repeat is often past its start.
+#[allow(clippy::too_many_arguments)]
 fn merge_input(
     identity: &str,
     ended: &str,
@@ -1311,6 +1336,7 @@ fn merge_input(
     given: &[Candidate],
     rules: &[Candidate],
     flagged: &[(Candidate, String)],
+    scanner: &scan::Scanner,
 ) -> String {
     let mut seen = HashSet::new();
     let imported = facts.iter().any(|f| f.from.is_some());
@@ -1323,7 +1349,8 @@ fn merge_input(
         .filter(|c| seen.insert(c.address.as_str()))
         .map(|c| {
             let time = changed_at(c, imported).map_or(String::new(), |t| format!(" {t}"));
-            format!("{} [{}]{time}\n{}\n{}", c.address, c.kind, c.description, c.body)
+            // A memory can be edited on disk after its scan.
+            scanner.redact(&format!("{} [{}]{time}\n{}\n{}", c.address, c.kind, c.description, c.body)).0
         })
         .collect();
     let new: Vec<String> = facts
@@ -1466,7 +1493,8 @@ fn replace(
             updated: stamp.into(),
             expires: expiry(kind, since),
             body: d.body.clone(),
-            by: f.map_or(old.by, |f| f.rank),
+            // A flag and a fact of another type say nothing about who stated the rule.
+            by: f.filter(|f| matches!(f.kind.as_str(), "preference" | "decision")).map_or(old.by, |f| f.rank),
             when: f
                 .filter(|f| d.action == "replace" && f.kind == "preference" && !f.when.is_empty())
                 .map_or(old.when, |f| f.when.clone()),
@@ -1501,14 +1529,14 @@ fn store_waiting(e: &Entry, s: &Settings, scanner: &scan::Scanner) -> crate::Res
     }
 
     let mut screen = Screen::default();
-    let facts: Vec<Fact> = lines
+    let (sources, facts): (Vec<String>, Vec<Fact>) = lines
         .iter()
-        .filter_map(|&(_, (rule, sid, ms))| {
+        .filter_map(|&(line, (rule, sid, ms))| {
             let proposed = json!({"type": "preference", "name": rule, "description": rule, "body": rule});
             let f = screen.fact(&proposed, &[], scanner)?;
-            Some(Fact { rank: Rank::Unknown, from: Some((sid.into(), ms)), ..f })
+            Some((line.to_string(), Fact { rank: Rank::Unknown, from: Some((sid.into(), ms)), ..f }))
         })
-        .collect();
+        .unzip();
     screen.normalized = 0;
     let mut detail = json!({"event": "waiting_rules", "repo": e.identity, "lines": lines.len(), "model": s.model});
     let batch = || -> Result<Value, Fail> {
@@ -1527,7 +1555,7 @@ fn store_waiting(e: &Entry, s: &Settings, scanner: &scan::Scanner) -> crate::Res
             screen,
             usage: Usage::default(),
             detail: detail.clone(),
-            waiting: true,
+            waiting: Some((list.clone(), sources)),
         })?;
         let taken: Vec<&str> = lines.iter().map(|(l, _)| *l).collect();
         let copy = dir.join("replaced").join(crate::mcp::copy_name("claude-md-suggestions", crate::now_secs()));
@@ -1544,7 +1572,12 @@ fn store_waiting(e: &Entry, s: &Settings, scanner: &scan::Scanner) -> crate::Res
             let _ = fs::remove_file(&failures);
             crate::log(done);
         }
-        Err(Fail::Strike(why) | Fail::Stop(why)) => {
+        // A provider that is down or out of budget says nothing about these lines, so it uses up no try.
+        Err(Fail::Stop(why)) => {
+            detail["failed_try"] = json!(why);
+            crate::log(detail);
+        }
+        Err(Fail::Strike(why)) => {
             crate::write_atomic(&failures, &(tries + 1).to_string())?;
             detail["failed_try"] = json!(why);
             detail["tries"] = json!(tries + 1);

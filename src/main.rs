@@ -429,7 +429,10 @@ const HABIT_LIST_MAX_CHARS: usize = 9_900;
 fn habits() -> Result<()> {
     let input = read_input()?;
     let sid = session_id(&input)?;
-    if !matches!(input["source"].as_str().unwrap_or("startup"), "startup" | "clear" | "compact") {
+    let source = input["source"].as_str().unwrap_or("startup");
+    // A resumed conversation already holds its list. A fork of it has a new id, and needs its rule file only.
+    let starts = matches!(source, "startup" | "clear" | "compact");
+    if !starts && (!matches!(source, "resume" | "fork") || rules::armed(&sid)) {
         return Ok(());
     }
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
@@ -484,12 +487,15 @@ fn habits() -> Result<()> {
             shown += 1;
         }
     }
+    let (seen, left_out) = ranks.split_at(shown.saturating_sub(global));
+    if !starts {
+        return rules::arm(&sid, folder, &rules, seen.len());
+    }
     let text = text_of(shown);
     let count = |ranks: &[index::Rank]| {
         let of = |rank| ranks.iter().filter(|r| **r == rank).count();
         json!({"you": of(index::Rank::You), "unknown": of(index::Rank::Unknown), "brief": of(index::Rank::Brief)})
     };
-    let (seen, left_out) = ranks.split_at(shown.saturating_sub(global));
     log(json!({"event": "habits", "session": sid, "lines": shown, "global": shown.min(global), "repo": seen.len(),
                "rules": count(seen), "rules_left_out": count(left_out),
                "chars": text.chars().count(), "left_out": lines.len() - shown}));
@@ -596,8 +602,6 @@ fn fork_copy(input: &Value, sid: &str, s: &mut Value) {
     if old["branch"] == s["branch"] {
         s["turns"] = old["turns"].clone();
     }
-    // Absent when the parent has no rule that names a file or a command.
-    let _ = fs::copy(home().join("sessions").join(format!("{parent}.rules")), home().join("sessions").join(format!("{sid}.rules")));
 }
 
 /// The hot cache: up to 3 memories of the session's scopes that the used signal said yes to in the most sessions,

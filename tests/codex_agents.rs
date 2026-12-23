@@ -545,6 +545,7 @@ fn apply(
         "- Run the linter. (s1, 2026-12-01)\n",
     )
     .unwrap();
+    w.command(&["suggestions"]).output().unwrap();
     let out = w
         .command(&["suggestions", "--apply", "1"])
         .output()
@@ -670,6 +671,7 @@ fn apply_never_replaces_an_agents_md_that_it_cannot_read() {
         "- Run the linter. (s1, 2026-12-01)\n",
     )
     .unwrap();
+    w.command(&["suggestions"]).output().unwrap();
     let out = w
         .command(&["suggestions", "--apply", "1"])
         .output()
@@ -741,7 +743,7 @@ fn codex_gets_a_left_out_rule_from_a_shell_command_and_from_a_patch() {
     assert!(!w.home.join(".monot/sessions").join(format!("{D}.rules")).exists());
     let meta = fs::read_to_string(&fork.path).unwrap();
     fs::write(&fork.path, meta.replace("\"source\":\"cli\"", &format!("\"forked_from_id\":\"{C}\",\"source\":\"cli\""))).unwrap();
-    w.run(&["handoff", "--codex"], &fork.input(&w, json!({"hook_event_name": "SessionStart", "source": "fork"})));
+    w.run(&["habits", "--codex"], &fork.input(&w, json!({"hook_event_name": "SessionStart", "source": "fork"})));
     let extra = json!({"hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": "Bash", "tool_input": {"command": "cat ../web/a.js"}});
     assert!(text(w.run(&["deliver", "--codex"], &fork.input(&w, extra))).contains(&format!("({APP}/shell)")));
 }
@@ -768,6 +770,7 @@ fn a_home_without_claude_runs_every_hook_and_creates_nothing_there() {
         "- Run the linter. (s, 2026-12-01)\n",
     )
     .unwrap();
+    w.command(&["suggestions"]).output().unwrap();
     assert!(
         w.command(&["suggestions", "--apply", "1"])
             .output()
