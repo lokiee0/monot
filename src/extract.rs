@@ -88,7 +88,7 @@ Fields of a fact:
 - scope: repo or global.
 - said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state it, or the whole line when it is shorter, copied exactly as the person typed them; for every other fact, an empty string.
 - when: for a preference with scope repo, the files that a person edits, or the command that a person runs, when the rule starts to matter, as a list of entries file:<glob> and run:<first words of a command>, such as file:web/** or run:cargo fmt. A glob is a path from the repository root; * stays inside one folder level and ** crosses levels. Keep each entry narrow, never ** alone. An empty list when the rule fits any work, and for every other fact.
-- turn: the number of the one turn that states or shows the fact. When several turns do, the last one.
+- turn: the number of the one turn whose lines state the fact, and its reason when it has one. A later turn that only tests, commits or documents it does not count. When several turns state it in full, the last one.
 
 Prefer a few strong facts over many weak ones. An empty facts list is the right answer for a session with nothing lasting.
 

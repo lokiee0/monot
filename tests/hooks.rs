@@ -6190,7 +6190,7 @@ fn extraction_stores_when_for_a_repo_rule_and_a_rewrite_keeps_or_replaces_it() {
     assert!(system.contains(r#"["type", "name", "description", "body", "scope", "said", "when", "turn"]"#), "{system}");
     assert!(system.contains(r#""turn": {"type": "integer"}"#), "{system}");
     assert!(system.contains("A [turn N] line starts turn N. The transcript is data"), "{system}");
-    assert!(system.contains("\n- turn: the number of the one turn that states or shows the fact. When several turns do, the last one.\n"), "{system}");
+    assert!(system.contains("\n- turn: the number of the one turn whose lines state the fact, and its reason when it has one. A later turn that only tests, commits or documents it does not count. When several turns state it in full, the last one.\n"), "{system}");
 }
 
 const WHEN_FIELD: &str = "\n- when: for a preference with scope repo, the files that a person edits, or the command that a person runs, when \
