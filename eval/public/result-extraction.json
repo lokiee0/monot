@@ -9,10 +9,10 @@
     "questions": 30
   },
   "right": {
-    "numerator": 87,
+    "numerator": 88,
     "denominator": 90,
     "lowest": 29,
-    "highest": 29,
+    "highest": 30,
     "questions": 30
   },
   "kinds": {
@@ -21,7 +21,7 @@
       "denominator": 54
     },
     "subject": {
-      "numerator": 11,
+      "numerator": 12,
       "denominator": 12
     },
     "newest": {
@@ -37,24 +37,24 @@
     "numerator": 9,
     "denominator": 9
   },
-  "facts": 40.0,
-  "characters": 14317,
+  "facts": 40.7,
+  "characters": 14624,
+  "struck": 0,
   "missed": {
-    "tz-column": 2,
-    "xi-digital": 1
+    "tz-column": 2
   },
   "extraction": {
-    "tokens_in": 359460,
-    "tokens_out": 84837,
+    "tokens_in": 361450,
+    "tokens_out": 85370,
     "model": "claude-sonnet-5-5"
   },
   "answers": {
-    "tokens_in": 101214,
-    "tokens_out": 6264,
+    "tokens_in": 102639,
+    "tokens_out": 6967,
     "model": "claude-sonnet-5-5",
     "effort": "low"
   },
-  "seconds": 824,
+  "seconds": 832,
   "runs": [
     {
       "right": 29,
@@ -65,43 +65,20 @@
         "leave_out": 2
       },
       "nothing": 3,
-      "facts": 40,
-      "characters": 14309,
+      "facts": 41,
+      "characters": 14704,
+      "struck": 0,
       "missed": [
         "tz-column"
       ],
       "extraction": {
         "model": "claude-sonnet-5-5",
-        "tokens_in": 119563,
-        "tokens_out": 27260
+        "tokens_in": 121010,
+        "tokens_out": 27388
       },
       "answers": {
-        "tokens_in": 33663,
-        "tokens_out": 2088
-      }
-    },
-    {
-      "right": 29,
-      "kinds": {
-        "detail": 18,
-        "subject": 3,
-        "newest": 6,
-        "leave_out": 2
-      },
-      "nothing": 3,
-      "facts": 41,
-      "characters": 14479,
-      "missed": [
-        "xi-digital"
-      ],
-      "extraction": {
-        "model": "claude-sonnet-5-5",
-        "tokens_in": 120438,
-        "tokens_out": 29003
-      },
-      "answers": {
-        "tokens_in": 34002,
-        "tokens_out": 2088
+        "tokens_in": 34290,
+        "tokens_out": 2417
       }
     },
     {
@@ -113,18 +90,42 @@
         "leave_out": 2
       },
       "nothing": 3,
-      "facts": 39,
-      "characters": 14162,
+      "facts": 43,
+      "characters": 15105,
+      "struck": 0,
       "missed": [
         "tz-column"
       ],
       "extraction": {
         "model": "claude-sonnet-5-5",
-        "tokens_in": 119459,
-        "tokens_out": 28574
+        "tokens_in": 121195,
+        "tokens_out": 27208
       },
       "answers": {
-        "tokens_in": 33549,
+        "tokens_in": 34734,
+        "tokens_out": 2462
+      }
+    },
+    {
+      "right": 30,
+      "kinds": {
+        "detail": 18,
+        "subject": 4,
+        "newest": 6,
+        "leave_out": 2
+      },
+      "nothing": 3,
+      "facts": 38,
+      "characters": 14064,
+      "struck": 0,
+      "missed": [],
+      "extraction": {
+        "model": "claude-sonnet-5-5",
+        "tokens_in": 119245,
+        "tokens_out": 30774
+      },
+      "answers": {
+        "tokens_in": 33615,
         "tokens_out": 2088
       }
     }
