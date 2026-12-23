@@ -1,0 +1,10 @@
+[
+  {"id":"calendar-library","kind":"detail","sessions":["lanternfish-01"],"ask":"Which library formats the times of the calendar export?","answer":"date-fns-tz","wrong":["luxon","moment-timezone"]},
+  {"id":"skipped-hour","kind":"detail","sessions":["lanternfish-02"],"ask":"What does the calendar export do with a class in the hour that the clocks skip?","answer":"it moves the class one hour forward","wrong":["it leaves the class out","it moves the class one hour back"]},
+  {"id":"tablet-test","kind":"detail","sessions":["lanternfish-01"],"ask":"Why does the export test in e2e/booking.spec.ts fail in the tablet browser?","answer":"it reads the file before the download ends","wrong":["the login form times out","the tablet browser has no calendar app"]},
+  {"id":"open-spot","kind":"newest","sessions":["lanternfish-03"],"ask":"What stops two members from taking the same open spot at the same time?","answer":"a transaction in offerSpot","wrong":["a unique key on the member's email","nothing stops them yet"]},
+  {"id":"lan-77-open","kind":"detail","sessions":["lanternfish-03","lanternfish-04"],"ask":"What is still open for LAN-77?","answer":"an e2e test with two members","wrong":["the email template","the transaction"]},
+  {"id":"refund-limit","kind":"subject","sessions":["lanternfish-05"],"ask":"Above which amount does a refund need the manager role?","answer":"50 euros","wrong":["31 euros","80 euros"]},
+  {"id":"webhook-500","kind":"detail","sessions":["lanternfish-06"],"ask":"Why did the payment webhook answer 500?","answer":"one event arrived twice at once and the second insert hit the unique key","wrong":["the lookup timed out","the provider sent an unknown event type"]},
+  {"id":"webhook-retry","kind":"detail","sessions":["lanternfish-06"],"ask":"For how long does the payment provider retry an event?","answer":"3 days","wrong":["24 hours","7 days"]}
+]

@@ -322,8 +322,12 @@ The cases and handoff pairs, with their labels, used to measure precision, misse
 _Avoid_: test set, benchmark, fixtures
 
 **Public eval set**:
-The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` the way a default install behaves, with the gate, the picks and the habit list. `eval/public.py --no-picks` replays the gate alone, with no model call. `eval/public.py --codex` replays the same sessions as Codex sessions, through the hooks of the Codex plugin and with picks through `codex`. Its labels are decided from each scenario before a replay, and it does not measure extraction.
+The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` the way a default install behaves, with the gate, the picks and the habit list. `eval/public.py --no-picks` replays the gate alone, with no model call. `eval/public.py --codex` replays the same sessions as Codex sessions, through the hooks of the Codex plugin and with picks through `codex`. Its labels are decided from each scenario before a replay. The replay turns extraction off, and the question test measures it.
 _Avoid_: public benchmark, demo set, sample data
+
+**Question test**:
+The test of extraction on the public eval set, run by `eval/public_extract.py`. Extraction runs on the made-up sessions, a fixed model gets only the stored facts, and it answers questions about the sessions. A wrong answer points to a fact that extraction lost or stored wrong, or stored when it must not. `--check` tests the questions themselves.
+_Avoid_: extraction replay (that one uses real sessions), extraction benchmark, quiz
 
 **Case**:
 One real prompt in the eval set, with the repo, branch and session it came from.
