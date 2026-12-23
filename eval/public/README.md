@@ -84,6 +84,7 @@ Read the size next to the score: the facts and characters stored, as the mean pe
 To compare two extraction prompts, run the script with a binary of each. The changed prompt is worse when each of its runs scores below every run of the other one. When the ranges overlap, the test shows no difference in the score.
 
 A run is not a result when a session is not extracted to its end, or when an answer call fails twice. The first line of the output then starts with `FAILED RUN`, the exit code is 1 and `--json` writes no file.
+
 [RESULTS-extraction.md](RESULTS-extraction.md) is the table of three runs on the maintainer's machine, with a source build, and [result-extraction.json](result-extraction.json) holds the same numbers and the counts of each run. To publish, the maintainer builds the binary and commits both files:
 
 ```
