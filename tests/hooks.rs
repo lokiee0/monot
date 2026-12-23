@@ -5581,16 +5581,20 @@ fn a_waiting_line_replaces_no_newer_rule_that_only_the_rule_list_holds() {
 fn extraction_turned_off_while_the_waiting_lines_wait_their_turn_sends_none() {
     let (w, repo) = rules_world("waiting-off-late");
     waiting_file(&repo, "- Use tabs (A, 2026-02-02)\n");
-    let (settings, lock) = (w.home.join(".monot/extract.toml"), w.home.join(".monot/extract/run.lock"));
+    let home = w.home.join(".monot");
     let held = Arc::new(Mutex::new(None));
     let kept = held.clone();
     let replies = vec![answer(json!({"facts": []})), answer(json!({"decisions": []}))];
     let p = Provider::start_with(replies, move |i| {
         if i == 0 {
-            // Takes the run lock the moment the session's own run lets it go, as another program's run would.
-            let (settings, lock) = (settings.clone(), fs::File::create(&lock).unwrap());
+            // Between its two holds of the run lock, the worker saves its queue entry under this lock. Holding it keeps
+            // the worker there until the run lock is taken, as by another program's run.
+            let entries = fs::File::create(home.join("extract.toml.lock")).unwrap();
+            entries.lock().unwrap();
+            let (settings, run) = (home.join("extract.toml"), fs::File::create(home.join("extract/run.lock")).unwrap());
             *kept.lock().unwrap() = Some(std::thread::spawn(move || {
-                lock.lock().unwrap();
+                run.lock().unwrap();
+                drop(entries);
                 std::thread::sleep(Duration::from_millis(500));
                 fs::write(&settings, "extract = false\n").unwrap();
             }));
