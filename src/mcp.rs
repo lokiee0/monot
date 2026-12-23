@@ -415,10 +415,10 @@ impl Server {
         let repo = self.repo();
         let (ix, scopes) =
             index::open_for(&self.home, &self.user_home, repo.as_ref()).map_err(|e| e.to_string())?;
-        let terms = index::terms(query);
-        let k = k.unwrap_or(if terms.is_empty() { MAX_K } else { DEFAULT_K }).clamp(1, MAX_K);
+        let terms = (!query.is_empty()).then(|| index::terms(query));
+        let k = k.unwrap_or(if terms.is_none() { MAX_K } else { DEFAULT_K }).clamp(1, MAX_K);
         let (mut found, others): (Vec<_>, Vec<_>) = ix
-            .in_days(&terms, &scopes, &first, &last)
+            .in_days(terms.as_deref(), &scopes, &first, &last)
             .map_err(|e| e.to_string())?
             .into_iter()
             .partition(|c| kind.as_ref().is_none_or(|k| *k == c.kind));

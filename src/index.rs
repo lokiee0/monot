@@ -375,26 +375,26 @@ impl Index {
             .collect()
     }
 
-    /// The memories saved or last changed in the local days `from` to `to`, both included: best match first, or
-    /// newest first without terms. Each one's `date` is that local day, or both days when they differ.
-    pub fn in_days(&self, terms: &[String], scopes: &[Scope], from: &str, to: &str) -> rusqlite::Result<Vec<Candidate>> {
-        let all = terms.is_empty();
+    /// The memories saved or last changed in the local days `from` to `to`, both included: the matches of `terms`, best
+    /// first, or with None every memory, newest first. Each one's `date` is that local day, or both days when they differ.
+    pub fn in_days(&self, terms: Option<&[String]>, scopes: &[Scope], from: &str, to: &str) -> rusqlite::Result<Vec<Candidate>> {
         // FTS5 rejects an empty query, and an empty phrase matches nothing.
-        let query = if all { phrase("") } else { any_of(terms) };
+        let query = terms.filter(|t| !t.is_empty()).map_or_else(|| phrase(""), any_of);
         let sql = format!(
-            "SELECT f.id, f.address, COALESCE(q.bm25, 0.0), f.hash, f.kind, IIF(f.saved = f.changed, f.saved, f.saved || ', changed ' || f.changed),
+            "WITH q AS MATERIALIZED (SELECT rowid AS id, -bm25(ft, {WEIGHTS}) AS bm25 FROM ft WHERE ft MATCH ?6)
+             SELECT f.id, f.address, COALESCE(q.bm25, 0.0), f.hash, f.kind, IIF(f.saved = f.changed, f.saved, f.saved || ', changed ' || f.changed),
                     f.source, f.updated, f.expires, m.name, m.description, m.body, f.mtime, g.at, g.note, {NEVER_USED}
              FROM (SELECT *, date(saved_at, 'unixepoch', 'localtime') AS saved, date(changed_at, 'unixepoch', 'localtime') AS changed
                    FROM (SELECT *, COALESCE({SOURCE_AT}, {FILE_AT}) AS saved_at, COALESCE({UPDATED_AT}, {SOURCE_AT}, {FILE_AT}) AS changed_at
                          FROM files)) f
-             JOIN ft m ON m.rowid = f.id LEFT JOIN (SELECT rowid AS id, -bm25(ft, {WEIGHTS}) AS bm25 FROM ft WHERE ft MATCH ?6) q ON q.id = f.id
+             JOIN ft m ON m.rowid = f.id LEFT JOIN q ON q.id = f.id
              LEFT JOIN flags g ON g.address = f.address LEFT JOIN uses u ON u.address = f.address
              WHERE f.dir IN (?1, ?2, ?3) AND (f.saved BETWEEN ?4 AND ?5 OR f.changed BETWEEN ?4 AND ?5) AND (?7 OR q.id IS NOT NULL)
              ORDER BY q.bm25 DESC, f.changed_at DESC, f.address"
         );
         self.conn
             .prepare(&sql)?
-            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), from, to, query, all], candidate)?
+            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), from, to, query, terms.is_none()], candidate)?
             .collect()
     }
 

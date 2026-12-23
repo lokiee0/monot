@@ -1790,6 +1790,8 @@ fn recall_narrows_by_type_and_local_day() {
     assert_eq!(text, old, "the day it was saved counts too");
     let (text, _) = m.tool("recall", json!({"type": "decision", "from": "2026-11-01", "to": "2026-12-01"}));
     assert_eq!(text, "No memory matches.", "neither day is in the range");
+    let (text, _) = m.tool("recall", json!({"query": "?", "type": "gotcha"}));
+    assert_eq!(text, "No memory matches.", "a query without a word to search for is no list");
     let (text, _) = m.tool("recall", json!({"from": "2026-12-17", "to": "2026-12-17"}));
     let project = text.lines().find(|l| l.contains("/heron-map: ")).unwrap_or_default();
     assert!(project.starts_with("- project 2026-12-17 builtin/"), "a built-in memory has the day of its file: {text}");
