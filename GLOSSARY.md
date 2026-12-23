@@ -247,6 +247,10 @@ _Avoid_: extraction, snapshot
 Turning a session's new turns into facts, off the prompt path, once the session has ended or gone quiet. New turns that are all wake-up turns wait for a real prompt.
 _Avoid_: capture, summarization, ingestion
 
+**Import**:
+One model call over the short form of a repo's old sessions, newest first, that a person starts with `monot import`. Its facts go through the same dedupe as extraction, but each one takes the session and date of the newest prompt it comes from, so an old fact never replaces a newer memory. Each coding agent imports only its own sessions. The next import goes on with the older prompts that did not fit.
+_Avoid_: backfill, sync, extraction (that reads each new session whole)
+
 **Dedupe**:
 The step in extraction that compares each proposed fact with the existing memories most like it, and writes the fact new, skips it as a repeat, or replaces an existing fact with a merged text. Global memories can be replaced, never reconciled. Built-in memories and handoff records are never replaced.
 _Avoid_: merge, consolidation, cleanup

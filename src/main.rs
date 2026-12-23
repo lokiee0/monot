@@ -33,8 +33,9 @@ const INSTALL: &str =
 /// A prompt this long is pasted material: in the replay it named the branch's record in 1 right and 5 wrong pushes (issue 9).
 const PASTED_CHARS: usize = 2000;
 
-/// The lines that take `--codex` at the end: the six hooks and the MCP server of the Codex plugin, and the Codex worker.
-const CODEX_LINES: [&[&str]; 8] = [
+/// The lines that take `--codex` at the end: the six hooks and the MCP server of the Codex plugin, the Codex worker,
+/// and an import that the user types.
+const CODEX_LINES: [&[&str]; 9] = [
     &["handoff"],
     &["habits"],
     &["recall"],
@@ -43,6 +44,7 @@ const CODEX_LINES: [&[&str]; 8] = [
     &["extract"],
     &["mcp"],
     &["extract", "--job"],
+    &["import"],
 ];
 
 /// How a process knows that it serves a Codex session: `--codex` on its line, or `coding_agent` in a job's input.
@@ -113,6 +115,9 @@ fn run(args: &[String], started: u128) {
         return codex_hook(&args, started);
     }
     if session_skipped() {
+        if args == ["handoff"] && monot_off() {
+            leave_out();
+        }
         return;
     }
     let result = match args.as_slice() {
@@ -130,6 +135,7 @@ fn run(args: &[String], started: u128) {
         ["pick", "--job"] => pick::job(started),
         ["deliver"] => pick::deliver(started),
         ["update", "--job"] => update::job(),
+        ["import", "--job"] => extract::import::job(),
         ["stats", "--job"] => stats::job(),
         _ => return,
     };
@@ -158,6 +164,10 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
             cli::suggestions_in(&cwd(), &home(), Some(&user_home()), Some((flag, n)))
         }
         ["suggestions", ..] => Err(cli::SUGGESTIONS_HELP.into()),
+        ["import"] => extract::import::start(json!({"cwd": cwd()})).map(|text| text + "\n").map_err(|e| e.to_string()),
+        ["import", "--job"] => return None,
+        ["import", "--help" | "-h"] => Ok(extract::import::HELP.into()),
+        ["import", ..] => Err(extract::import::HELP.into()),
         ["dashboard"] => dashboard::run(&home(), &cwd()).map(|()| String::new()),
         ["dashboard", "--help" | "-h"] => Ok(dashboard::HELP.into()),
         ["dashboard", ..] => Err(dashboard::HELP.into()),
@@ -200,6 +210,16 @@ fn session_skipped() -> bool {
 
 fn monot_off() -> bool {
     std::env::var("MONOT").as_deref() == Ok("0")
+}
+
+/// A session that the user keeps from Monot stays out of a later `monot import` too. `MONOT=0` never creates the home.
+fn leave_out() {
+    if !home().is_dir() {
+        return;
+    }
+    if let Err(e) = read_input().and_then(|input| extract::import::leave_out(&session_id(&input)?)) {
+        log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
+    }
 }
 
 /// A Codex hook does nothing in a session that the first line of its transcript skips, except that the session start
@@ -269,6 +289,7 @@ fn codex_handoff() -> Result<Value> {
     let skip = codex::skip(meta.as_ref());
     let line = match (&skip, &meta) {
         (Some(codex::Skip::TooOld) | None, Some(meta)) if off => {
+            leave_out();
             if meta.source == "vscode" && meta.originator == "codex-tui" {
                 "Monot is off in every session of Codex's background server, because the server was started with \
                  MONOT=0. To turn Monot on again, run: codex app-server daemon stop. That also ends the Codex sessions \
@@ -307,27 +328,39 @@ fn handoff() -> Result<Value> {
         detach(&["stats", "--job"], Stdio::null()).map(drop),
     ];
     let mut out = json!({});
-    let notice = match shown {
+    let notices = match shown {
         Ok(shown) => {
             out = shown;
-            codex_notice()
+            vec![codex_notice(), import_notice()]
         }
-        Err(e) => Err(e),
+        Err(e) => vec![Err(e)],
     };
-    for e in steps
-        .into_iter()
-        .chain([notice.as_ref().map(drop).map_err(|e| e.to_string().into())])
-        .filter_map(Result::err)
-    {
+    for e in steps.into_iter().filter_map(Result::err) {
         log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
     }
-    if let Ok(Some(notice)) = notice {
-        let due = out["systemMessage"]
-            .as_str()
-            .map_or(notice.clone(), |d| format!("{d}\n{notice}"));
-        out["systemMessage"] = json!(due);
+    for notice in notices {
+        match notice {
+            Ok(None) => {}
+            Ok(Some(notice)) => {
+                let due = out["systemMessage"]
+                    .as_str()
+                    .map_or(notice.clone(), |d| format!("{d}\n{notice}"));
+                out["systemMessage"] = json!(due);
+            }
+            Err(e) => log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()})),
+        }
     }
     Ok(out)
+}
+
+/// What an import saved, or else the offer of one.
+fn import_notice() -> Result<Option<String>> {
+    let input = read_input()?;
+    let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
+    match repo.and_then(|r| extract::import::take_message(&r.identity)) {
+        Some(text) => Ok(Some(text)),
+        None => extract::import::offer(&input),
+    }
 }
 
 fn close_home(home: &Path) -> std::io::Result<()> {
@@ -683,6 +716,11 @@ fn recall(started: u128) -> Result<()> {
     let input = read_input()?;
     let sid = session_id(&input)?;
     let prompt = input["prompt"].as_str().unwrap_or("");
+    if input["agent_id"].is_null() && extract::import::asked(prompt) {
+        let reason = extract::import::start(input)?;
+        println!("{}", json!({"decision": "block", "reason": reason}));
+        return Ok(());
+    }
     let (_lock, mut s) = load_session(&sid)?;
     let cron = is_cron(&s, prompt);
     let wakes = if codex() {
@@ -795,11 +833,15 @@ fn recall(started: u128) -> Result<()> {
     {
         log(json!({"event": "error", "cmd": "recall pick", "error": e.to_string()}));
     }
+    let mut out = json!({});
     if !context.is_empty() {
-        println!(
-            "{}",
-            json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context.join("\n\n")}})
-        );
+        out["hookSpecificOutput"] = json!({"hookEventName": "UserPromptSubmit", "additionalContext": context.join("\n\n")});
+    }
+    if let Some(text) = repo.as_ref().and_then(|r| extract::import::take_message(&r.identity)) {
+        out["systemMessage"] = json!(text);
+    }
+    if out != json!({}) {
+        println!("{out}");
     }
     let total = total + injected.len() as u64;
     s["injections"] = json!(total);

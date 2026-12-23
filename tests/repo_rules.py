@@ -25,7 +25,7 @@ BINARY = (".ico", ".lock", ".mp4", ".png", ".svg", ".webp", ".zst")
 
 # Commands and MCP tools are only ever added: old plugins and old homes call them. Add a new one here.
 HOOK_COMMANDS = {"mcp", "handoff", "habits", "recall", "capture", "extract", "pick", "deliver", "update"}
-USER_COMMANDS = {"version", "restore", "suggestions", "dashboard", "doctor", "stats"}
+USER_COMMANDS = {"version", "import", "restore", "suggestions", "dashboard", "doctor", "stats"}
 MCP_TOOLS = {"recall", "remember", "forget", "flag", "stats", "history"}
 
 # Prefixes of made-up ticket IDs, and words that only look like one. Add a prefix only when it is made up.

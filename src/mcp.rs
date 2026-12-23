@@ -497,6 +497,11 @@ pub fn serve() -> crate::Result<()> {
 }
 
 pub(crate) fn last_cwd(transcript: &Path) -> Option<String> {
+    last_place(transcript)?["cwd"].as_str().map(str::to_string)
+}
+
+/// The transcript's last line that names its folder.
+pub(crate) fn last_place(transcript: &Path) -> Option<Value> {
     let mut f = fs::File::open(transcript).ok()?;
     let from = f.metadata().ok()?.len().saturating_sub(TAIL_BYTES);
     f.seek(SeekFrom::Start(from)).ok()?;
@@ -505,7 +510,8 @@ pub(crate) fn last_cwd(transcript: &Path) -> Option<String> {
     let tail = String::from_utf8_lossy(&tail);
     tail.lines()
         .rev()
-        .find_map(|l| serde_json::from_str::<Value>(l).ok()?.get("cwd")?.as_str().map(str::to_string))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|l| l["cwd"].is_string())
 }
 
 /// Ticket 19: an address is a path under its root, so the file is found by joining strings. `None` for anything

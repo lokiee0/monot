@@ -26,6 +26,8 @@ pub struct Turn {
     /// The `usage` of each assistant message, counted once per message: cache reads, and all input tokens.
     pub cache_read: u64,
     pub input_tokens: u64,
+    /// Each question that Claude asked with a list of options, and the person's answer.
+    pub clicked: Vec<String>,
 }
 
 pub enum Event {
@@ -354,6 +356,12 @@ impl Turn {
                         continue;
                     };
                     let result = &line["toolUseResult"];
+                    if name == "AskUserQuestion" {
+                        for (question, answer) in result["answers"].as_object().into_iter().flatten() {
+                            let answer = answer.as_str().map_or_else(|| answer.to_string(), str::to_string);
+                            turn.clicked.push(format!("{question} {answer}"));
+                        }
+                    }
                     let out = result["stdout"].as_str().or(result.as_str()).unwrap_or("");
                     if name == "Bash" && !out.is_empty() {
                         let cmd = input["command"].as_str().unwrap_or("").to_string();

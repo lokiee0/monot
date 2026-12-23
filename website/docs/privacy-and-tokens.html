@@ -70,13 +70,14 @@
       <p>Monot runs no telemetry server and contacts no Monot-hosted backend.</p>
 
       <h2 id="what-goes-online">What leaves your machine (and how to stop each one)</h2>
-      <p>Three features make network requests. Each is independently switchable:</p>
+      <p>Four features make network requests. Three run on their own, and each has its own off switch. The import runs only when you type it:</p>
       <div class="table">
         <table>
           <thead><tr><th>Feature</th><th>Default</th><th>What it sends</th><th>Destination</th><th>Off switch</th></tr></thead>
           <tbody>
             <tr><td><strong>Extraction</strong></td><td>On</td><td>Condensed finished session (prompts, assistant text, one line per tool call — no tool output) + candidate memories for deduplication.</td><td>Anthropic via <code>claude -p</code>, or OpenAI via <code>codex exec</code></td><td><code>extract = false</code> in <code>~/.monot/extract.toml</code></td></tr>
             <tr><td><strong>Picks</strong></td><td>On</td><td>Prompt, condensed session turns, up to 50 memory names/descriptions (≤ 32 KB), and for ≤ 10-word prompts naming a local doc, up to 8,000 chars of that file.</td><td>Anthropic via <code>claude -p</code>, or OpenAI via <code>codex exec</code></td><td><code>pick = false</code> in <code>~/.monot/extract.toml</code></td></tr>
+            <tr><td><strong><a href="extraction-and-picks.html#import">Import</a></strong></td><td>Only when you type <code>monot import</code></td><td>A short form of the repo's old sessions (your prompts, the answers you clicked, the last message of each turn, names of changed files, branch names and dates) + candidate memories for deduplication.</td><td>Anthropic via <code>claude -p</code>, or OpenAI via <code>codex exec</code></td><td>Do not type it. <code>extract = false</code> hides the offer, but a typed <code>monot import</code> still runs.</td></tr>
             <tr><td><strong>Update check</strong></td><td>On (release builds only)</td><td>Request to check the latest GitHub release, at most once in 24 h. Sends no prompt, memory, or session text.</td><td>github.com</td><td><code>update = false</code> in <code>~/.monot/extract.toml</code> (<code>MONOT_UPDATE=0</code> still works)</td></tr>
           </tbody>
         </table>
@@ -96,7 +97,7 @@
       <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy offline extract.toml settings"><span>Copy</span></button></div><pre><code><span class="k">extract</span> = false
 <span class="k">pick</span> = false
 <span class="k">update</span> = false</code></pre></div>
-      <p>The last line turns the update check off; <code>MONOT_UPDATE=0</code> still works, and a build from source never checks for updates. Branch handoffs, local gate recall, habit lists, and all six MCP tools (including manual <code>remember</code>) continue to work offline.</p>
+      <p>The last line turns the update check off; <code>MONOT_UPDATE=0</code> still works, and a build from source never checks for updates. A typed <code>monot import</code> still sends text, because you asked for it. Branch handoffs, local gate recall, habit lists, and all six MCP tools (including manual <code>remember</code>) continue to work offline.</p>
 
       <h2 id="tokens-and-billing">Token consumption and billing</h2>
       <ul>
