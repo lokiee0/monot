@@ -1,4 +1,4 @@
-use crate::turn::{Found, TICKET, commits_in, norm_path, paths_in, prs_in, resolve};
+use crate::turn::{Found, TICKET, commits_in, norm_path, paths_in, prs_in, resolve, tickets};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -164,8 +164,7 @@ impl Record {
         );
         // Issue 27: a ticket in the branch name, such as `abc-12` in `abc-12-empty-rows`, is an alias once the
         // record's identifiers hold it too.
-        for m in TICKET.find_iter(&self.branch.to_uppercase()) {
-            let t = m.as_str().to_string();
+        for t in tickets(&self.branch.to_uppercase()) {
             if self.tickets.contains(&t) && !self.aliases.contains(&t) {
                 self.aliases.push(t);
             }
