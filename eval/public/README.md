@@ -68,7 +68,7 @@ python3 eval/public_extract.py --binary "$(command -v monot)"
 
 It needs Python 3, a `monot` binary and a logged-in Claude Code. It does the whole test three times, which takes about 15 minutes. `--runs N` changes the number of runs and `--json out.json` also writes the numbers as JSON.
 
-Each run gives each repo an empty scratch home. One extraction worker reads the sessions of the repo and one session with nothing to save, oldest first, so a later session can change what an earlier one stored. The model then answers all questions of the repo in one call, three times, and the answer that it gives at least twice counts. The answering model and its effort are constants in the script, so two runs that you compare are answered the same way.
+Each run gives each repo an empty scratch home. One extraction worker reads the sessions of the repo and one session with nothing to save, oldest first, so a later session can change what an earlier one stored. When a call gives no usable reply, its session runs again after the other sessions of its repo, and a line under the table says how many calls did. The model then answers all questions of the repo in one call, three times, and the answer that it gives at least twice counts. The answering model and its effort are constants in the script, so two runs that you compare are answered the same way.
 
 The table gives the right answers over all runs, with the lowest and the highest run, and then the right answers for each kind of question:
 
@@ -83,8 +83,7 @@ Read the size next to the score: the facts and characters stored, as the mean pe
 
 To compare two extraction prompts, run the script with a binary of each. The changed prompt is worse when each of its runs scores below every run of the other one. When the ranges overlap, the test shows no difference in the score.
 
-A run is not a result when a session is not extracted to its end, or when an answer call fails twice. The first line of the output then starts with `FAILED RUN`, the exit code is 1 and `--json` writes no file. Do not run `cargo build --release` while a run is going. It replaces the binary, the extraction worker stops, and the run fails.
-
+A run is not a result when a session is not extracted to its end, or when an answer call fails twice. The first line of the output then starts with `FAILED RUN`, the exit code is 1 and `--json` writes no file.
 [RESULTS-extraction.md](RESULTS-extraction.md) is the table of three runs on the maintainer's machine, with a source build, and [result-extraction.json](result-extraction.json) holds the same numbers and the counts of each run. To publish, the maintainer builds the binary and commits both files:
 
 ```

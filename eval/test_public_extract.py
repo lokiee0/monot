@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -64,12 +65,17 @@ with open(os.path.join(here, "calls"), "a+") as fh:
     fh.write(kind + "\n")
     fh.seek(0)
     calls = fh.read().split().count(kind)
+if made["replace"] and kind == "extract" and calls == 1:
+    with open(made["replace"] + ".new", "w") as fh:
+        fh.write("#!/bin/sh\nexit 1\n")
+    os.chmod(made["replace"] + ".new", 0o755)
+    os.replace(made["replace"] + ".new", made["replace"])
 if kind == made["fail"] and calls <= made["times"]:
     sys.exit(1)
 reply = dict(type="result", is_error=False, usage=dict(input_tokens=100, output_tokens=10))
 if kind == "extract":
     facts = [f for prompt, listed in made["facts"].items() if prompt in text for f in listed]
-    reply["result"] = json.dumps(dict(facts=facts))
+    reply["result"] = json.dumps(dict(facts=facts)) if calls > made["garbled"] else "no JSON here"
 elif kind == "merge":
     decisions = [dict(fact=n, action="new", address="", description="", body="") for n in range(1, 9)]
     reply["result"] = json.dumps(dict(decisions=decisions))
@@ -82,6 +88,8 @@ else:
         qid, choices = block.split("\n")[0][4:], dict(re.findall(r"^([A-H])\. (.*)$", block, re.M))
         want = answers.get(qid, "The notes do not say.")
         given.append(dict(id=qid, choice=next(k for k, v in choices.items() if v == want)))
+    if calls <= made["doubled"]:
+        given.append(dict(given[0], choice="A" if given[0]["choice"] != "A" else "B"))
     reply["structured_output"] = dict(answers=given)
 print(json.dumps(reply))
 '''
@@ -109,7 +117,8 @@ class Case(unittest.TestCase):
         write_lines(os.path.join(root, "questions", "sessions", "app", "app-nothing.jsonl"), NOTHING)
         with open(os.path.join(root, "questions", "app.json"), "w") as fh:
             json.dump(QUESTIONS, fh)
-        made = dict(dict(logged_out=0, fail=None, times=99, facts=FACTS, answers=RIGHT, no_notes={}), **made)
+        made = dict(dict(logged_out=0, fail=None, times=99, garbled=0, doubled=0, replace=None, facts=FACTS, answers=RIGHT,
+                         no_notes={}), **made)
         with open(os.path.join(fake, "made.json"), "w") as fh:
             json.dump(made, fh)
         with open(os.path.join(fake, "claude"), "w") as fh:
@@ -182,6 +191,8 @@ class RunnerTest(Case):
         self.assertEqual(n["nothing"], dict(numerator=2, denominator=2))
         self.assertEqual((n["facts"], n["characters"]), (2, characters))
         self.assertEqual(n["missed"], dict(delimiter=2))
+        self.assertEqual(n["struck"], 0)
+        self.assertNotIn("no usable reply", printed)
         for listed in FACTS.values():
             self.assertIn("decision: " + listed[0]["description"] + "\n\n" + listed[0]["body"], self.asked)
         self.assertEqual(n["answers"]["tokens_in"], 600, "two runs of three calls")
@@ -220,6 +231,36 @@ class RunnerTest(Case):
         self.assertIsNone(stopped)
         self.assertEqual(self.calls.count("answer"), 4)
         self.assertIn("3 of 4", printed)
+
+    def test_a_struck_extraction_call_is_counted_and_said_under_the_table(self):
+        out = os.path.join(self.folder(), "numbers.json")
+        stopped, printed, _ = self.run_tiny(["--binary", BINARY, "--runs", "1", "--json", out], garbled=2)
+        self.assertIsNone(stopped)
+        with open(out) as fh:
+            n = json.load(fh)
+        self.assertEqual((n["struck"], n["runs"][0]["struck"], n["facts"]), (1, 1, 2))
+        self.assertIn("\n\n1 extraction call gave no usable reply, so its session ran again after the other sessions of its "
+                      "repo. The tokens of that call are not counted.\n\n", printed)
+
+    def test_a_reply_with_two_choices_for_one_question_is_asked_again(self):
+        stopped, printed, errors = self.run_tiny(["--binary", BINARY, "--runs", "1"], doubled=1)
+        self.assertIsNone(stopped)
+        self.assertEqual(self.calls.count("answer"), 4)
+        self.assertIn("two choices", errors)
+        self.assertIn("3 of 4", printed)
+
+    def test_a_replaced_binary_neither_stops_nor_changes_a_run(self):
+        folder = self.folder()
+        named, out = os.path.join(folder, "monot"), os.path.join(folder, "numbers.json")
+        shutil.copy(BINARY, named)
+        version = subprocess.run([named, "version"], capture_output=True, text=True).stdout.strip()
+        stopped, _, errors = self.run_tiny(["--binary", named, "--runs", "2", "--json", out], replace=named)
+        self.assertEqual((stopped, errors), (None, ""))
+        with open(named) as fh:
+            self.assertEqual(fh.read(), "#!/bin/sh\nexit 1\n", "the made-up claude replaced the file")
+        with open(out) as fh:
+            n = json.load(fh)
+        self.assertEqual((n["version"], [run["right"] for run in n["runs"]]), (version, [3, 3]))
 
     def test_check_passes_and_reports_a_question_that_needs_no_notes(self):
         everything = {q["id"]: q["answer"] for q in QUESTIONS}
