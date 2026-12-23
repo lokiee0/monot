@@ -64,6 +64,15 @@ what did we decide about the export format?
 query: "export format"
 <span class="c"># the assistant sees</span>
 - decision 2026-11-02 github.com/acme/exporter/export-format: Exports stay CSV with a header row; JSON was dropped for size</code></pre></div>
+<p>It can also list memories by type and date, newest first:</p>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
+what did we decide last week?
+<span class="c"># the assistant calls recall</span>
+type: "decision", from: "2026-11-09", to: "2026-11-15"
+<span class="c"># the assistant sees</span>
+- decision 2026-11-12 github.com/acme/exporter/batch-ids: Batch IDs are ULIDs, so that they sort by time
+- decision 2026-10-02, changed 2026-11-10 github.com/acme/exporter/compression: Batches are compressed with zstd; before that it was gzip</code></pre></div>
+<ul><li>A memory is listed when it was saved or last changed on one of those days, in your local time. The second one above was saved in October and changed in November.</li><li>A list holds up to 20 memories. When more match, the reply says how many it left out.</li><li>The types are Monot's <a href="recall.html#fact-types">five fact types</a>, and project, reference, feedback and user for the memories that Claude Code writes itself.</li></ul>
 <h2 id="remember">remember</h2>
 <p>Saves a fact now, without waiting for extraction. It refuses a fact that holds a secret.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>

@@ -66,7 +66,7 @@ monot doctor
 
 ## MCP tools
 
-`recall`, `remember`, `forget`, `flag`, `stats`, `history`.
+`recall` (by words or address, or a list by type and dates), `remember`, `forget`, `flag`, `stats`, `history`.
 
 ## Privacy, network calls, and tokens
 

@@ -38,6 +38,8 @@ const WEIGHTS: &str = "2.0, 2.0, 1.0, 4.0";
 /// Bumped when the cache's tables or what its rows hold change; an older `index.db` is rebuilt.
 const SCHEMA: i64 = 3;
 pub const KINDS: [&str; 5] = ["decision", "preference", "pointer", "state", "gotcha"];
+/// The types of the memories that Claude Code writes itself.
+pub const BUILTIN_KINDS: [&str; 4] = ["project", "reference", "feedback", "user"];
 const NAME_CHARS: usize = 64;
 const EXPIRES_SECS: u64 = 14 * 86400;
 const FLAG_MS: i64 = 14 * 86_400_000;
@@ -356,11 +358,7 @@ impl Index {
         if terms.is_empty() {
             return Ok(vec![]);
         }
-        let query = terms
-            .iter()
-            .map(|t| phrase(t))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let query = any_of(terms);
         let sql = format!(
             "SELECT m.id, f.address, m.bm25, f.hash, f.kind, f.date, f.source, f.updated, f.expires, m.name, m.description, m.body, f.mtime, g.at, g.note, {NEVER_USED}
              FROM (SELECT rowid AS id, -bm25(ft, {WEIGHTS}) / ?6 AS bm25, name, description, body FROM ft WHERE ft MATCH ?1) m
@@ -374,6 +372,29 @@ impl Index {
                 params![query, dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), limit as i64, (terms.len() as f64).sqrt(), today],
                 candidate,
             )?
+            .collect()
+    }
+
+    /// The memories saved or last changed in the local days `from` to `to`, both included: the matches of `terms`, best
+    /// first, or with None every memory, newest first. Each one's `date` is that local day, or both days when they differ.
+    pub fn in_days(&self, terms: Option<&[String]>, scopes: &[Scope], from: &str, to: &str) -> rusqlite::Result<Vec<Candidate>> {
+        // FTS5 rejects an empty query, and an empty phrase matches nothing.
+        let query = terms.filter(|t| !t.is_empty()).map_or_else(|| phrase(""), any_of);
+        let sql = format!(
+            "WITH q AS MATERIALIZED (SELECT rowid AS id, -bm25(ft, {WEIGHTS}) AS bm25 FROM ft WHERE ft MATCH ?6)
+             SELECT f.id, f.address, COALESCE(q.bm25, 0.0), f.hash, f.kind, IIF(f.saved = f.changed, f.saved, f.saved || ', changed ' || f.changed),
+                    f.source, f.updated, f.expires, m.name, m.description, m.body, f.mtime, g.at, g.note, {NEVER_USED}
+             FROM (SELECT *, date(saved_at, 'unixepoch', 'localtime') AS saved, date(changed_at, 'unixepoch', 'localtime') AS changed
+                   FROM (SELECT *, COALESCE({SOURCE_AT}, {FILE_AT}) AS saved_at, COALESCE({UPDATED_AT}, {SOURCE_AT}, {FILE_AT}) AS changed_at
+                         FROM files)) f
+             JOIN ft m ON m.rowid = f.id LEFT JOIN q ON q.id = f.id
+             LEFT JOIN flags g ON g.address = f.address LEFT JOIN uses u ON u.address = f.address
+             WHERE f.dir IN (?1, ?2, ?3) AND (f.saved BETWEEN ?4 AND ?5 OR f.changed BETWEEN ?4 AND ?5) AND (?7 OR q.id IS NOT NULL)
+             ORDER BY q.bm25 DESC, f.changed_at DESC, f.address"
+        );
+        self.conn
+            .prepare(&sql)?
+            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), from, to, query, terms.is_none()], candidate)?
             .collect()
     }
 
@@ -555,6 +576,11 @@ fn candidate(r: &rusqlite::Row) -> rusqlite::Result<Candidate> {
 /// The `never_used` column of the queries that join the uses table as `u`.
 const NEVER_USED: &str = "COALESCE(u.delivered >= 5 AND u.used = 0, 0)";
 
+/// The seconds since 1970 of a `<session id> <time>` column, NULL when it holds no time, and of the file.
+const SOURCE_AT: &str = "unixepoch(substr(source, instr(source, ' ') + 1))";
+const UPDATED_AT: &str = "unixepoch(substr(updated, instr(updated, ' ') + 1))";
+const FILE_AT: &str = "mtime / 1000000000";
+
 /// The note of a flag that is still live: no rewrite of the memory since, and at most 14 days old.
 pub fn flag_note(c: &Candidate, now_ms: i64) -> Option<&str> {
     c.flag
@@ -613,6 +639,10 @@ pub(crate) fn shares_identifier(a: &str, b: &str) -> bool {
     rule_identifiers(a)
         .iter()
         .any(|x| b.iter().any(|y| x == y || x.ends_with(&format!("/{y}")) || y.ends_with(&format!("/{x}"))))
+}
+
+fn any_of(terms: &[String]) -> String {
+    terms.iter().map(|t| phrase(t)).collect::<Vec<_>>().join(" OR ")
 }
 
 pub(crate) fn phrase(term: &str) -> String {

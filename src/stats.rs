@@ -1093,18 +1093,23 @@ fn candidates(e: &Value) -> HashSet<&str> {
 const HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used typed_used pushes \
     right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
+fn date(query: &str, v: &str) -> Result<Option<String>, String> {
+    sql(query, v).map_err(|e| e.to_string())
+}
+
+/// The day itself, when it is one in the form YYYY-MM-DD.
+pub fn day(v: &str) -> Result<String, String> {
+    date("SELECT date(?1)", v)?.filter(|d| d == v).ok_or_else(|| format!("\"{v}\" is not a date; use YYYY-MM-DD"))
+}
+
 /// The `stats` tool's local days, both inclusive: `to` is today and `from` is 6 days before `to` when left out.
 pub fn range(from: Option<&str>, to: Option<&str>) -> Result<(String, String), String> {
-    let date = |query: &str, v: &str| sql::<Option<String>>(query, v).map_err(|e| e.to_string());
-    let check = |v: &str| {
-        date("SELECT date(?1)", v)?.filter(|d| d == v).ok_or_else(|| format!("\"{v}\" is not a date; use YYYY-MM-DD"))
-    };
     let to = match to {
-        Some(v) => check(v)?,
+        Some(v) => day(v)?,
         None => date("SELECT date(?1, 'localtime')", "now")?.unwrap_or_default(),
     };
     let from = match from {
-        Some(v) => check(v)?,
+        Some(v) => day(v)?,
         None => date("SELECT date(?1, '-6 days')", &to)?.unwrap_or_default(),
     };
     Ok((from, to))
