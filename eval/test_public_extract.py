@@ -149,6 +149,11 @@ class QuestionsTest(unittest.TestCase):
                     self.assertLessEqual(set(q["sessions"]), sids)
                     self.assertNotIn(q["answer"], q["wrong"])
 
+    def test_the_published_table_is_the_table_of_the_published_numbers(self):
+        with open(os.path.join(public.SET, "result-extraction.json")) as numbers, \
+                open(os.path.join(public.SET, "RESULTS-extraction.md")) as table:
+            self.assertEqual(public_extract.table(json.load(numbers)) + "\n", table.read())
+
     def test_two_equal_answers_of_three_win(self):
         q = question("q", "detail", "a", ["b", "c"])
         right = lambda *choices: public_extract.right(q, [dict(q=c) for c in choices])

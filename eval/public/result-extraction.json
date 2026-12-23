@@ -1,0 +1,132 @@
+{
+  "version": "0.32.0 (source build)",
+  "date": "2026-12-23",
+  "platform": "Darwin arm64",
+  "set": {
+    "repos": 3,
+    "sessions": 18,
+    "nothing_sessions": 3,
+    "questions": 30
+  },
+  "right": {
+    "numerator": 87,
+    "denominator": 90,
+    "lowest": 29,
+    "highest": 29,
+    "questions": 30
+  },
+  "kinds": {
+    "detail": {
+      "numerator": 54,
+      "denominator": 54
+    },
+    "subject": {
+      "numerator": 11,
+      "denominator": 12
+    },
+    "newest": {
+      "numerator": 16,
+      "denominator": 18
+    },
+    "leave_out": {
+      "numerator": 6,
+      "denominator": 6
+    }
+  },
+  "nothing": {
+    "numerator": 9,
+    "denominator": 9
+  },
+  "facts": 40.0,
+  "characters": 14317,
+  "missed": {
+    "tz-column": 2,
+    "xi-digital": 1
+  },
+  "extraction": {
+    "tokens_in": 359460,
+    "tokens_out": 84837,
+    "model": "claude-sonnet-5-5"
+  },
+  "answers": {
+    "tokens_in": 101214,
+    "tokens_out": 6264,
+    "model": "claude-sonnet-5-5",
+    "effort": "low"
+  },
+  "seconds": 824,
+  "runs": [
+    {
+      "right": 29,
+      "kinds": {
+        "detail": 18,
+        "subject": 4,
+        "newest": 5,
+        "leave_out": 2
+      },
+      "nothing": 3,
+      "facts": 40,
+      "characters": 14309,
+      "missed": [
+        "tz-column"
+      ],
+      "extraction": {
+        "model": "claude-sonnet-5-5",
+        "tokens_in": 119563,
+        "tokens_out": 27260
+      },
+      "answers": {
+        "tokens_in": 33663,
+        "tokens_out": 2088
+      }
+    },
+    {
+      "right": 29,
+      "kinds": {
+        "detail": 18,
+        "subject": 3,
+        "newest": 6,
+        "leave_out": 2
+      },
+      "nothing": 3,
+      "facts": 41,
+      "characters": 14479,
+      "missed": [
+        "xi-digital"
+      ],
+      "extraction": {
+        "model": "claude-sonnet-5-5",
+        "tokens_in": 120438,
+        "tokens_out": 29003
+      },
+      "answers": {
+        "tokens_in": 34002,
+        "tokens_out": 2088
+      }
+    },
+    {
+      "right": 29,
+      "kinds": {
+        "detail": 18,
+        "subject": 4,
+        "newest": 5,
+        "leave_out": 2
+      },
+      "nothing": 3,
+      "facts": 39,
+      "characters": 14162,
+      "missed": [
+        "tz-column"
+      ],
+      "extraction": {
+        "model": "claude-sonnet-5-5",
+        "tokens_in": 119459,
+        "tokens_out": 28574
+      },
+      "answers": {
+        "tokens_in": 33549,
+        "tokens_out": 2088
+      }
+    }
+  ]
+}
