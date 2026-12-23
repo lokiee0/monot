@@ -2409,8 +2409,9 @@ def xr_branch(path, cut):
 
 def xr_folder(run, main, branch, at):
     """The session's folder as it stood at `at` (issue 51): the last commit before `at` on `branch`, else on the HEAD
-    of the main checkout `main`, checked out in a clone that shares `main`'s objects, one per commit under
-    `run/folders/`. "" when `main` is gone or has no such commit: the binary then skips what needs the folder."""
+    of the main checkout `main`, checked out in a clone that shares `main`'s objects, under `run/folders/<commit>`.
+    The caller deletes it after the session's `xr_session`. "" when `main` is gone or has no such commit: the binary
+    then skips what needs the folder."""
     if not main or not os.path.isdir(main):
         return ""
     git = lambda *args: subprocess.run(("git",) + args, capture_output=True, text=True)
@@ -2650,7 +2651,12 @@ def xr_run(run, binary, folder, labels, plan, remembered, renamed, start, label_
             dst.write(src.read(s["cut"]))
         os.utime(copy, (s["time"].timestamp(), s["time"].timestamp()))
         folder_then = xr_folder(run, s["main"], xr_branch(s["path"], s["cut"]), s["time"])
-        tries, retried, entry = xr_session(s, copy, orhome, folder_then, job)
+        try:
+            tries, retried, entry = xr_session(s, copy, orhome, folder_then, job)
+        finally:
+            # One checkout can take over a GB and a run needs about a hundred: keep only the current session's.
+            if folder_then:
+                shutil.rmtree(folder_then, ignore_errors=True)
         xr_rename(orhome, s, renamed)
         with open(done_path, "a") as fh:
             fh.write(json.dumps(dict(session=s["session"], time=s["time"].isoformat(), tries=tries, retried=retried,

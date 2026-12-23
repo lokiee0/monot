@@ -1249,7 +1249,9 @@ class HarnessTest(unittest.TestCase):
         folder = harness.xr_folder(run, main, "feat/x", at)
         self.assertEqual(glossary(folder), "branch terms", "the branch's last commit before the session's time")
         self.assertTrue(os.path.isdir(os.path.join(folder, ".git")), "a checkout that git ls-files can read")
-        self.assertEqual(harness.xr_folder(run, main, "feat/x", at), folder, "one folder per commit")
+        shutil.rmtree(folder)
+        self.assertEqual(glossary(harness.xr_folder(run, main, "feat/x", at)), "branch terms",
+                         "a checkout deleted after its session is made again for the next one")
         self.assertEqual(glossary(harness.xr_folder(run, main, "gone/branch", at)), "old terms",
                          "a deleted branch falls back to the main checkout's HEAD")
         self.assertEqual(harness.xr_folder(run, main, "feat/x", datetime(2026, 1, 1, tzinfo=timezone.utc)), "",
