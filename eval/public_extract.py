@@ -136,7 +136,10 @@ def ask(env, notes, questions, used):
     used["tokens_out"] += usage.get("output_tokens") or 0
     if r.returncode or reply.get("is_error") is not False:
         raise RuntimeError("claude exit %d: %s" % (r.returncode, str(reply.get("result"))[:200]))
-    given = {a["id"]: a["choice"].strip(" .") for a in (reply.get("structured_output") or {}).get("answers", [])}
+    answers = (reply.get("structured_output") or {}).get("answers", [])
+    given = {a["id"]: a["choice"].strip(" .") for a in answers}
+    if len(given) < len(answers):
+        raise RuntimeError("two choices for one id")
     out = {q["id"]: dict(zip("ABCDEFGH", choices(q))).get(given.get(q["id"])) for q in questions}
     if None in out.values():
         raise RuntimeError("no answer to %s" % ", ".join(k for k, v in out.items() if v is None))
@@ -195,7 +198,7 @@ def check(repos):
 
 def run_once(binary, repos):
     """The counts of one run over all repos, each repo in its own empty scratch home."""
-    run = dict(right=0, kinds=dict.fromkeys(KINDS, 0), nothing=0, facts=0, characters=0, missed=[])
+    run = dict(right=0, kinds=dict.fromkeys(KINDS, 0), nothing=0, facts=0, characters=0, struck=0, missed=[])
     extraction, answers, models = Counter(), Counter(), set()
     for repo, r in repos.items():
         with tempfile.TemporaryDirectory(dir=public.scratch_dir()) as home:
@@ -219,6 +222,7 @@ def run_once(binary, repos):
         for e in lines:
             extraction.update(tokens_in=e.get("tokens_in", 0), tokens_out=e.get("tokens_out", 0))
             models.update([e["model"]] if e.get("model") else [])
+        run["struck"] += sum("strike" in e for e in lines)
         run["facts"] += len(facts)
         run["characters"] += sum(map(len, texts))
     return dict(run, extraction=dict(model=", ".join(sorted(models)), tokens_in=extraction["tokens_in"],
@@ -248,6 +252,7 @@ def numbers(version, repos, runs, seconds):
         nothing=part(sum(run["nothing"] for run in runs), nothing * len(runs)),
         facts=round(sum(run["facts"] for run in runs) / len(runs), 1),
         characters=round(sum(run["characters"] for run in runs) / len(runs)),
+        struck=sum(run["struck"] for run in runs),
         missed=dict(sorted(missed.items())),
         extraction=dict(tokens("extraction"), model=", ".join(sorted({run["extraction"]["model"] for run in runs}))),
         answers=dict(tokens("answers"), model=ANSWER_MODEL, effort=ANSWER_EFFORT),
@@ -271,13 +276,18 @@ def table(n):
     ]
     e, a = n["extraction"], n["answers"]
     plural = "" if count == 1 else "s"
+    struck, calls = n.get("struck"), []
+    if struck:
+        calls = ["", "%d extraction call%s gave no usable reply, so %s ran again after the other sessions of %s repo. The "
+                 "tokens of %s not counted." % ((struck,) + (("", "its session", "its", "that call are") if struck == 1
+                                                             else ("s", "their sessions", "their", "those calls are")))]
     return "\n".join([
         "Monot %s on the question test of the public eval set, %d run%s, run on %s (UTC) on %s."
         % (n["version"], count, plural, n["date"], n["platform"]),
         "", "The set: %d repos, %d sessions, %d sessions with nothing to save, %d questions."
         % (s["repos"], s["sessions"], s["nothing_sessions"], s["questions"]),
         "", "| Number | Result | What is counted |", "|---|---|---|"]
-        + ["| %s | %s | %s |" % row for row in rows]
+        + ["| %s | %s | %s |" % row for row in rows] + calls
         + ["", "Missed questions: %s." % (", ".join("%s in %d of %d run%s" % (q, k, count, plural)
                                                      for q, k in n["missed"].items()) or "none"),
            "", "Extraction by %s: tokens %d in and %d out. Answers by %s at %s effort: tokens %d in and %d out. The whole "
@@ -304,9 +314,11 @@ def main(argv=None, root=public.SET):
         if args.check:
             check(repos)
             return
-        version = subprocess.run([binary, "version"], capture_output=True, text=True).stdout.strip()
-        began = time.time()
-        runs = [run_once(binary, repos) for _ in range(args.runs)]
+        with tempfile.TemporaryDirectory(dir=public.scratch_dir()) as folder:
+            binary = shutil.copy(binary, folder)  # a build next to the run then changes nothing
+            version = subprocess.run([binary, "version"], capture_output=True, text=True).stdout.strip()
+            began = time.time()
+            runs = [run_once(binary, repos) for _ in range(args.runs)]
     except Failed as why:
         print("FAILED RUN: %s, so there is no result." % why)
         sys.exit("the run is not a result%s" % ("; wrote no file to %s" % args.json if args.json else ""))
