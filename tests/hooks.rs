@@ -5324,18 +5324,24 @@ fn an_import_raises_a_rule_only_from_a_session_that_is_newer_than_the_rule() {
 }
 
 #[test]
-fn a_rule_written_after_the_sessions_last_turn_is_not_raised_by_it() {
+fn a_rule_from_a_later_session_than_the_fact_is_not_raised_by_it() {
     let (w, repo) = rules_world("raise-late");
-    stored_rule(&w, &repo, "brief-a", "brief");
-    let stored = read(&repo, "brief-a");
+    stored_rule(&w, &repo, "earlier", "brief");
+    let source = "source: E9 2026-02-01T00:00:00.000Z\nby: brief\n";
+    w.memory(&repo, "later", "preference", source, "Stored rule later", "Stored rule later.");
+    let later = read(&repo, "later");
     let p = Provider::start(vec![
-        answer(json!({"facts": [a_rule("same-a", "keep the old names")]})),
-        answer(json!({"decisions": [verdict(0, "skip", &format!("{APP}/brief-a"))]})),
+        answer(json!({"facts": [a_rule("same-a", "keep the old names"), a_rule("same-b", "keep the old names")]})),
+        answer(json!({"decisions": [
+            verdict(0, "skip", &format!("{APP}/earlier")),
+            verdict(1, "skip", &format!("{APP}/later"))]})),
     ]);
     extraction_on(&w, &p);
+    // Both files were written just now, after this session ended, as when the worker catches up on waiting sessions.
     w.turn("S1", &[at(user("Please keep the old names."), "2026-01-02T09:00:00Z"), at(said("Done.", None), "2026-01-02T09:01:00Z")], "");
     extracted_to_end(&w, "S1");
-    assert_eq!(read(&repo, "brief-a"), stored, "the merge call skips a fact that a newer memory contradicts");
+    assert!(read(&repo, "earlier").contains("\nby: you\n"), "its own session is older than this one");
+    assert_eq!(read(&repo, "later"), later, "the merge call skips a fact that a newer memory contradicts");
 }
 
 #[test]
@@ -5343,7 +5349,7 @@ fn a_weaker_fact_folded_into_a_typed_rule_adds_none_of_its_words() {
     let (w, repo) = rules_world("rule-fold");
     stored_rule(&w, &repo, "tabs", "you");
     let p = Provider::start(vec![
-        answer(json!({"facts": [a_rule("use-spaces", "use spaces from now on"), a_rule("use-four", "")]})),
+        answer(json!({"facts": [a_rule("use-spaces", "use spaces from now on"), a_rule("push-at-once", "")]})),
         answer(json!({"decisions": [
             {"fact": 0, "action": "replace", "address": format!("{APP}/tabs"), "description": "Use spaces and push at once", "body": "Use spaces and push at once."},
             verdict(1, "skip", &format!("{APP}/tabs"))]})),
@@ -5355,9 +5361,79 @@ fn a_weaker_fact_folded_into_a_typed_rule_adds_none_of_its_words() {
     assert!(!text.contains("push at once"), "{text}");
 }
 
+#[test]
+fn a_weaker_fact_adds_no_short_word_to_a_typed_rule() {
+    let (w, repo) = rules_world("rule-fold-short");
+    stored_rule(&w, &repo, "tabs", "you");
+    let npm = json!({"type": "preference", "name": "npm-ci", "description": "Run npm ci", "body": "Run npm ci.", "scope": "repo", "said": ""});
+    let p = Provider::start(vec![
+        answer(json!({"facts": [a_rule("use-spaces", "use spaces from now on"), npm]})),
+        answer(json!({"decisions": [
+            {"fact": 0, "action": "replace", "address": format!("{APP}/tabs"), "description": "Use spaces, then npm ci", "body": "Use spaces, then npm ci."},
+            verdict(1, "skip", &format!("{APP}/tabs"))]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Please use spaces from now on.");
+    let text = read(&repo, "tabs");
+    assert!(text.contains("by: you") && !text.contains("npm"), "{text}");
+}
+
+#[test]
+fn a_flag_rewrites_no_rule_that_it_does_not_name() {
+    let (w, repo) = rules_world("flag-other-rule");
+    stored_rule(&w, &repo, "tabs", "you");
+    w.memory(&repo, "walrus-encoding", "gotcha", OLD, "The walrus export writes UTF-16", "The walrus export writes UTF-16 files.");
+    let stored = read(&repo, "tabs");
+    let mut m = Mcp::start(&w);
+    let (text, err) = m.tool("flag", json!({"address": format!("{APP}/walrus-encoding"), "note": "It writes UTF-8 now."}));
+    assert!(!err, "{text}");
+    m.close();
+    let p = Provider::start(vec![
+        // The run also has a new rule, which puts every stored rule in front of the merge call.
+        answer(json!({"facts": [{"type": "preference", "name": "subjects", "description": "Commit subjects stay brief", "body": "Commit subjects stay brief.", "scope": "repo", "said": ""}]})),
+        answer(json!({"decisions": [
+            verdict(0, "new", ""),
+            {"fact": 1, "action": "reconcile", "address": format!("{APP}/tabs"), "description": "Use spaces", "body": "Use spaces."}]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "carry on");
+    assert_eq!(read(&repo, "tabs"), stored);
+}
+
 /// A rule fact whose quote is "keep the old names", with a text of its own.
 fn quoted(name: &str, description: &str) -> Value {
     json!({"type": "preference", "name": name, "description": description, "body": format!("{description}."), "scope": "repo", "said": "keep the old names"})
+}
+
+#[test]
+fn a_weaker_fact_that_repeats_the_old_rule_takes_none_of_it_away() {
+    let (w, repo) = rules_world("rule-fold-repeat");
+    w.memory(&repo, "tabs", "preference", &format!("{OLD}by: you\n"), "Use tabs and run make lint", "Use tabs. Run make lint before a push.");
+    let lint = json!({"type": "preference", "name": "lint-first", "description": "Run make lint before a push", "body": "Run make lint before a push.", "scope": "repo", "said": ""});
+    let p = Provider::start(vec![
+        answer(json!({"facts": [a_rule("use-spaces", "use spaces from now on"), lint]})),
+        answer(json!({"decisions": [
+            {"fact": 0, "action": "replace", "address": format!("{APP}/tabs"), "description": "Use spaces and run make lint", "body": "Use spaces. Run make lint before a push."},
+            verdict(1, "skip", &format!("{APP}/tabs"))]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Please use spaces from now on.");
+    let text = read(&repo, "tabs");
+    assert!(text.ends_with("\n\nUse spaces. Run make lint before a push.\n"), "{text}");
+}
+
+#[test]
+fn a_typed_skip_raises_no_text_that_the_same_run_rewrites() {
+    let (w, repo) = rules_world("rule-raise-rewrite");
+    stored_rule(&w, &repo, "brief-a", "brief");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [a_rule("from-a-brief", ""), a_rule("names", "keep the old names")]})),
+        answer(json!({"decisions": [rewrite_of(0, "replace", "brief-a"), verdict(1, "skip", &format!("{APP}/brief-a"))]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Please keep the old names.");
+    let text = read(&repo, "brief-a");
+    assert!(text.ends_with("New text of brief-a.\n") && text.contains("\nby: brief\n"), "{text}");
 }
 
 #[test]
@@ -5424,6 +5500,50 @@ fn a_waiting_line_of_the_same_day_as_a_rule_does_not_replace_it() {
     batch_lines(&w, 1);
     worker_done(&w);
     assert_eq!(read(&repo, "tabs"), stored);
+}
+
+#[test]
+fn a_waiting_line_replaces_no_newer_rule_that_only_the_rule_list_holds() {
+    let (w, repo) = rules_world("waiting-unfound");
+    w.memory(&repo, "messages", "preference", "source: E0 2026-02-05T00:00:00.000Z\n", "Commit messages stay short", "Commit messages stay short.");
+    fs::File::options().write(true).open(repo.join("messages.md")).unwrap().set_modified(chrono("2026-02-05")).unwrap();
+    let stored = read(&repo, "messages");
+    waiting_file(&repo, "- Indent with tabs (A, 2026-02-02)\n");
+    let p = Provider::start(vec![
+        answer(json!({"facts": []})),
+        answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/messages"), "description": "Use tabs", "body": "Use tabs."}]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "carry on");
+    batch_lines(&w, 1);
+    worker_done(&w);
+    assert_eq!(read(&repo, "messages"), stored);
+}
+
+#[test]
+fn extraction_turned_off_while_the_waiting_lines_wait_their_turn_sends_none() {
+    let (w, repo) = rules_world("waiting-off-late");
+    waiting_file(&repo, "- Use tabs (A, 2026-02-02)\n");
+    let (settings, lock) = (w.home.join(".monot/extract.toml"), w.home.join(".monot/extract/run.lock"));
+    let held = Arc::new(Mutex::new(None));
+    let kept = held.clone();
+    let replies = vec![answer(json!({"facts": []})), answer(json!({"decisions": []}))];
+    let p = Provider::start_with(replies, move |i| {
+        if i == 0 {
+            // Takes the run lock the moment the session's own run lets it go, as another program's run would.
+            let (settings, lock) = (settings.clone(), fs::File::create(&lock).unwrap());
+            *kept.lock().unwrap() = Some(std::thread::spawn(move || {
+                lock.lock().unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+                fs::write(&settings, "extract = false\n").unwrap();
+            }));
+        }
+    });
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "carry on");
+    held.lock().unwrap().take().unwrap().join().unwrap();
+    worker_done(&w);
+    assert_eq!(p.requests().len(), 1);
 }
 
 #[test]
@@ -5523,9 +5643,11 @@ fn a_grep_or_glob_of_a_folder_brings_its_rules() {
 fn a_session_without_a_rule_file_gets_one_on_resume_or_fork() {
     let (w, repo) = crowded_world("midwork-fork");
     old_rule(&w, &repo, "web-payments", 0, "when: file:web/**\nby: you\n", PAYMENTS);
+    w.memory(&repo, "api-added", "preference", "source: E0 2026-06-01T00:00:00.000Z\nby: you\nwhen: file:api/**\n", "Added after the parent started", "Added.");
     for (sid, source) in [("R", "resume"), ("F", "fork")] {
         assert_eq!(habit_list(&w, sid, source), None, "the context already holds the start list");
         assert_eq!(reads(&w, sid, "web/a.js"), payments_text(), "{source}");
+        assert!(reads(&w, sid, "api/a.js").contains("Added after the parent started"), "the list of today is not the list it holds");
     }
 }
 
@@ -5755,6 +5877,10 @@ fn only_a_rule_that_is_still_stored_for_a_path_of_the_repo_arrives() {
     old_rule(&w, &repo, "changed", 0, "when: file:changed/**\n", "New changed rule");
     assert!(reads(&w, "S", "changed/a.js").contains(": New changed rule. Follow"));
     old_rule(&w, &repo, "moved", 0, "when: file:elsewhere/**\n", "Old moved rule");
+    old_rule(&w, &repo, "two", 0, "when: file:two-a/**, file:two-b/**\n", "Old two rule");
+    habit_list(&w, "T", "startup");
+    old_rule(&w, &repo, "two", 0, "when: file:two-b/**\n", "Old two rule");
+    assert!(bash(&w, "T", "cat two-a/x.js two-b/y.js").contains("for work on `two-b/**`"));
     assert_eq!(reads(&w, "S", "moved/a.js"), "", "the rule no longer names this path");
 }
 

@@ -325,7 +325,7 @@ pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
             continue;
         }
         let when = rule["when"].as_array().into_iter().flatten().filter_map(Value::as_str);
-        let (Some(hit), Some(address)) = (when.clone().find(|e| matches(e)), rule["address"].as_str()) else {
+        let Some(address) = rule["address"].as_str().filter(|_| when.clone().any(&matches)) else {
             continue;
         };
         let claim = folder().join(format!("{sid}.{context}.{}.shown", address.rsplit('/').next().unwrap_or_default()));
@@ -339,9 +339,8 @@ pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
         }
         let memory = index::parse(&text);
         // The rule file holds the entries of the session's start, and the rule may name other work now.
-        if !entries_of(&memory, &memory.description).iter().any(|e| e == hit) {
-            continue;
-        }
+        let current = entries_of(&memory, &memory.description);
+        let Some(hit) = when.clone().find(|e| matches(e) && current.iter().any(|c| c == e)) else { continue };
         let (whose, yields) = match memory.by {
             Rank::You => ("the user's rule", ""),
             _ => ("a rule", " Where it disagrees with a rule in the user's own words, the user's rule wins."),

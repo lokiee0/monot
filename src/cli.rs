@@ -234,7 +234,7 @@ pub fn suggestions_in(
     let keys: Vec<String> = entries
         .iter()
         .map(|&i| lines[i].to_string())
-        .chain(rules.iter().map(|(_, c)| format!("{} {}", c.address, c.description)))
+        .chain(rules.iter().map(|(m, c)| format!("{} {}", c.address, index::render(m))))
         .collect();
     let seen = path.with_extension("listed");
     let Some((flag, n)) = action else {
@@ -517,6 +517,12 @@ mod tests {
         assert!(repo.join("tabs.md").exists() && !folder.join("AGENTS.md").exists());
         assert_eq!(s(Some(("--drop", "1"))).unwrap(), "Dropped: Use pnpm\n");
         assert!(!repo.join("pnpm.md").exists() && repo.join("newer.md").exists());
+
+        assert_eq!(s(None).unwrap(), "1. Use spaces\n2. Use tabs in Go\n");
+        let file = repo.join("newer.md");
+        fs::write(&file, format!("{}And never tabs.\n", fs::read_to_string(&file).unwrap())).unwrap();
+        assert!(s(Some(("--drop", "1"))).unwrap_err().contains("gone or changed"), "only the body changed");
+        assert!(file.exists());
         fs::remove_dir_all(tmp).unwrap();
     }
 

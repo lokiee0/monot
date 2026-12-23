@@ -488,8 +488,9 @@ fn habits() -> Result<()> {
         }
     }
     let (seen, left_out) = ranks.split_at(shown.saturating_sub(global));
+    // The context holds the list of an earlier day, so none of today's rules counts as listed in it.
     if !starts {
-        return rules::arm(&sid, folder, &rules, seen.len());
+        return rules::arm(&sid, folder, &rules, 0);
     }
     let text = text_of(shown);
     let count = |ranks: &[index::Rank]| {

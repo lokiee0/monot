@@ -412,12 +412,13 @@ pub fn work() -> crate::Result<()> {
             fresh.strikes = e.strikes;
             fresh.failed = e.failed;
         })?;
-        // Read again: the person may have turned extraction off during the run.
-        if stored && let Ok(now) = Settings::load(&crate::home())
-            && now.extract
-        {
+        if stored {
             one_run.lock()?;
-            if let Err(err) = store_waiting(&e, &now, scanner.get_or_init(scan::Scanner::new)) {
+            // Read after the wait for the lock: the person may have turned extraction off in the meantime.
+            if let Ok(now) = Settings::load(&crate::home())
+                && now.extract
+                && let Err(err) = store_waiting(&e, &now, scanner.get_or_init(scan::Scanner::new))
+            {
                 crate::log(json!({"event": "waiting_rules", "repo": e.identity, "error": err.to_string()}));
             }
             one_run.unlock()?;
@@ -809,10 +810,8 @@ fn store(run: Run) -> Result<Value, Fail> {
     };
     // A state expires 14 days after this run, or after the session that an imported one comes from.
     let since = |f: Option<&Fact>| f.and_then(|f| f.from.as_ref()).map_or(secs, |(_, ms)| (ms / 1000) as u64);
-    let changed_after = |c: &Candidate, ms: i64| {
-        let stamped = changed_at(c, false).and_then(|t| record::parse_iso(&t)).map_or(0, |secs| secs as i64 * 1000);
-        stamped.max(c.mtime / 1_000_000) > ms
-    };
+    let stamped = |c: &Candidate| changed_at(c, false).and_then(|t| record::parse_iso(&t)).map_or(0, |secs| secs as i64 * 1000);
+    let changed_after = |c: &Candidate, ms: i64| stamped(c).max(c.mtime / 1_000_000) > ms;
     // Batches of waiting lines go newest first, so a later batch's line of the same day is the older one.
     let same_day = i64::from(waiting.is_some());
     let older = |f: Option<&Fact>, c: &Candidate| f.and_then(|f| f.from.as_ref()).is_some_and(|(_, ms)| changed_after(c, ms - same_day));
@@ -851,12 +850,16 @@ fn store(run: Run) -> Result<Value, Fail> {
         address.starts_with(&own) && stored(address).is_some_and(|m| m.kind == "preference" && m.by > f.rank)
     };
     // A rule that the person typed and the store already holds is theirs from now on, before any rewrite is weighed.
-    for d in decided.iter().filter(|d| d.action == "skip" && d.address.starts_with(&own)) {
+    let rewritten = |address: &str| decided.iter().any(|r| r.action != "skip" && r.address == address);
+    for d in decided.iter().filter(|d| d.action == "skip" && d.address.starts_with(&own) && !rewritten(&d.address)) {
         let Some(f) = facts.get(d.fact).filter(|f| new_rule(f) && f.rank == Rank::You) else { continue };
-        // A rule that changed during the call, or after the fact's last turn, is not what the person said.
+        // A rule that changed during the call, or in a later session than the fact's, is not what the person said.
         let unmoved = before.get_mut(d.address.as_str()).filter(|seen| **seen == stat(&d.address));
-        let turn = f.from.as_ref().map_or(ended as i64, |(_, ms)| *ms);
-        let stale = rules.iter().any(|c| c.address == d.address && changed_after(c, turn));
+        // A live write's file time says only when the worker ran, so its stamp decides.
+        let stale = rules.iter().any(|c| {
+            let later = f.from.as_ref().map_or_else(|| stamped(c) > ended as i64, |(_, ms)| changed_after(c, *ms));
+            c.address == d.address && later
+        });
         let Some(seen) = unmoved.filter(|_| !stale) else { continue };
         let Some(old) = stored(&d.address).filter(|m| m.kind == "preference" && m.by < Rank::You) else { continue };
         let raised = Memory { by: Rank::You, updated: stamp(Some(f)), ..old };
@@ -901,15 +904,18 @@ fn store(run: Run) -> Result<Value, Fail> {
         let address = write_new(&dir, scope, &Fact { description, body, ..f.clone() }, &stamp(Some(f)), since(Some(f)))?;
         date_file(&path_of(&address), Some(f)).map(|()| address)
     };
-    // A weaker fact's words may sit in a rewrite of a rule that it was skipped onto, so the rewriting fact's text stands.
+    // A weaker fact's words may sit in a rewrite of a rule that it was skipped onto. Then the rewriting fact's text stands.
     let unmixed = |d: &Decision| {
-        let weaker = |f: &Fact| {
-            decided.iter().any(|w| w.action == "skip" && w.address == d.address && facts.get(w.fact).is_some_and(|w| w.rank < f.rank))
-        };
-        match facts.get(d.fact).filter(|f| weaker(f) && stored(&d.address).is_some_and(|m| m.kind == "preference")) {
-            Some(f) if d.address.starts_with(&own) => Decision { description: f.description.clone(), body: f.body.clone(), ..d.clone() },
-            _ => d.clone(),
-        }
+        let rule = stored(&d.address).filter(|m| m.kind == "preference" && d.address.starts_with(&own));
+        let Some((f, old)) = facts.get(d.fact).zip(rule) else { return d.clone() };
+        let known = words(&format!("{} {} {} {}", old.description, old.body, f.description, f.body));
+        let written = words(&format!("{} {}", d.description, d.body));
+        let weaker = decided.iter().filter(|w| w.action == "skip" && w.address == d.address).filter_map(|w| facts.get(w.fact));
+        let borrowed = weaker.filter(|w| w.rank < f.rank).any(|w| {
+            let own_words = words(&format!("{} {}", w.description, w.body));
+            own_words.iter().any(|w| !known.contains(w) && written.contains(w))
+        });
+        if borrowed { Decision { description: f.description.clone(), body: f.body.clone(), ..d.clone() } } else { d.clone() }
     };
     let rewrite = |path: &Path, kind: &str, d: &Decision, line: &mut Value| {
         let d = &unmixed(d);
@@ -971,7 +977,7 @@ fn store(run: Run) -> Result<Value, Fail> {
                 }
                 "skip"
             }
-            Some(d) if d.action == "replace" && cands.iter().any(|c| c.address == d.address && older(Some(f), c)) => {
+            Some(d) if d.action == "replace" && cands.iter().chain(&rules).any(|c| c.address == d.address && older(Some(f), c)) => {
                 line["why"] = json!("older");
                 line["address"] = json!(d.address);
                 "skip"
@@ -1032,7 +1038,9 @@ fn store(run: Run) -> Result<Value, Fail> {
                 None => line["flag"] = json!(flagged[i - facts.len()].0.address),
             }
             let flags = flagged.iter().map(|(c, _)| c);
-            let target = found.iter().flatten().chain(&given).chain(&rules).chain(flags.clone()).find(|c| c.address == d.address);
+            // The rule list is for new facts: a flag may rewrite only what was found, received or flagged.
+            let rule_list = rules.iter().filter(|_| i < facts.len());
+            let target = found.iter().flatten().chain(&given).chain(rule_list).chain(flags.clone()).find(|c| c.address == d.address);
             if flags.clone().any(|c| c.address == d.address) {
                 line["flagged"] = json!(true);
             } else if !found.iter().flatten().any(|c| c.address == d.address) && given.iter().any(|c| c.address == d.address) {
