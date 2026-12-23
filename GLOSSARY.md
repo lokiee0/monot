@@ -14,6 +14,10 @@ _Avoid_: note, entity, event, chat summary
 A memory of one of five types: decision, preference, pointer, state, gotcha. A built-in memory is not a fact; it keeps Claude Code's own type.
 _Avoid_: item, insight, learning
 
+**Turn line**:
+The `turn` line of a fact that extraction wrote: the session id and the time of the turn that states the fact, so `history` can open that turn. A later session can replace the fact, so the line has its own session id, while `source` keeps the first one.
+_Avoid_: turn link, turn number (the line holds a time), evidence
+
 **Pointer**:
 A fact that says where something lives: a repo-relative path plus a symbol name, never a line number.
 _Avoid_: reference, citation, location

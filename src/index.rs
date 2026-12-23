@@ -147,6 +147,8 @@ pub struct Memory {
     pub kind: String,
     pub scope: String,
     pub source: String,
+    /// The session id and the time of the turn that states the fact, or empty.
+    pub turn: String,
     pub updated: String,
     pub expires: String,
     pub body: String,
@@ -186,6 +188,7 @@ pub fn parse(text: &str) -> Memory {
             "type" => m.kind = value,
             "scope" => m.scope = value,
             "source" | "originSessionId" => m.source = value,
+            "turn" => m.turn = value,
             "updated" => m.updated = value,
             "expires" => m.expires = value,
             "by" if value == "you" => m.by = Rank::You,
@@ -208,7 +211,7 @@ pub fn render(m: &Memory) -> String {
         m.scope,
         m.source
     );
-    for (key, value) in [("updated", &m.updated), ("expires", &m.expires)] {
+    for (key, value) in [("turn", &m.turn), ("updated", &m.updated), ("expires", &m.expires)] {
         if !value.is_empty() {
             s += &format!("{key}: {value}\n");
         }
@@ -1102,6 +1105,7 @@ mod tests {
             kind: "state".into(),
             scope: "github.com/a/b".into(),
             source: "S1 2026-01-02T03:04:05.000Z".into(),
+            turn: "S1 2026-01-02T03:00:00.500Z".into(),
             updated: "S2 2026-01-03T00:00:00.000Z".into(),
             expires: "2026-01-17".into(),
             body: "PR #345 is merged.\n".into(),
@@ -1128,6 +1132,7 @@ mod tests {
             (back.scope.as_str(), back.updated.as_str(), back.expires.as_str(), back.body.as_str()),
             ("github.com/a/b", "S2 2026-01-03T00:00:00.000Z", "2026-01-17", "PR #345 is merged.")
         );
+        assert_eq!(back.turn, "S1 2026-01-02T03:00:00.500Z");
     }
 
     #[test]
