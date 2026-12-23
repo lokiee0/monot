@@ -26,8 +26,6 @@ const DROPPED: [(&str, &str); 5] = [
     ("rot", "the path or the code symbol it points to is gone"),
 ];
 
-const _: () = assert!(index::MAX_CHARS >= 1000);
-
 /// `monot why [N]`.
 pub fn cli(n: &str) -> Result<String, String> {
     let n = n.parse().ok().filter(|n| *n > 0).ok_or(HELP)?;
@@ -106,10 +104,9 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
             "delivered 5 or more times and never used".into()
         } else if has("no_room") {
             format!(
-                "no room, a prompt gets at most {} memories in {},{:03} characters",
+                "no room, a prompt gets at most {} memories in {} characters",
                 index::MAX_LINES,
-                index::MAX_CHARS / 1000,
-                index::MAX_CHARS % 1000
+                index::MAX_CHARS
             )
         } else if size < index::MIN_ROWS {
             format!(

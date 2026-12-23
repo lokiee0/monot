@@ -1224,7 +1224,7 @@ fn why_says_for_each_memory_of_a_prompt_whether_claude_got_it() {
     assert_eq!(got.matches("injected export-").count(), 3, "{out}");
     assert!(got.contains(" score "), "{out}");
     for row in [
-        "no room, a prompt gets at most 3 memories in 1,040 characters",
+        "no room, a prompt gets at most 3 memories in 1040 characters",
         "dropped own-note this session wrote it",
         "dropped release-steps expired",
         "dropped old-pointer the path or the code symbol it points to is gone",
@@ -1362,7 +1362,7 @@ injected by-ticket shares a ticket, PR number or path with the prompt
 injected global/short-docs score 1.51
 left out echoed the prompt already names its path
 left out demoted delivered 5 or more times and never used
-left out crowded no room, a prompt gets at most 3 memories in 1,040 characters
+left out crowded no room, a prompt gets at most 3 memories in 1040 characters
 left out close score 1.49, below the threshold of 1.5
 dropped mine this session wrote it
 dropped wrong flagged as wrong
