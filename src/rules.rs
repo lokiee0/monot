@@ -20,7 +20,7 @@ pub fn entry(text: &str) -> Option<String> {
     match kind {
         "file" => {
             let glob = rest.trim().trim_start_matches("./");
-            let everything = glob.split('/').all(|s| matches!(s, "" | "**"));
+            let everything = glob.chars().all(|c| matches!(c, '*' | '/'));
             let outside = glob.starts_with(['/', '~']) || glob.split('/').any(|s| s == "..");
             (!everything && !outside).then(|| format!("file:{glob}"))
         }
@@ -181,7 +181,7 @@ fn commands(line: &str) -> Vec<Vec<String>> {
 
 /// The paths of one tool call, and its commands with the folder that each one runs in. Codex names a file only in a shell
 /// command or an apply_patch.
-fn touched(input: &Value) -> (Vec<PathBuf>, Vec<(PathBuf, Vec<String>)>) {
+fn touched(input: &Value, roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<(PathBuf, Vec<String>)>) {
     let cwd = PathBuf::from(input["cwd"].as_str().unwrap_or(""));
     let args = &input["tool_input"];
     let at = |dir: &Path, path: &str| match path.strip_prefix("~/") {
@@ -196,15 +196,25 @@ fn touched(input: &Value) -> (Vec<PathBuf>, Vec<(PathBuf, Vec<String>)>) {
     paths.extend(patched.map(|p| at(&cwd, p.trim())));
     let mut ran = vec![];
     if input["tool_name"] != "apply_patch" {
-        let (mut dir, mut outer) = (cwd.clone(), vec![]);
+        // None once a `cd` has left the repo for a folder that relative paths must not be read from.
+        let (mut dir, mut outer) = (Some(cwd.clone()), vec![]);
+        let under_home = |rest: &str| Some(crate::user_home().join(rest)).filter(|p| inside(p, roots).is_some());
         for words in commands(text) {
             match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
                 ["("] => outer.push(dir.clone()),
                 [")"] => dir = outer.pop().unwrap_or(dir),
-                ["cd", to] if !to.contains('$') => dir = at(&dir, to),
+                ["cd"] | ["cd", "~"] => dir = under_home(""),
+                ["cd", "-"] => dir = None,
+                ["cd", to] if !to.contains('$') => {
+                    dir = match to.strip_prefix("~/") {
+                        Some(rest) => under_home(rest),
+                        None => Some(dir.unwrap_or_default().join(to)).filter(|p| p.is_absolute()),
+                    }
+                }
                 _ => {
-                    paths.extend(words.iter().filter(|w| !w.starts_with('-')).map(|w| at(&dir, w)));
-                    ran.push((dir.clone(), words));
+                    let from = dir.clone().unwrap_or_default();
+                    paths.extend(words.iter().filter(|w| !w.starts_with('-')).map(|w| at(&from, w)).filter(|p| p.is_absolute()));
+                    ran.extend(dir.clone().map(|d| (d, words)));
                 }
             }
         }
@@ -302,7 +312,7 @@ pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
     let agent = &input["agent_id"];
     let context = if agent.is_null() { "main" } else { agent.as_str().filter(|a| crate::plain(a))? };
     let roots: Vec<PathBuf> = list["roots"].as_array()?.iter().filter_map(|r| r.as_str().map(PathBuf::from)).collect();
-    let (paths, ran) = touched(input);
+    let (paths, ran) = touched(input, &roots);
     let files: Vec<String> = paths.iter().filter_map(|p| inside(p, &roots)).filter(|rest| !rest.is_empty()).collect();
     let dir = searched(input).and_then(|d| inside(&d, &roots));
     let matches = |entry: &str| match entry.split_once(':') {
@@ -422,7 +432,7 @@ mod tests {
     fn entries_are_tidied_and_derived_from_a_rules_text() {
         assert_eq!(entry(" file:./web/** ").unwrap(), "file:web/**");
         assert_eq!(entry("run: cargo   fmt").unwrap(), "run:cargo fmt");
-        for bad in ["web/**", "file:", "file:**", "file:**/**", "file:/etc/x", "file:~/x", "file:a/../b", "run: ", "read:x", "run:a,b"] {
+        for bad in ["web/**", "file:", "file:**", "file:**/**", "file:*", "file:**/*", "file:*/**", "file:***", "file:/etc/x", "file:~/x", "file:a/../b", "run: ", "read:x", "run:a,b"] {
             assert_eq!(entry(bad), None, "{bad}");
         }
         let text = "Edit src/web/routes.rs:12, not ~/notes/a.md. Run `make routes --all`, `by: you`, `src/x.sh -v` and `pnpm`.";

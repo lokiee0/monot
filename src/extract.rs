@@ -1258,15 +1258,15 @@ fn ask_lines(t: &Turn) -> Vec<String> {
         .collect()
 }
 
-/// The person's own words in a transcript, as one word list per part: the real prompts that no tool typed, with what
-/// was pasted into them left out.
+/// The person's own words in a transcript, as one word list per part and one per line of it: the real prompts that no
+/// tool typed, with what was pasted into them left out.
 fn own_words(turns: &[(Turn, usize)]) -> Vec<Vec<String>> {
     turns
         .iter()
         .filter(|(t, _)| t.real && !t.relayed)
         .flat_map(|(t, _)| turn::pasted(&t.ask))
         .filter(|(pasted, _)| !pasted)
-        .map(|(_, text)| words(text))
+        .flat_map(|(_, text)| std::iter::once(words(text)).chain(text.lines().map(words)))
         .collect()
 }
 
@@ -1289,18 +1289,20 @@ fn found_in(said: &[String], own: &[Vec<String>]) -> bool {
     !said.is_empty() && own.iter().any(|part| part.windows(said.len()).any(|w| w == said))
 }
 
-/// `You` when the person's typed words hold the quote. A quote under `SAID_WORDS` words must also name the fact.
+/// `You` when the quote is the person's and is about the fact. A quote under `SAID_WORDS` words must be a whole typed
+/// line and share a word of four letters; a longer one may share half of its own words instead, and at least two.
 fn rank_of(f: &Fact, own: &[Vec<String>]) -> Rank {
     let said = words(&f.said);
-    let names_the_fact = || {
-        let fact = words(&format!("{} {} {}", f.name, f.description, f.body));
-        said.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 4 && fact.contains(w))
-    };
-    if matches!(f.kind.as_str(), "preference" | "decision") && !f.demoted && found_in(&said, own) && names_the_fact() {
-        Rank::You
+    let fact = words(&format!("{} {} {}", f.name, f.description, f.body));
+    let distinct: HashSet<&String> = said.iter().collect();
+    let shared: Vec<&&String> = distinct.iter().filter(|w| fact.contains(w)).collect();
+    let long = shared.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 4);
+    let typed = if said.len() < SAID_WORDS {
+        long && own.contains(&said)
     } else {
-        Rank::Brief
-    }
+        (long || shared.len() >= 2 && shared.len() * 2 >= distinct.len()) && found_in(&said, own)
+    };
+    if matches!(f.kind.as_str(), "preference" | "decision") && !f.demoted && typed { Rank::You } else { Rank::Brief }
 }
 
 /// With `prose`, an MCP call shows up to `PROSE_CHARS` of its first prose key: the extraction input only (issue #37).

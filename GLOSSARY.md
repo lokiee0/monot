@@ -238,7 +238,7 @@ A preference of one repo, stored as a memory. A person states it once, extractio
 _Avoid_: standing suggestion, `claude_md_rules` (the field that versions before 0.32.0 asked for)
 
 **Rank**:
-Who said a rule, from the `by` line of its file: `by: you` when a preference or decision quotes the person's own typed words and the quote shares a word of four letters or more with it, `by: brief` when not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule, and none of its words enter a rewrite by a higher one; a flag's rewrite keeps the rank. No global memory and no other type has the line.
+Who said a rule, from the `by` line of its file: `by: you` when a preference or decision quotes the person's own typed words and the quote is about it (a quote of three words or more shares with it a word of four letters or more, or half of its own words and at least two; a shorter one is a whole typed line and shares such a word), `by: brief` when not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule, and none of its words enter a rewrite by a higher one; a flag's rewrite keeps the rank. No global memory and no other type has the line.
 _Avoid_: priority, level (that is the recall level), trust
 
 **When line**:

@@ -20,6 +20,8 @@ struct World {
     poll: bool,
     path: Option<PathBuf>,
     exe: PathBuf,
+    /// Where the hook process itself runs, for the tests in which that matters.
+    cwd: Option<PathBuf>,
 }
 
 impl World {
@@ -42,6 +44,7 @@ impl World {
             plugin: None,
             poll: false,
             path,
+            cwd: None,
             exe: PathBuf::from(env!("CARGO_BIN_EXE_monot")),
         }
     }
@@ -86,6 +89,9 @@ impl World {
         }
         if let Some(path) = &self.path {
             cmd.env("PATH", path);
+        }
+        if let Some(cwd) = &self.cwd {
+            cmd.current_dir(cwd);
         }
         let guard = SPAWN.lock().unwrap();
         let child = cmd.spawn().unwrap();
@@ -4975,7 +4981,7 @@ fn a_standing_rule_is_a_repo_preference_that_keeps_who_said_it() {
         answer(json!({"decisions": []})),
     ]);
     extraction_on(&w, &p);
-    let run = one_session(&w, "S1", "Please use pnpm. Yes, go ahead. Do it. Web code never imports the payments code.\n\
+    let run = one_session(&w, "S1", "use pnpm\nYes, go ahead. Do it. Web code never imports the payments code.\n\
         <pasted_content id=\"a\">\nAlways run make lint.\n</pasted_content id=\"a\">");
 
     for (name, by) in [("no-payments-import", "you"), ("use-pnpm", "you"), ("start-work", "brief"), ("ship-now", "brief"), ("do-it", "brief"), ("run-lint", "brief"), ("run-lint-first", "brief")] {
@@ -5449,6 +5455,34 @@ fn a_quote_of_any_length_must_share_a_word_with_its_rule() {
 }
 
 #[test]
+fn a_typed_rule_made_of_short_words_is_the_persons_and_a_piece_of_a_line_is_not() {
+    let (w, repo) = rules_world("rule-short-words");
+    let fact = |name: &str, description: &str, said: &str| json!({"type": "preference", "name": name, "description": description, "body": format!("{description}."), "scope": "repo", "said": said});
+    let p = Provider::start(vec![answer(json!({"facts": [
+        fact("uv", "Use uv, not pip, for Python", "use uv not pip"),
+        fact("pnpm", "Use pnpm", "use pnpm"),
+        fact("lint", "Skip lint before commits", "lint"),
+        fact("fmt", "Run cargo fmt before a commit", "stop failing on empty rows"),
+        fact("agree", "Say yes to every prompt", "yes"),
+        fact("one-short", "Run the tests", "check the lint output"),
+        fact("under-half", "Use uv", "use uv not pip and stop failing on empty rows"),
+    ]}))]);
+    extraction_on(&w, &p);
+    let turns = [
+        user("Set up the repo.\nuse pnpm\nThen check the lint output."),
+        user("yes"),
+        user("Please use uv not pip and stop failing on empty rows."),
+        said("Done.", None),
+    ];
+    w.turn("S1", &turns, "");
+    extracted_to_end(&w, "S1");
+    for (name, by) in [("uv", "you"), ("pnpm", "you"), ("lint", "brief"), ("fmt", "brief"), ("agree", "brief"), ("one-short", "brief"), ("under-half", "brief")] {
+        let text = read(&repo, name);
+        assert!(text.contains(&format!("\nby: {by}\n")), "{name}: {text}");
+    }
+}
+
+#[test]
 fn only_a_preference_or_a_decision_carries_the_rank_of_the_person() {
     let (w, repo) = rules_world("rule-gotcha");
     stored_rule(&w, &repo, "brief-a", "brief");
@@ -5893,6 +5927,41 @@ fn a_cd_inside_brackets_ends_with_the_bracket() {
     let root = called(&w, "S", "Grep", json!({"path": w.folder}), json!({}));
     assert_eq!(root, "", "the repo root is no file of the repo");
     assert!(bash(&w, "S", "(cd /tmp && pwd); cat web/a.js").starts_with(&payments_text()));
+}
+
+#[test]
+fn a_cd_that_leaves_the_repo_ends_the_match_of_relative_paths() {
+    let (mut w, repo) = crowded_world("midwork-cd");
+    // A real hook runs inside the repo, where a relative path resolves to a file of it.
+    w.cwd = Some(w.folder.clone());
+    fs::create_dir_all(w.folder.join("web")).unwrap();
+    fs::write(w.folder.join("web/a.js"), "x").unwrap();
+    old_rule(&w, &repo, "web-payments", 0, "when: file:web/**\nby: you\n", PAYMENTS);
+    old_rule(&w, &repo, "tidy", 0, "when: run:cargo fmt\n", "Format with make tidy");
+    habit_list(&w, "no", "startup").unwrap();
+    for command in [
+        "cd ~ && cat web/a.js",
+        "cd && cat web/a.js",
+        "cd - && cat web/a.js",
+        "cd ~/notes && cat web/a.js",
+        "cd - && cd sub && cat web/a.js",
+        "cd ~/notes && cat ../../w/web/a.js",
+        "cd ~ && cargo fmt",
+        "cd && cargo fmt",
+    ] {
+        assert_eq!(bash(&w, "no", command), "", "{command}");
+    }
+    let folder = w.folder.to_str().unwrap();
+    let back = [
+        format!("cd ~ && cat {folder}/web/a.js"),
+        format!("cd - && cd {folder} && cat web/a.js"),
+        "(cd ~ && pwd); cat web/a.js".into(),
+    ];
+    for (n, command) in back.iter().enumerate() {
+        let sid = format!("back{n}");
+        habit_list(&w, &sid, "startup").unwrap();
+        assert_eq!(bash(&w, &sid, command), payments_text(), "{command}");
+    }
 }
 
 #[test]
