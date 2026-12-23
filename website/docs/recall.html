@@ -78,12 +78,18 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
 <span class="k">hot</span> = true</code></pre></div>
 <details class="more"><summary>Details</summary><p>It runs at session start and after <code>/clear</code> or a compaction, not on resume. The most-used memory comes first; a tie goes to the one used last. It fills at most 1,500 characters and skips what recall would skip.</p></details>
 <h2 id="the-habit-list">The habit list</h2>
-<p>At session start, and after <code>/clear</code> or a compaction, Monot lists your preferences: every global one, then the repo's own. The assistant follows a line when the task touches it.</p>
+<p>At session start, and after <code>/clear</code> or a compaction, Monot lists your preferences: every global one, then the repo's own, the ones you said first. The assistant follows a line when the task touches it.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># before your first prompt, the assistant sees</span>
-Monot: the user's standing habits. global/ ones apply in every repo; github.com/acme/exporter/ ones apply in this repo. Follow a habit when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.
+Monot: the user's standing habits. global/ ones apply in every repo; github.com/acme/exporter/ ones apply in this repo. Follow a habit when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first. When two lines of this repo disagree, follow the earlier one.
 - global/small-commits: Keep each commit to one change
 - github.com/acme/exporter/export-dates: Name export files by date</code></pre></div>
-<details class="more"><summary>Details</summary><p>Global habits come first, newest change first in each group. Past 9,900 characters, a last line counts the habits left out. A flagged preference is left out until the flag clears.</p></details>
+<details class="more"><summary>Details</summary><p>Global habits come first. The repo's come next: the ones you said, then ones of unknown origin, such as from an older version, then ones that only stood in a brief or other pasted text. Those last lines end with <code>(from pasted text)</code>, and the list says that they give way to every other line. Each group is newest change first. Past 9,900 characters, a last line counts the habits left out. A flagged preference is left out until the flag clears.</p></details>
+<p>A repo rule that did not fit the list still arrives. Monot shows it after the first tool call that touches its files or commands.</p>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># the rule's file holds this line</span>
+when: file:web/**
+<span class="c"># after the assistant reads web/pages/a.js, it sees</span>
+Monot: the user's rule for this repo, for work on `web/**`: Web code never imports the payments code. Follow it now and for the rest of this session, also in what you changed before you saw this. (github.com/acme/exporter/web-payments)</code></pre></div>
+<p>In Codex, a file read is seen only as a shell command. A rule that names no file or command and does not fit the list is found only by search.</p>
 <h2 id="demotion">Demotion</h2>
 <p>Off by default. When on, the gate drops a memory that Monot gave 5 or more times and the assistant never used. The identifier rule still lets it through.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>

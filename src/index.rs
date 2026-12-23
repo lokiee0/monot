@@ -150,6 +150,18 @@ pub struct Memory {
     pub updated: String,
     pub expires: String,
     pub body: String,
+    pub by: Rank,
+    /// The `file:` and `run:` entries of a repo preference: the work at which the rule starts to matter.
+    pub when: Vec<String>,
+}
+
+/// Who said a repo preference, lowest first: its file's `by` line, and no line is `Unknown`.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rank {
+    Brief,
+    #[default]
+    Unknown,
+    You,
 }
 
 /// Flat frontmatter by hand: `key: value` lines, with `type` also read from under `metadata:`. Claude Code's
@@ -176,6 +188,9 @@ pub fn parse(text: &str) -> Memory {
             "source" | "originSessionId" => m.source = value,
             "updated" => m.updated = value,
             "expires" => m.expires = value,
+            "by" if value == "you" => m.by = Rank::You,
+            "by" if value == "brief" => m.by = Rank::Brief,
+            "when" => m.when = value.split(',').filter_map(crate::rules::entry).collect(),
             _ => {}
         }
     }
@@ -196,6 +211,16 @@ pub fn render(m: &Memory) -> String {
     for (key, value) in [("updated", &m.updated), ("expires", &m.expires)] {
         if !value.is_empty() {
             s += &format!("{key}: {value}\n");
+        }
+    }
+    if m.kind == "preference" && m.scope != "global" {
+        s += match m.by {
+            Rank::You => "by: you\n",
+            Rank::Brief => "by: brief\n",
+            Rank::Unknown => "",
+        };
+        if !m.when.is_empty() {
+            s += &format!("when: {}\n", m.when.join(", "));
         }
     }
     s + &format!("---\n\n{}\n", m.body.trim())
@@ -246,6 +271,28 @@ pub fn expires_from(secs: u64) -> String {
 fn date_of(stamp: &str) -> Option<String> {
     let date = stamp.split_whitespace().nth(1)?;
     (date.len() >= 10).then(|| date[..10].to_string())
+}
+
+/// The full time of the last change, from `updated` or else `source`, as `date_of` reads them.
+pub fn changed_at(c: &Candidate) -> &str {
+    let stamp = if c.updated.is_empty() { &c.source } else { &c.updated };
+    stamp.split_whitespace().nth(1).unwrap_or("")
+}
+
+/// The repo's preferences, each with its file, in the order of the habit list: by rank, then the newest change first.
+pub fn repo_rules(home: &Path, memories: Vec<Candidate>, own: &str, now: i64) -> Vec<(Memory, Candidate)> {
+    let file = |address: &str| parse(&fs::read_to_string(home.join("repos").join(format!("{address}.md"))).unwrap_or_default());
+    let mut rules: Vec<(Memory, Candidate)> = memories
+        .into_iter()
+        .filter(|c| c.kind == "preference" && c.address.starts_with(own) && flag_note(c, now).is_none())
+        .map(|c| (file(&c.address), c))
+        .collect();
+    rules.sort_by(|(a, x), (b, y)| {
+        b.by.cmp(&a.by)
+            .then_with(|| changed_at(y).cmp(changed_at(x)))
+            .then_with(|| x.address.cmp(&y.address))
+    });
+    rules
 }
 
 pub struct Index {
@@ -585,8 +632,13 @@ const FILE_AT: &str = "mtime / 1000000000";
 pub fn flag_note(c: &Candidate, now_ms: i64) -> Option<&str> {
     c.flag
         .as_ref()
-        .filter(|(at, _)| *at >= c.mtime / 1_000_000 && now_ms - at < FLAG_MS)
+        .filter(|(at, _)| flag_holds(*at, c.mtime / 1_000_000, now_ms))
         .map(|(_, note)| note.as_str())
+}
+
+/// A flag holds until its memory's file changes or `FLAG_MS` pass.
+pub fn flag_holds(at: i64, changed_ms: i64, now_ms: i64) -> bool {
+    at >= changed_ms && now_ms - at < FLAG_MS
 }
 
 /// The candidates that pass, best score first, each with how: from `MIN_ROWS` rows, at the threshold (`"score"`), or
@@ -1053,8 +1105,23 @@ mod tests {
             updated: "S2 2026-01-03T00:00:00.000Z".into(),
             expires: "2026-01-17".into(),
             body: "PR #345 is merged.\n".into(),
+            by: Rank::Unknown,
+            when: vec![],
         };
         let text = render(&fact);
+        assert!(!text.contains("\nby: "), "{text}");
+        for (kind, scope, by, line) in [
+            ("preference", "github.com/a/b", Rank::You, Some("you")),
+            ("preference", "github.com/a/b", Rank::Brief, Some("brief")),
+            ("preference", "github.com/a/b", Rank::Unknown, None),
+            ("preference", "global", Rank::You, None),
+            ("gotcha", "github.com/a/b", Rank::You, None),
+        ] {
+            let text = render(&Memory { kind: kind.into(), scope: scope.into(), by, ..Default::default() });
+            assert_eq!(text.contains("\nby: "), line.is_some(), "{text}");
+            assert_eq!(parse(&text).by, if line.is_some() { by } else { Rank::Unknown });
+        }
+        assert!(Rank::Brief < Rank::Unknown && Rank::Unknown < Rank::You);
         assert!(text.starts_with("---\nname: pr-345\ndescription: PR #345 is merged\nmetadata:\n  type: state\n"));
         let back = parse(&text);
         assert_eq!(
