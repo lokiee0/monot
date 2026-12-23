@@ -2920,6 +2920,7 @@ fn a_pick_that_passes_writes_its_result_for_the_tool_hook() {
          - m1: alpha-walrus-encoding: The walrus export writes UTF-16\n\
          - m2: bravo-walrus-header: The walrus export puts the header row first\n\
          - m3: charlie-kiwi-checksum: The kiwi importer drops rows without a checksum\n\n\
+         ## Git branch\nfeat/x\n\n\
          ## Session so far, newest turn first\n\
          [user] set up the walrus export, CI pushes with [REDACTED:github-pat]\n[assistant] Set it up.\n[tool] Bash cargo test walrus\n\n\
          ## Prompt\nwhy does the walrus export drop the header row today",
@@ -3105,7 +3106,10 @@ fn named_pick(w: &World, p: &Provider, sid: &str, id: &str, text: &str) -> (Valu
     let user = body["messages"][1]["content"].as_str().unwrap().to_string();
     let named = user
         .split_once("## Named files\n")
-        .map(|(_, rest)| rest.split_once("\n\n## Session so far").unwrap().0.to_string());
+        .map(|(_, rest)| {
+            let end = rest.find("\n\n## Git branch\n").or_else(|| rest.find("\n\n## Session so far"));
+            rest[..end.unwrap()].to_string()
+        });
     (line, body["messages"][0]["content"].as_str().unwrap().to_string(), named)
 }
 

@@ -12,7 +12,7 @@ python3 eval/public.py --binary "$(command -v monot)"
 
 `--binary` takes any `monot`; without it the runner uses `target/release/monot`, which `cargo build --release --locked` makes. `--json out.json` also writes the numbers as one JSON object.
 
-This run replays the set the way a default install behaves, with picks on. A pick is the one memory, or none, that a model chooses for a prompt in a background job. So the run calls the model once per case through the `claude` on your `PATH`: 59 calls, in the published run about 2,170 input tokens and 163 output tokens each, in about 3 minutes. The run uses the model that a new install uses and prints its name. Without a logged-in `claude` the runner stops and names `--no-picks`; it never falls back by itself.
+This run replays the set the way a default install behaves, with picks on. A pick is the one memory, or none, that a model chooses for a prompt in a background job. So the run calls the model once per case through the `claude` on your `PATH`: 65 calls, in the published run about 2,170 input tokens and 163 output tokens each, in about 3 minutes. The run uses the model that a new install uses and prints its name. Without a logged-in `claude` the runner stops and names `--no-picks`; it never falls back by itself.
 
 When a pick job fails, times out or is missing, the numbers are not a result. The first line of the output then says how many jobs did not end cleanly, the exit code is 1, and `--json` writes no file. The error text of each such job goes to stderr.
 
@@ -68,7 +68,7 @@ No CI job runs the set with picks. `cd eval && python3 -m unittest test_public` 
 | `memories/builtin/<repo>/` | Memories in the format of Claude Code's built-in memory. |
 | `trees/<repo>/` | The few repo files that pointer memories cite. Monot drops a pointer to a file that is gone. |
 
-The sessions replay in time order, as one user working in the three repos over eleven days. Monot writes the handoff records itself during the replay, so the set holds none.
+The sessions replay in time order, as one user working in the three repos over thirteen days. Monot writes the handoff records itself during the replay, so the set holds none.
 
 A case is one real prompt. Every real prompt of the set is a case, and the label file gives each one the memories that are useful for it:
 

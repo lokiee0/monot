@@ -1,0 +1,12 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/refund-needs-manager-role"
+      ],
+      "near_miss": [
+        "lanternfish/waitlist-flag-staff-only"
+      ]
+    }
+  }
+}

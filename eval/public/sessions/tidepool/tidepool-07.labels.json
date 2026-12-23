@@ -1,0 +1,9 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/station-12-sensor-offset"
+      ]
+    }
+  }
+}

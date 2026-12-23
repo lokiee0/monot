@@ -69,10 +69,10 @@ class CodexTranscripts(unittest.TestCase):
         lines = [line for s in as_codex(self, sessions) for line in lines_of(s["path"])]
         items = [line["payload"]["item"] for line in lines if line["payload"].get("type") == "item_completed"]
         reads = [i["command"][-1] for i in items if i["type"] == "CommandExecution" and i["command"][-1].startswith("sed ")]
-        self.assertEqual(len(reads), 16)
+        self.assertEqual(len(reads), 18)
         self.assertRegex(reads[0], r"^sed -n '1,200p' /")
-        self.assertEqual(sum(i["type"] == "CommandExecution" for i in items), 51 + 16)
-        self.assertEqual(sum(i["type"] == "FileChange" for i in items), 20 + 4)
+        self.assertEqual(sum(i["type"] == "CommandExecution" for i in items), 54 + 18)
+        self.assertEqual(sum(i["type"] == "FileChange" for i in items), 20 + 5)
 
     def test_the_model_is_in_the_turn_context(self):
         _, sessions = public.load()
@@ -105,7 +105,7 @@ class CodexRun(unittest.TestCase):
             there = as_codex(self, sessions) if codex else sessions
             r = public.replay(BINARY, memories, there, codex=codex)
             got = public.numbers("", memories, there, r)["gate_alone"]
-            self.assertEqual(got.pop("latency")["prompts"], 59)
+            self.assertEqual(got.pop("latency")["prompts"], 65)
             self.assertEqual(got, published, "codex" if codex else "claude")
             self.assertEqual((r["errors"], r["unread"]), ([], 0), "the binary reads every Stop's transcript")
 
