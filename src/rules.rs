@@ -32,6 +32,10 @@ pub fn entry(text: &str) -> Option<String> {
     }
 }
 
+fn entries_of(memory: &Memory, description: &str) -> Vec<String> {
+    if memory.when.is_empty() { derived(&format!("{description}\n{}", memory.body)) } else { memory.when.clone() }
+}
+
 /// The entries of a rule without a `when` line: the repo paths that its text names, and its backticked commands.
 fn derived(text: &str) -> Vec<String> {
     let paths = crate::turn::paths_in(text).into_iter().filter(|p| !p.starts_with(['/', '~']));
@@ -51,44 +55,37 @@ fn derived(text: &str) -> Vec<String> {
     out
 }
 
-/// One segment of a path against one of a glob, where `*` is any run of characters.
-fn segment(pattern: &[u8], text: &[u8]) -> bool {
-    let (mut p, mut t, mut star) = (0, 0, None);
+/// Whether `text` fits `pattern`, where a star is any run of items. It backtracks to the last star only.
+fn wild<P, T>(pattern: &[P], text: &[T], star: impl Fn(&P) -> bool, same: impl Fn(&P, &T) -> bool) -> bool {
+    let (mut p, mut t, mut back) = (0, 0, None);
     while t < text.len() {
-        if pattern.get(p) == Some(&b'*') {
-            star = Some((p, t));
+        if pattern.get(p).is_some_and(&star) {
+            back = Some((p, t));
             p += 1;
-        } else if pattern.get(p) == Some(&text[t]) {
+        } else if pattern.get(p).is_some_and(|x| same(x, &text[t])) {
             p += 1;
             t += 1;
-        } else if let Some((at, from)) = star {
-            (p, t, star) = (at + 1, from + 1, Some((at, from + 1)));
+        } else if let Some((at, from)) = back {
+            (p, t, back) = (at + 1, from + 1, Some((at, from + 1)));
         } else {
             return false;
         }
     }
-    pattern[p..].iter().all(|&c| c == b'*')
-}
-
-fn walk(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", [])) => !path.is_empty(),
-        Some((&"**", rest)) => (0..=path.len()).any(|i| walk(rest, &path[i..])),
-        Some((first, rest)) => {
-            path.split_first().is_some_and(|(s, tail)| segment(first.as_bytes(), s.as_bytes()) && walk(rest, tail))
-        }
-    }
+    pattern[p..].iter().all(star)
 }
 
 /// The glob matches any end of `path` that starts at a folder, because a worktree inside the repo adds a prefix.
 fn file_matches(glob: &str, path: &str) -> bool {
-    let mut pattern: Vec<&str> = glob.split('/').collect();
+    let mut pattern: Vec<&str> = std::iter::once("**").chain(glob.split('/')).collect();
     if let Some(last) = pattern.last_mut().filter(|s| s.is_empty()) {
         *last = "**";
     }
+    if pattern.last() == Some(&"**") {
+        pattern.push("*");
+    }
     let path: Vec<&str> = path.split('/').collect();
-    (0..path.len()).any(|i| walk(&pattern, &path[i..]))
+    let name = |p: &&str, s: &&str| wild(p.as_bytes(), s.as_bytes(), |&c| c == b'*', |a, b| a == b);
+    wild(&pattern, &path, |&s| s == "**", name)
 }
 
 fn assignment(word: &str) -> bool {
@@ -136,6 +133,9 @@ fn commands(line: &str) -> Vec<Vec<String>> {
                         if !command.is_empty() {
                             all.push(command);
                         }
+                        if matches!(c, '(' | ')') {
+                            all.push(vec![c.to_string()]);
+                        }
                         if c == '\n' {
                             for end in ends.drain(..) {
                                 while chars.peek().is_some() {
@@ -155,8 +155,9 @@ fn commands(line: &str) -> Vec<Vec<String>> {
     all
 }
 
-/// The paths and the commands of one tool call. Codex names a file only in a shell command or an apply_patch.
-fn touched(input: &Value) -> (Vec<PathBuf>, Vec<Vec<String>>) {
+/// The paths of one tool call, and its commands with the folder that each one runs in. Codex names a file only in a shell
+/// command or an apply_patch.
+fn touched(input: &Value) -> (Vec<PathBuf>, Vec<(PathBuf, Vec<String>)>) {
     let cwd = PathBuf::from(input["cwd"].as_str().unwrap_or(""));
     let args = &input["tool_input"];
     let at = |dir: &Path, path: &str| match path.strip_prefix("~/") {
@@ -171,20 +172,23 @@ fn touched(input: &Value) -> (Vec<PathBuf>, Vec<Vec<String>>) {
     paths.extend(patched.map(|p| at(&cwd, p.trim())));
     let mut ran = vec![];
     if input["tool_name"] != "apply_patch" {
-        let mut dir = cwd.clone();
+        let (mut dir, mut outer) = (cwd.clone(), vec![]);
         for words in commands(text) {
-            if words.len() == 2 && words[0] == "cd" && !words[1].contains('$') {
-                dir = at(&dir, &words[1]);
-                continue;
+            match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                ["("] => outer.push(dir.clone()),
+                [")"] => dir = outer.pop().unwrap_or(dir),
+                ["cd", to] if !to.contains('$') => dir = at(&dir, to),
+                _ => {
+                    paths.extend(words.iter().filter(|w| !w.starts_with('-')).map(|w| at(&dir, w)));
+                    ran.push((dir.clone(), words));
+                }
             }
-            paths.extend(words.iter().filter(|w| !w.starts_with('-')).map(|w| at(&dir, w)));
-            ran.push(words);
         }
     }
     (paths, ran)
 }
 
-/// The path from the repo root, or None for a path outside it.
+/// The path from the repo root (empty for the root), or None for a path outside it.
 fn inside(path: &Path, roots: &[PathBuf]) -> Option<String> {
     let mut clean = PathBuf::new();
     for part in path.components() {
@@ -197,7 +201,7 @@ fn inside(path: &Path, roots: &[PathBuf]) -> Option<String> {
         }
     }
     let under = |p: &Path| roots.iter().find_map(|r| Some(p.strip_prefix(r).ok()?.to_string_lossy().into_owned()));
-    under(&clean).or_else(|| under(&fs::canonicalize(&clean).ok()?)).filter(|rest| !rest.is_empty())
+    under(&clean).or_else(|| under(&fs::canonicalize(&clean).ok()?))
 }
 
 fn folder() -> PathBuf {
@@ -219,7 +223,7 @@ pub fn arm(sid: &str, root: Option<&Path>, rules: &[(Memory, Candidate)], listed
         .iter()
         .enumerate()
         .filter_map(|(i, (m, c))| {
-            let when = if m.when.is_empty() { derived(&format!("{}\n{}", c.description, m.body)) } else { m.when.clone() };
+            let when = entries_of(m, &c.description);
             let by = match m.by {
                 Rank::You => "you",
                 Rank::Brief => "brief",
@@ -263,12 +267,14 @@ pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
     let context = if agent.is_null() { "main" } else { agent.as_str().filter(|a| crate::plain(a))? };
     let roots: Vec<PathBuf> = list["roots"].as_array()?.iter().filter_map(|r| r.as_str().map(PathBuf::from)).collect();
     let (paths, ran) = touched(input);
-    let files: Vec<String> = paths.iter().filter_map(|p| inside(p, &roots)).collect();
+    let files: Vec<String> = paths.iter().filter_map(|p| inside(p, &roots)).filter(|rest| !rest.is_empty()).collect();
     let matches = |entry: &str| match entry.split_once(':') {
         Some(("file", glob)) => files.iter().any(|f| file_matches(glob, f)),
         Some(("run", first)) => {
             let first: Vec<&str> = first.split(' ').collect();
-            ran.iter().any(|words| words.len() >= first.len() && words.iter().zip(&first).all(|(a, b)| a == b))
+            ran.iter().any(|(dir, words)| {
+                words.len() >= first.len() && words.iter().zip(&first).all(|(a, b)| a == b) && inside(dir, &roots).is_some()
+            })
         }
         _ => false,
     };
@@ -295,6 +301,10 @@ pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
             continue;
         }
         let memory = index::parse(&text);
+        // The rule file holds the entries of the session's start, and the rule may name other work now.
+        if !entries_of(&memory, &memory.description).iter().any(|e| e == hit) {
+            continue;
+        }
         let whose = if memory.by == Rank::You { "the user's rule" } else { "a rule" };
         let line = format!(
             "Monot: {whose} for this repo, for work on `{}`: {}. Follow it now and for the rest of this session, also in \
@@ -356,13 +366,16 @@ mod tests {
         ] {
             assert_eq!(file_matches(glob, path), hit, "{glob} {path}");
         }
+        let started = std::time::Instant::now();
+        assert!(!file_matches(&format!("{}x", "**/a/".repeat(8)), &format!("{}b", "a/".repeat(48))));
+        assert!(started.elapsed().as_secs() < 1, "the time grows with the glob times the path, not as their power");
     }
 
     #[test]
     fn a_shell_line_is_cut_into_commands() {
         let cut = |line: &str| commands(line).iter().map(|c| c.join(" ")).collect::<Vec<_>>();
         assert_eq!(cut("cd web && A=1 B='x y' npm test || echo no; ls|wc -l &\nmake"), ["cd web", "npm test", "echo no", "ls", "wc -l", "make"]);
-        assert_eq!(cut("cat >web/a.js <<-'EOF' 2>&1\ncargo fmt\n\tEOF\necho \"a; b\" (c)"), ["cat web/a.js 2 1", "echo a; b", "c"]);
+        assert_eq!(cut("cat >web/a.js <<-'EOF' 2>&1\ncargo fmt\n\tEOF\necho \"a; b\" (c)"), ["cat web/a.js 2 1", "echo a; b", "(", "c", ")"]);
         assert_eq!(cut("grep x <<< web/a.js"), ["grep x web/a.js"]);
     }
 

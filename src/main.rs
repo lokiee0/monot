@@ -596,6 +596,8 @@ fn fork_copy(input: &Value, sid: &str, s: &mut Value) {
     if old["branch"] == s["branch"] {
         s["turns"] = old["turns"].clone();
     }
+    // Absent when the parent has no rule that names a file or a command.
+    let _ = fs::copy(home().join("sessions").join(format!("{parent}.rules")), home().join("sessions").join(format!("{sid}.rules")));
 }
 
 /// The hot cache: up to 3 memories of the session's scopes that the used signal said yes to in the most sessions,

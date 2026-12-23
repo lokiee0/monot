@@ -840,11 +840,15 @@ fn store(run: Run) -> Result<Value, Fail> {
     };
     // A rule that the person typed and the store already holds is theirs from now on, before any rewrite is weighed.
     for d in decided.iter().filter(|d| d.action == "skip" && d.address.starts_with(&own)) {
-        let typed = facts.get(d.fact).is_some_and(|f| new_rule(f) && f.rank == Rank::You);
-        let Some(seen) = before.get_mut(d.address.as_str()).filter(|_| typed) else { continue };
+        let Some(f) = facts.get(d.fact).filter(|f| new_rule(f) && f.rank == Rank::You) else { continue };
+        // A rule that changed during the call, or after an imported fact's session, is not what the person said.
+        let unmoved = before.get_mut(d.address.as_str()).filter(|seen| **seen == stat(&d.address));
+        let stale = rules.iter().any(|c| c.address == d.address && older(Some(f), c));
+        let Some(seen) = unmoved.filter(|_| !stale) else { continue };
         let Some(old) = stored(&d.address).filter(|m| m.kind == "preference" && m.by < Rank::You) else { continue };
-        let raised = Memory { by: Rank::You, updated: stamp(None), ..old };
+        let raised = Memory { by: Rank::You, updated: stamp(Some(f)), ..old };
         crate::write_atomic(&path_of(&d.address), &index::render(&raised))?;
+        date_file(&path_of(&d.address), Some(f))?;
         *seen = stat(&d.address);
     }
     let mut actions: HashMap<&str, usize> = HashMap::new();

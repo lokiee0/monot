@@ -5264,6 +5264,66 @@ fn a_skipped_extraction_run_leaves_the_waiting_lines() {
 }
 
 #[test]
+fn a_rule_that_changed_during_the_merge_call_is_not_raised() {
+    let (w, repo) = rules_world("raise-changed");
+    stored_rule(&w, &repo, "brief-a", "brief");
+    let file = repo.join("brief-a.md");
+    let edited = fs::read_to_string(&file).unwrap().replace("Stored rule brief-a", "Restored rule brief-a");
+    let (path, text) = (file.clone(), edited.clone());
+    let replies = vec![
+        answer(json!({"facts": [a_rule("same-a", "keep the old names")]})),
+        answer(json!({"decisions": [verdict(0, "skip", &format!("{APP}/brief-a"))]})),
+    ];
+    let p = Provider::start_with(replies, move |i| {
+        if i == 1 {
+            fs::write(&path, &text).unwrap();
+        }
+    });
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Please keep the old names.");
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+}
+
+#[test]
+fn an_import_raises_a_rule_only_from_a_session_that_is_newer_than_the_rule() {
+    let (w, repo) = rules_world("import-raise");
+    for (name, day) in [("older-rule", "2026-01-01"), ("newer-rule", "2026-02-01")] {
+        let source = format!("source: E0 {day}T00:00:00.000Z\nby: brief\n");
+        w.memory(&repo, name, "preference", &source, &format!("Stored rule {name}"), &format!("Stored rule {name}."));
+        let written = chrono(day);
+        fs::File::options().write(true).open(repo.join(format!("{name}.md"))).unwrap().set_modified(written).unwrap();
+    }
+    let newer = read(&repo, "newer-rule");
+    old_session(&w, "OLD1", &w.folder, "cli", &[
+        ("2026-01-20T09:00:00Z", user("Please keep the old names.")),
+        ("2026-01-20T09:01:00Z", said("Done.", None)),
+    ]);
+    let fact = |name: &str| {
+        let mut fact = a_rule(name, "keep the old names");
+        fact["lines"] = json!([1]);
+        fact
+    };
+    let p = Provider::start(vec![
+        answer(json!({"facts": [fact("same-a"), fact("same-b")]})),
+        answer(json!({"decisions": [
+            verdict(0, "skip", &format!("{APP}/older-rule")),
+            verdict(1, "skip", &format!("{APP}/newer-rule"))]})),
+    ]);
+    extraction_on(&w, &p);
+    import(&w, "S");
+    let older = read(&repo, "older-rule");
+    assert!(older.contains("\nby: you\n") && older.contains("\nupdated: OLD1 2026-01-20T"), "{older}");
+    assert!(fs::metadata(repo.join("older-rule.md")).unwrap().modified().unwrap() < chrono("2026-02-01"), "dated by the old session");
+    assert_eq!(read(&repo, "newer-rule"), newer, "an older session says nothing about a newer rule");
+}
+
+/// Midnight UTC of a day of 2026's first two months, as a file time.
+fn chrono(day: &str) -> SystemTime {
+    let (month, day) = (day[5..7].parse::<u64>().unwrap(), day[8..].parse::<u64>().unwrap());
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_767_225_600 + ((month - 1) * 31 + day - 1) * 86_400)
+}
+
+#[test]
 fn a_failing_batch_keeps_the_sessions_facts_and_stops_after_three_tries() {
     let (w, repo) = rules_world("waiting-fails");
     let list = waiting_file(&repo, "- Use tabs (A, 2026-03-02)\n");
@@ -5377,7 +5437,7 @@ fn a_command_rule_arrives_only_for_its_command() {
          for the rest of this session, also in what you changed before you saw this. ({APP}/tidy)"
     );
     habit_list(&w, "no", "startup").unwrap();
-    for command in ["echo cargo fmt", "cargo fmtx", "cargo test", "git commit -m 'cargo fmt'", "cat <<EOF > a\ncargo fmt\nEOF"] {
+    for command in ["cd /tmp && cargo fmt", "echo cargo fmt", "cargo fmtx", "cargo test", "git commit -m 'cargo fmt'", "cat <<EOF > a\ncargo fmt\nEOF"] {
         assert_eq!(bash(&w, "no", command), "", "{command}");
     }
     let commands = ["cargo fmt --all", "cd src && RUST_LOG=1 cargo fmt", "true; cargo fmt", "echo a | cargo fmt", "false || cargo  fmt 2>&1"];
@@ -5452,7 +5512,7 @@ fn one_call_gets_at_most_five_rules_and_2000_characters() {
 #[test]
 fn only_a_rule_that_is_still_stored_for_a_path_of_the_repo_arrives() {
     let (w, repo) = crowded_world("midwork-gone");
-    for name in ["gone", "flagged", "changed"] {
+    for name in ["gone", "flagged", "changed", "moved"] {
         old_rule(&w, &repo, name, 0, &format!("when: file:{name}/**\n"), &format!("Old {name} rule"));
     }
     habit_list(&w, "S", "startup");
@@ -5469,6 +5529,19 @@ fn only_a_rule_that_is_still_stored_for_a_path_of_the_repo_arrives() {
     assert_eq!(reads(&w, "S", "flagged/a.js"), "");
     old_rule(&w, &repo, "changed", 0, "when: file:changed/**\n", "New changed rule");
     assert!(reads(&w, "S", "changed/a.js").contains(": New changed rule. Follow"));
+    old_rule(&w, &repo, "moved", 0, "when: file:elsewhere/**\n", "Old moved rule");
+    assert_eq!(reads(&w, "S", "moved/a.js"), "", "the rule no longer names this path");
+}
+
+#[test]
+fn a_cd_inside_brackets_ends_with_the_bracket() {
+    let (w, repo) = crowded_world("midwork-brackets");
+    old_rule(&w, &repo, "web-payments", 0, "when: file:web/**\nby: you\n", PAYMENTS);
+    old_rule(&w, &repo, "top-level", 0, "when: file:*\n", "Keep the top folder small");
+    habit_list(&w, "S", "startup");
+    let root = called(&w, "S", "Grep", json!({"path": w.folder}), json!({}));
+    assert_eq!(root, "", "the repo root is no file of the repo");
+    assert!(bash(&w, "S", "(cd /tmp && pwd); cat web/a.js").starts_with(&payments_text()));
 }
 
 #[test]

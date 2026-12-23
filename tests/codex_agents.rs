@@ -735,6 +735,15 @@ fn codex_gets_a_left_out_rule_from_a_shell_command_and_from_a_patch() {
     let patch = "*** Begin Patch\n*** Update File: db/schema.sql\n*** Move to: api/schema.sql\n@@\n-a\n+b\n*** End Patch";
     let both = text(call("apply_patch", patch));
     assert!(both.contains(&format!("({APP}/patched)")) && both.contains(&format!("({APP}/moved)")), "{both}");
+
+    // A fork starts without its own start list, so it takes the rule file of its parent.
+    let fork = w.session(D, true);
+    assert!(!w.home.join(".monot/sessions").join(format!("{D}.rules")).exists());
+    let meta = fs::read_to_string(&fork.path).unwrap();
+    fs::write(&fork.path, meta.replace("\"source\":\"cli\"", &format!("\"forked_from_id\":\"{C}\",\"source\":\"cli\""))).unwrap();
+    w.run(&["handoff", "--codex"], &fork.input(&w, json!({"hook_event_name": "SessionStart", "source": "fork"})));
+    let extra = json!({"hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": "Bash", "tool_input": {"command": "cat ../web/a.js"}});
+    assert!(text(w.run(&["deliver", "--codex"], &fork.input(&w, extra))).contains(&format!("({APP}/shell)")));
 }
 
 #[test]

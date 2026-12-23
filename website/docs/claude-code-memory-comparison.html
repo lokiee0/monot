@@ -105,7 +105,7 @@
       <h2 id="working-together">How Monot works alongside built-in memory</h2>
       <ul>
         <li><strong>Read-only indexing of auto memory:</strong> Monot indexes Claude Code's topic files under <code>~/.claude/projects/&lt;slug&gt;/memory/</code> (skipping <code>MEMORY.md</code>, which Claude already loads). Monot never edits, deletes, or copies those files.</li>
-        <li><strong>No automatic edits to CLAUDE.md:</strong> A standing rule of a repo is saved as a memory, and each new session lists it. Monot adds it to <code>CLAUDE.md</code> or <code>AGENTS.md</code> only when you run <code>monot suggestions --apply &lt;n&gt;</code>.</li>
+        <li><strong>No automatic edits to CLAUDE.md:</strong> A standing rule of a repo is saved as a memory, and each new session lists it, as far as the list has room. Monot adds it to <code>CLAUDE.md</code> or <code>AGENTS.md</code> only when you run <code>monot suggestions --apply &lt;n&gt;</code>.</li>
         <li><strong>Clean boundaries:</strong> Put durable team rules in <code>CLAUDE.md</code>, let auto memory keep its own notes if you like it, and let Monot handle branch handoffs, post-session fact extraction, and prompt-gated recall.</li>
       </ul>
     </article>
