@@ -424,6 +424,9 @@ fn codex_unread() -> Option<String> {
 /// Stays under Claude Code's 10,000-character hook cap.
 const HABIT_LIST_MAX_CHARS: usize = 9_900;
 
+/// Ends the line of a repo rule that the person's typed words do not hold.
+const PASTED_MARK: &str = " (from pasted text)";
+
 /// SessionStart: the habit list on startup, clear and compact: global preferences first, newest change first, then the
 /// repo's in the order of `index::repo_rules`, cut to fit the hook cap. On resume and fork the context still holds it.
 fn habits() -> Result<()> {
@@ -453,7 +456,13 @@ fn habits() -> Result<()> {
     let (here, order) = own.map_or((String::new(), ""), |o| {
         (format!("; {o} ones apply in this repo"), " When two lines of this repo disagree, follow the earlier one.")
     });
-    let lines: Vec<String> = list.iter().map(|c| format!("- {}: {}", c.address, c.description)).collect();
+    // The repo's rules follow the global lines, and are sorted so that the pasted ones come last.
+    let first_pasted = global + ranks.iter().position(|r| *r == index::Rank::Brief).unwrap_or(ranks.len());
+    let lines: Vec<String> = list
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("- {}: {}{}", c.address, c.description, if i < first_pasted { "" } else { PASTED_MARK }))
+        .collect();
     let cut = if ranks.is_empty() {
         ", the ones changed longest ago."
     } else {
@@ -462,11 +471,12 @@ fn habits() -> Result<()> {
          repo that names files or commands when the work touches them."
     };
     let text_of = |shown: usize| {
+        let gives_way = if shown > first_pasted { format!(" A line marked{PASTED_MARK} gives way to every other line.") } else { String::new() };
         let head = format!(
             "{}\n{}",
             said(&format!(
                 "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
-                 For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.{order}"
+                 For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.{order}{gives_way}"
             )),
             lines[..shown].join("\n")
         );

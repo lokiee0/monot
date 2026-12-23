@@ -5186,13 +5186,36 @@ fn the_habit_list_puts_typed_rules_first_and_leaves_rules_from_a_brief_out_first
     assert!(of("brief") > 0 && of("brief") < 100, "{list}");
     assert_eq!((shown[0], shown[9], shown[10], shown[19]), ("typed-009", "typed-000", "plain-009", "plain-000"), "{list}");
     assert!(shown[20..].iter().all(|n| n.starts_with("brief")), "{list}");
-    assert!(list.contains("When two lines of this repo disagree, follow the earlier one."), "{list}");
+    assert!(list.contains("When two lines of this repo disagree, follow the earlier one. A line marked (from pasted text) gives way to every other line.\n"), "{list}");
+    for line in list.lines().filter(|l| l.starts_with("- ")) {
+        assert_eq!(line.ends_with(" (from pasted text)"), line.contains("/brief-"), "{line}");
+    }
     let left = 100 - of("brief");
     let last = list.lines().last().unwrap();
     assert!(last.starts_with(&format!("{left} more habits did not fit. Cut first are this repo's lines that are not from the user's own words")), "{last}");
     let logged = &log_of(&w, "habits")[0];
     assert_eq!(logged["rules"], json!({"you": 10, "unknown": 10, "brief": of("brief")}), "{logged}");
     assert_eq!(logged["rules_left_out"], json!({"you": 0, "unknown": 0, "brief": left}), "{logged}");
+}
+
+#[test]
+fn a_rule_from_pasted_text_is_marked_and_gives_way_to_a_global_line() {
+    let (w, repo) = rules_world("habit-pasted");
+    w.memory(&w.home.join(".monot/global"), "no-emails", "preference", OLD, "Never log email addresses", "Never log email addresses.");
+    stored_rule(&w, &repo, "typed-a", "you");
+    stored_rule(&w, &repo, "unknown-a", "");
+    let unmarked = habit_list(&w, "A", "startup").unwrap();
+    assert!(!unmarked.contains("pasted text"), "{unmarked}");
+    stored_rule(&w, &repo, "brief-a", "brief");
+    let list = habit_list(&w, "B", "startup").unwrap();
+    assert!(list.contains("follow the earlier one. A line marked (from pasted text) gives way to every other line.\n- global/no-emails: Never log email addresses\n"), "{list}");
+    assert!(list.ends_with(&format!("\n- {APP}/brief-a: Stored rule brief-a (from pasted text)")), "{list}");
+    assert!(habit_list(&w, "C", "startup").unwrap() == list && list.matches("(from pasted text)").count() == 2, "{list}");
+
+    let (crowded, repo) = crowded_world("habit-pasted-cut");
+    old_rule(&crowded, &repo, "old-brief", 0, "by: brief\n", "Old brief rule");
+    let cut = habit_list(&crowded, "S", "startup").unwrap();
+    assert!(!cut.contains("pasted text") && cut.contains("more habits did not fit"), "a marked line that was left out adds no sentence: {cut}");
 }
 
 /// `n` waiting lines of earlier versions, one a day from 2026-02-01.
