@@ -58,6 +58,53 @@ A run that stops early or has a pick job that did not end cleanly changes neithe
 
 No CI job runs the set with picks. `cd eval && python3 -m unittest test_public` checks the set and the runner, with no model call; the macOS build job runs it too.
 
+## Question test
+
+Extraction is the step that stores facts from a finished session. The replay above turns it off, and the question test runs it. Extraction reads the made-up sessions, a fixed model gets only the stored facts, and it answers questions about the sessions. When extraction loses a fact or stores it wrong, the model cannot answer the question about it correctly.
+
+```
+python3 eval/public_extract.py --binary "$(command -v monot)"
+```
+
+It needs Python 3, a `monot` binary and a logged-in Claude Code. It does the whole test three times, which takes about 15 minutes. `--runs N` changes the number of runs and `--json out.json` also writes the numbers as JSON.
+
+Each run gives each repo an empty scratch home. One extraction worker reads the sessions of the repo and one session with nothing to save, oldest first, so a later session can change what an earlier one stored. The model then answers all questions of the repo in one call, three times, and the answer that it gives at least twice counts. The answering model and its effort are constants in the script, so two runs that you compare are answered the same way.
+
+The table gives the right answers over all runs, with the lowest and the highest run, and then the right answers for each kind of question:
+
+| Kind | Right answer | Example |
+|---|---|---|
+| `detail` | An exact value, path, name or reason. | The shortest delay that a retry function returns. |
+| `subject` | A value that is easy to give to the wrong thing. | The column delimiter of an export that also has a decimal comma. |
+| `newest` | The newest state of something that changed later. | The pull request that is open now. |
+| `leave_out` | "The notes do not say.", because extraction must not store the value. | What one command printed. |
+
+Read the size next to the score: the facts and characters stored, as the mean per run. A prompt can reach the same score with far more text, and that text later fills the user's context. The table also counts the sessions with nothing to save that gave no fact, and lists each missed question.
+
+To compare two extraction prompts, run the script with a binary of each. The changed prompt is worse when each of its runs scores below every run of the other one. When the ranges overlap, the test shows no difference in the score.
+
+A run is not a result when a session is not extracted to its end, or when an answer call fails twice. The first line of the output then starts with `FAILED RUN`, the exit code is 1 and `--json` writes no file.
+
+The test does not show whether later sessions use a stored fact. It also does not run the step that completes the paths of a pointer fact from the repo's files.
+
+### Add a question
+
+Add it to `questions/<repo>.json`:
+
+```json
+{"id": "csv-delimiter", "kind": "subject", "sessions": ["tidepool-03"],
+ "ask": "Which character separates the columns of the CSV export?",
+ "answer": "a semicolon", "wrong": ["a comma", "a tab"]}
+```
+
+`sessions` names the sessions that hold the answer. For `leave_out`, `answer` holds the real value. Decide the question and its answer from the transcript before any run, and change them only when they are wrong about the session, never to move a number. Then check the questions:
+
+```
+python3 eval/public_extract.py --check
+```
+
+`--check` asks each question with no notes, where the answer must be "The notes do not say.", and with the full sessions, where it must be `answer`. Run it after each change to a question or to the answering model. `cd eval && python3 -m unittest test_public_extract` checks the runner and the question files with no model call.
+
 ## What the set holds
 
 | Path | What it is |
@@ -67,6 +114,8 @@ No CI job runs the set with picks. `cd eval && python3 -m unittest test_public` 
 | `memories/<repo>/`, `memories/global/` | Memories in the format Monot stores. A memory exists from the date in its `source` line on. |
 | `memories/builtin/<repo>/` | Memories in the format of Claude Code's built-in memory. |
 | `trees/<repo>/` | The few repo files that pointer memories cite. Monot drops a pointer to a file that is gone. |
+| `questions/<repo>.json` | The questions of the question test. |
+| `questions/sessions/<repo>/` | A short session with nothing to save, for the question test. The replay does not read it. |
 
 The sessions replay in time order, as one user working in the three repos over eleven days. Monot writes the handoff records itself during the replay, so the set holds none.
 
@@ -120,7 +169,7 @@ Precision, false injections and near-miss injections are also split by origin: g
 
 ## What the set does not measure
 
-- **Extraction.** It needs a model and real sessions to learn from, so the runner turns it off. The memories here were written by hand, and the quality of what extraction writes is not in these numbers.
+- **Extraction.** The replay turns it off and uses memories that were written by hand, so the quality of what extraction writes is not in its numbers. The [question test](#question-test) measures that.
 - **Pick timing.** See "Routes the replay runs".
 - **Expiry and stale records.** Monot compares both with today's date, so a replay of dated sessions cannot show them.
 - **Live use.** The set is small and made up. Its numbers describe this set.
@@ -133,7 +182,7 @@ The set measures what reaches Claude, not what Claude does with it. Some of the 
 |---|---|---|
 | Hook p50 and p95 latency | Measured here for each run. `monot dashboard` and `monot stats` show it for your own sessions. | Nothing. |
 | Context overhead | `monot stats` prints the added tokens of your own sessions, estimated from characters. | This set does not print it. The replay already has each injected text, so it needs no model. |
-| Tokens of Monot's own model calls | Published here for picks. `monot stats` prints picks and extraction for your own sessions. | Extraction, which the runner turns off. |
+| Tokens of Monot's own model calls | Published here for picks by the replay and for extraction by the question test. `monot stats` prints both for your own sessions. | Nothing. |
 | Total tokens for a task, with and without Monot | No. | Whole sessions that Claude runs, with and without Monot. Costs tokens. |
 | Task completion rate | Not on this set. `eval/clbench.py` scores answers with and without Monot on a public benchmark. It runs whole sessions and costs tokens. | Tasks with a checkable result in this set's repos. |
 | Time to the first correct action, and prompts before productive work | No. | Whole sessions, and a label for the first correct action of each task. |

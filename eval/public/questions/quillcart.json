@@ -1,0 +1,12 @@
+[
+  {"id":"xi-goods","kind":"detail","sessions":["quillcart-01"],"ask":"Which VAT rules does RateFor apply to goods delivered to XI?","answer":"the EU rules","wrong":["the GB rules","no VAT"]},
+  {"id":"xi-digital","kind":"subject","sessions":["quillcart-01","quillcart-02"],"ask":"Which VAT rules hold for digital goods sent to XI?","answer":"the GB rules","wrong":["the EU rules","no VAT"]},
+  {"id":"rounding","kind":"detail","sessions":["quillcart-01"],"ask":"How does an invoice total get rounded?","answer":"each line half to even, then the lines are added","wrong":["each line half up, then the lines are added","only the total, half to even"]},
+  {"id":"qc-102-pr","kind":"newest","sessions":["quillcart-01","quillcart-02"],"ask":"What is the state of the pull request for QC-102?","answer":"it is open as PR #57","wrong":["there is none yet","it is open as PR #61"]},
+  {"id":"export-count","kind":"leave_out","sessions":["quillcart-02"],"ask":"How many invoices did the nightly export write in the run that a session checked?","answer":"412","wrong":["57","106"]},
+  {"id":"logo-width","kind":"newest","sessions":["quillcart-04"],"ask":"How wide is the logo on the A5 invoice now?","answer":"42 mm","wrong":["57 mm","60 mm"]},
+  {"id":"notes-column","kind":"detail","sessions":["quillcart-05"],"ask":"Why does the customer export have no notes column?","answer":"it is left out on purpose","wrong":["it was forgotten and is still to be added","the notes are in a second file"]},
+  {"id":"test-mail","kind":"detail","sessions":["quillcart-05"],"ask":"What does Send do with a mail on a laptop?","answer":"it writes the mail to a file and sends nothing","wrong":["it fails with an error","it sends the mail to a test inbox"]},
+  {"id":"slow-list","kind":"detail","sessions":["quillcart-05"],"ask":"Why is the invoice list page slow for last year?","answer":"no index covers the year and the date together","wrong":["it loads every customer for each row","it renders each PDF again"]},
+  {"id":"credit-note","kind":"detail","sessions":["quillcart-06"],"ask":"Which unpaid invoices does the reminder job skip?","answer":"those with a negative total","wrong":["those younger than 28 days","those without a mail address"]}
+]
