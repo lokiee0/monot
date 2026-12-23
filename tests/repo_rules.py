@@ -250,7 +250,7 @@ class Site(unittest.TestCase):
             self.assertIn("<loc>%s</loc>" % url, sitemap, "website/sitemap.xml")
             card = "assets/og/%s.png" % ("home" if path == PAGES[0] else "docs-" + os.path.basename(path)[:-5])
             self.assertTrue(os.path.exists("website/" + card), "%s: make its share image %s" % (path, card))
-            self.assertEqual(set(re.findall(r'(?:og|twitter):image" content="([^"]*)"', page)), {SITE + card}, path)
+            self.assertEqual([u.partition("?")[0] for u in set(re.findall(r'(?:og|twitter):image" content="([^"]*)"', page))], [SITE + card], path)
 
     def test_the_docs_pages_hold_the_same_nav_list_and_footer(self):
         llms, first = read("website/llms.txt"), None
