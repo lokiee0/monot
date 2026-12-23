@@ -20,7 +20,8 @@ use std::io::{self, IsTerminal, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
-use ui::{BORDER, DIM, LIME, age, bold, cut, fg, span};
+pub(crate) use ui::cut;
+use ui::{BORDER, DIM, LIME, age, bold, fg, span};
 
 pub const HELP: &str = "\
 Usage: monot dashboard
