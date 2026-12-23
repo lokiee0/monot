@@ -215,6 +215,7 @@ impl Server {
         );
         let now = crate::now_ms();
         let file = index::render(&index::Memory {
+            by: index::Rank::Unknown,
             name: stem.clone(),
             description,
             expires: if p.kind == "state" {
@@ -261,16 +262,7 @@ impl Server {
         if !path.is_file() {
             return Err(format!("no memory at {address}"));
         }
-        fs::remove_file(&path).map_err(|e| e.to_string())?;
-        let stem = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let copies = replaced_copies(&path, &stem)
-            .into_iter()
-            .filter(|c| fs::remove_file(c).is_ok())
-            .count();
+        let copies = delete_fact(&path).map_err(|e| e.to_string())?;
         self.log("forget", json!({"address": address, "replaced": copies}));
         Ok(match copies {
             0 => format!("Forgot {address} ({})", path.display()),
@@ -632,6 +624,13 @@ pub(crate) fn replaced_copies(path: &Path, stem: &str) -> Vec<PathBuf> {
                 .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
         })
         .collect()
+}
+
+/// Deletes a fact's file and its replaced copies, and returns how many copies went.
+pub(crate) fn delete_fact(path: &Path) -> std::io::Result<usize> {
+    fs::remove_file(path)?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    Ok(replaced_copies(path, &stem).into_iter().filter(|c| fs::remove_file(c).is_ok()).count())
 }
 
 /// The file name of a copy in `replaced/`: the stem and the UTC second, without colons.

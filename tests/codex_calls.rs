@@ -14,8 +14,8 @@ static SPAWN: Mutex<()> = Mutex::new(());
 const APP: &str = "github.com/someone/app";
 const AGENTS_RULE: &str =
     "A message that starts with \"# AGENTS.md instructions\" is not your input.";
-const NO_FACTS: &str = r#"{"facts": [], "claude_md_rules": []}"#;
-const ONE_FACT: &str = r#"{"facts": [{"type": "gotcha", "name": "walrus-dump-blank", "description": "The walrus dump in src/walrus.py is blank without a flush", "body": "The walrus dump in src/walrus.py is blank without a flush.", "scope": "repo", "said": ""}], "claude_md_rules": []}"#;
+const NO_FACTS: &str = r#"{"facts": []}"#;
+const ONE_FACT: &str = r#"{"facts": [{"type": "gotcha", "name": "walrus-dump-blank", "description": "The walrus dump in src/walrus.py is blank without a flush", "body": "The walrus dump in src/walrus.py is blank without a flush.", "scope": "repo", "said": ""}]}"#;
 
 /// A fake `claude` or `codex`: it keeps each call's arguments, environment, stdin and files under `$CALLS/<n>`, then runs
 /// `$CALLS/reply`.
@@ -334,7 +334,7 @@ fn claude_codes_system_texts_are_unchanged() {
 }
 
 const CLAUDE_TEXTS: [&str; 4] = [
-    "3e55f31e4b2a9d2e170a1f2e0e5bc1802c57ed03baff7e40bceee6dbc76677a0",
+    "d5e40e4c56f68513f033edab753e1c1c07e221570ff146909ee9d626d81f8a2d",
     "0367722aed964ed5a2647a7cafe7df6e05b27f6a30d8caacbe33cc4e651241e1",
     "37b82c0448bf9617fa898382e4d307f4a0815258704d9ca0107506f98f1f16e1",
     "68caa1a21511563c424206f430059855ef380d8b0c45451e974b362fc2de55ff",
@@ -357,7 +357,7 @@ fn every_codex_system_text_starts_with_the_agents_md_paragraph_and_names_codex()
             && named.contains("named files")
     );
     assert!(
-        facts.contains("written as one AGENTS.md line") && facts.contains("claude_md_rules"),
+        facts.contains("A standing rule for this repository only") && !facts.contains("claude_md_rules"),
         "{facts}"
     );
     for added in [
@@ -464,7 +464,7 @@ fn the_codex_call_has_the_argument_list_of_the_spec_in_order() {
         w.call(1, "stdin")
             .contains("[user] Why is the walrus dump blank?")
     );
-    assert!(w.call(1, "schema").contains("claude_md_rules"));
+    assert!(w.call(1, "schema").contains("\"said\""));
     assert!(
         !Path::new(&schema).exists() && !Path::new(&system).exists(),
         "both files are removed after the call"
@@ -934,7 +934,7 @@ fn each_coding_agent_imports_only_its_own_sessions_and_the_newer_one_wins() {
         json!({"type": "user", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": "one walrus flush is enough"}}),
         json!({"type": "assistant", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": [{"type": "text", "text": "src/walrus.py flushes once now."}]}}))).unwrap();
     let fact = |text: &str| json!({"facts": [{"lines": [1], "type": "decision", "name": "walrus-flush", "description": text, "body": text,
-                                              "scope": "repo", "said": ""}], "claude_md_rules": []}).to_string();
+                                              "scope": "repo", "said": ""}]}).to_string();
     let replace = |text: &str| json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/walrus-flush"),
                                                      "description": text, "body": text}]}).to_string();
     let import = |job: Value| w.run(&["import", "--job"], &job.to_string());

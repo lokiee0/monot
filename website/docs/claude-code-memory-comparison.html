@@ -85,7 +85,7 @@
             <tr><td><strong>Stale data control</strong></td><td>Manual or <code>/doctor prompt-audit</code></td><td>Claude trims <code>MEMORY.md</code> near cap</td><td>30-day default transcript cleanup</td><td>14-day state expiry, file/symbol rot check, 7-day handoff retirement, <code>flag</code> + reconcile</td></tr>
             <tr><td><strong>Facts saved after a session</strong></td><td>Manual</td><td>Claude takes notes during the session</td><td>None</td><td>Automatic, after the session ends or 30 quiet minutes, without repeats</td></tr>
             <tr><td><strong>Open and edit</strong></td><td>Markdown in the repo or <code>~/.claude/</code></td><td>Markdown under <code>~/.claude/projects/</code></td><td>JSONL transcripts, an internal format</td><td>Markdown under <code>~/.monot/</code>, and <code>monot restore</code> for earlier versions</td></tr>
-            <tr><td><strong>Upkeep</strong></td><td>You prune it as the repo grows</td><td>Little. Review it with <code>/memory</code></td><td>You name and pick sessions</td><td>Little. <code>monot suggestions</code> proposes <code>CLAUDE.md</code> lines for you to approve</td></tr>
+            <tr><td><strong>Upkeep</strong></td><td>You prune it as the repo grows</td><td>Little. Review it with <code>/memory</code></td><td>You name and pick sessions</td><td>Little. <code>monot suggestions</code> lists the repo's rules and can add one to <code>CLAUDE.md</code></td></tr>
           </tbody>
         </table>
       </div>
@@ -105,7 +105,7 @@
       <h2 id="working-together">How Monot works alongside built-in memory</h2>
       <ul>
         <li><strong>Read-only indexing of auto memory:</strong> Monot indexes Claude Code's topic files under <code>~/.claude/projects/&lt;slug&gt;/memory/</code> (skipping <code>MEMORY.md</code>, which Claude already loads). Monot never edits, deletes, or copies those files.</li>
-        <li><strong>No automatic edits to CLAUDE.md:</strong> When extraction notices a standing repository rule, it writes a line to <code>claude-md-suggestions.md</code>. You decide whether to append it with <code>monot suggestions --apply &lt;n&gt;</code> or discard it.</li>
+        <li><strong>No automatic edits to CLAUDE.md:</strong> A standing rule of a repo is saved as a memory, and each new session lists it. Monot adds it to <code>CLAUDE.md</code> or <code>AGENTS.md</code> only when you run <code>monot suggestions --apply &lt;n&gt;</code>.</li>
         <li><strong>Clean boundaries:</strong> Put durable team rules in <code>CLAUDE.md</code>, let auto memory keep its own notes if you like it, and let Monot handle branch handoffs, post-session fact extraction, and prompt-gated recall.</li>
       </ul>
     </article>

@@ -76,8 +76,14 @@ fn import_schema() -> String {
         .replacen(r#"["type", "name""#, r#"["lines", "type", "name""#, 1)
 }
 
-pub(super) fn merge_system() -> String {
-    swapped(MERGE, &MERGE_SWAPS) + MERGE_SCHEMA
+pub(super) fn merge_system(rules: bool, waiting: bool) -> String {
+    let mut text = swapped(MERGE, &MERGE_SWAPS);
+    if rules && waiting {
+        text = with_paragraph(&text, &format!("{RULE_RULE} {WAITING_RULE}"));
+    } else if rules {
+        text = with_paragraph(&text, RULE_RULE);
+    }
+    text + MERGE_SCHEMA
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -463,8 +469,8 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
 
 type Numbered = (Vec<usize>, Value);
 
-/// The reply's facts, each with its entry numbers, and its rules. A malformed fact costs only itself.
-fn imported(content: &str) -> Option<(Vec<Numbered>, Vec<String>)> {
+/// The reply's facts, each with its entry numbers. A malformed fact costs only itself.
+fn imported(content: &str) -> Option<Vec<Numbered>> {
     let v: Value = serde_json::from_str(content).ok()?;
     let mut facts = v["facts"].as_array()?.clone();
     let facts = facts.iter_mut().map(|f| {
@@ -472,8 +478,7 @@ fn imported(content: &str) -> Option<(Vec<Numbered>, Vec<String>)> {
         let lines = lines.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|n| n as usize);
         (lines.collect(), f.take())
     });
-    let rules = v["claude_md_rules"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string);
-    Some((facts.collect(), rules.collect()))
+    Some(facts.collect())
 }
 
 fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
@@ -501,7 +506,7 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
         let mut usage = Usage::default();
         let schema = import_schema();
         (s.deadline, s.tries) = (LIMIT, 1);
-        let (proposed, rules) =
+        let proposed =
             ask(&s, &facts_system(&import_text(), &schema), &user, ("facts", &schema), &mut usage, imported)?;
         s.tries = 2;
         line["proposed"] = json!(proposed.len());
@@ -537,14 +542,13 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
             ix,
             scopes,
             ended: crate::now_ms(),
-            date: today.to_string(),
             facts,
-            rules,
             given: vec![],
             flagged: vec![],
             screen,
             usage,
             detail: line,
+            waiting: false,
         })?;
         keep(read)?;
         let saved = line["new"].as_u64().unwrap_or(0) + line["replaced"].as_u64().unwrap_or(0) + line["reconciled"].as_u64().unwrap_or(0);
@@ -590,7 +594,7 @@ mod tests {
         let text = import_text();
         assert!(text.contains(LIST) && !text.contains("The transcript is condensed"), "{text}");
         assert!(text.contains("- secrets, keys, tokens or passwords"));
-        assert!(!merge_system().contains("last new turn ended"));
+        assert!(!merge_system(false, false).contains("last new turn ended"));
         let schema: Value = serde_json::from_str(&import_schema()).unwrap();
         let fact = &schema["properties"]["facts"]["items"];
         assert_eq!(fact["required"].as_array().unwrap().len(), fact["properties"].as_object().unwrap().len());

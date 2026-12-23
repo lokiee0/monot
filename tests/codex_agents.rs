@@ -594,8 +594,8 @@ fn a_suggested_line_goes_into_the_file_that_each_program_with_monot_reads() {
     ];
     // Monot in Claude Code, in Codex; then the files for each folder above.
     let table: [(bool, bool, [&[&str]; 6]); 4] = [
-        (false, false, [&[C], &[G], &[C], &[C], &[C], &[G]]),
-        (true, false, [&[C], &[G], &[C], &[C], &[C], &[G]]),
+        (false, false, [&[G], &[G], &[C], &[C], &[C], &[G]]),
+        (true, false, [&[G], &[G], &[C], &[C], &[C], &[G]]),
         (false, true, [&[G], &[G], &[G], &[G], &[G], &[G]]),
         (true, true, [&[G], &[G], &[C, G], &[C, G], &[G], &[G]]),
     ];
@@ -681,6 +681,28 @@ fn apply_never_replaces_an_agents_md_that_it_cannot_read() {
         "# c\n",
         "nothing is half applied"
     );
+}
+
+#[test]
+fn codex_gets_the_typed_rules_of_a_repo_first() {
+    let w = World::new("rule-order");
+    let repo = w.home.join(".monot/repos").join(APP);
+    fs::create_dir_all(&repo).unwrap();
+    for (name, day, by) in [("from-a-brief", 9, "by: brief\n"), ("typed", 1, "by: you\n"), ("old", 5, "")] {
+        fs::write(
+            repo.join(format!("{name}.md")),
+            format!("---\nname: {name}\ndescription: Rule {name}\nmetadata:\n  type: preference\nsource: s 2026-01-0{day}T00:00:00.000Z\n{by}---\n\nRule {name}.\n"),
+        )
+        .unwrap();
+    }
+    let s = w.session(C, true);
+    let out = w.run(&["habits", "--codex"], &s.input(&w, json!({"source": "startup"})));
+    let out: Value = serde_json::from_str(&out).unwrap();
+    let list = out["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    let at = |name: &str| list.find(&format!("- {APP}/{name}: ")).unwrap_or_else(|| panic!("{name}: {list}"));
+    assert!(at("typed") < at("old") && at("old") < at("from-a-brief"), "{list}");
+    assert!(list.contains("When two lines of this repo disagree, follow the earlier one."), "{list}");
+    assert!(list.contains("mcp__monot__recall") && !list.contains("Claude"), "{list}");
 }
 
 #[test]

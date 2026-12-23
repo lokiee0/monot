@@ -14,8 +14,8 @@ Monot lets you start a fresh Claude Code or Codex session without reconstructing
 2. **Post-session fact extraction**: After a session ends (or sits quiet for 30 minutes), a background worker extracts lasting facts (`decision`, `preference`, `pointer`, `state`, `gotcha`), deduplicates repeats, and reconciles outdated facts.
 3. **Selective prompt recall**: On `UserPromptSubmit`, Monot searches its local SQLite FTS5 cache (`~/.monot/index.db`) in milliseconds — no LLM on the prompt path — injecting at most 3 memories (~400 tokens / 1,040 chars) clearing score `1.50` or matching a shared ticket ID, 3–6 digit PR number, or path. Silence is the default below 10 memories or on prompts under 4 words without an identifier.
 4. **Optional background pick**: When `pick = true` (default; Claude Code 2.1.196+, or Codex), a background model call can add at most 1 extra memory on the assistant's next tool call (capped at `pick_cap = 50` per context window, all the text the assistant sees at one time).
-5. **Standing habit list**: At `SessionStart`, `/clear`, and `/compact`, Monot lists global and repo `preference` facts.
-6. **Works alongside Claude Code's built-in memory**: Monot indexes `~/.claude/projects/<slug>/memory/` topic files read-only (skipping `MEMORY.md`) and never edits `CLAUDE.md` or `AGENTS.md` automatically (`monot suggestions` lets you apply or drop proposed rules). It does not read Codex's own memories.
+5. **Standing habit list**: At `SessionStart`, `/clear`, and `/compact`, Monot lists global and repo `preference` facts, the repo rules you said first.
+6. **Works alongside Claude Code's built-in memory**: Monot indexes `~/.claude/projects/<slug>/memory/` topic files read-only (skipping `MEMORY.md`) and never edits `CLAUDE.md` or `AGENTS.md` automatically (`monot suggestions --apply` adds a rule when you ask). It does not read Codex's own memories.
 
 ## Prerequisites and limitations
 
@@ -62,7 +62,7 @@ monot doctor
 - `monot dashboard` — live terminal TUI (Overview 24 h, Live feed, Trends 30 d, health checks)
 - `monot stats [--memories] [FROM [TO]]` — daily counts, used signal, added tokens, and model tokens
 - `monot restore <address> [--to <n|time>]` — list and restore previous copies of rewritten memories
-- `monot suggestions [--apply <n> | --drop <n>]` — review proposed `CLAUDE.md` or `AGENTS.md` rules
+- `monot suggestions [--apply <n> | --drop <n>]`: list the repo's rules, add one to `CLAUDE.md` or `AGENTS.md`, or delete one
 
 ## MCP tools
 

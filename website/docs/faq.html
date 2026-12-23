@@ -68,7 +68,7 @@
       <p>You can, when you want to continue that conversation. <code>claude --resume</code> restores the session's history, or its compacted summary and the messages after it; in Codex, use <code>codex resume</code>. Monot is for a fresh conversation: it starts with an empty context window (all the text the assistant sees at one time) and adds only the branch's handoff record and the few facts that match your prompt. See <a href="claude-code-memory-comparison.html#resume-vs-fresh">Resuming vs starting fresh</a>.</p>
 
       <h3 id="works-with-claude-md">Does Monot work with <code>CLAUDE.md</code>?</h3>
-      <p>Yes. Keep team rules and build instructions in <code>CLAUDE.md</code> or <code>AGENTS.md</code>. Monot never writes to either file automatically; instead, extraction writes proposed standing rules to a suggestions list you review with <code>monot suggestions</code>.</p>
+      <p>Yes. Keep team rules and build instructions in <code>CLAUDE.md</code> or <code>AGENTS.md</code>. Monot never writes to either file automatically. It keeps the standing rules it learns as memories and lists them at each session start, and <code>monot suggestions --apply</code> adds one to a file.</p>
 
       <h2 id="git-and-sessions">Git branches, worktrees, and repos</h2>
 

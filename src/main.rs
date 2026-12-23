@@ -423,14 +423,8 @@ fn codex_unread() -> Option<String> {
 /// Stays under Claude Code's 10,000-character hook cap.
 const HABIT_LIST_MAX_CHARS: usize = 9_900;
 
-/// The full time of the last change, from `updated` or else `source`, as `index::date_of` reads them.
-fn changed_at(c: &index::Candidate) -> &str {
-    let stamp = if c.updated.is_empty() { &c.source } else { &c.updated };
-    stamp.split_whitespace().nth(1).unwrap_or("")
-}
-
-/// SessionStart: the habit list on startup, clear and compact: global preferences first, then the repo's, each group
-/// newest change first, cut to fit the hook cap. On resume and fork the context still holds the earlier list.
+/// SessionStart: the habit list on startup, clear and compact: global preferences first, newest change first, then the
+/// repo's in the order of `index::repo_rules`, cut to fit the hook cap. On resume and fork the context still holds it.
 fn habits() -> Result<()> {
     let input = read_input()?;
     let sid = session_id(&input)?;
@@ -441,24 +435,36 @@ fn habits() -> Result<()> {
     let (ix, scopes) = index::open_for(&home(), &user_home(), repo.as_ref())?;
     let own = repo.as_ref().map(|r| format!("{}/", r.identity));
     let now = now_ms() as i64;
-    let mut list: Vec<_> = ix
-        .all(&scopes)?
-        .into_iter()
-        .filter(|c| c.kind == "preference" && index::flag_note(c, now).is_none())
-        .filter(|c| c.address.starts_with("global/") || own.as_deref().is_some_and(|o| c.address.starts_with(o)))
-        .collect();
+    let (mut list, rest): (Vec<_>, Vec<_>) = ix.all(&scopes)?.into_iter().partition(|c| c.address.starts_with("global/"));
+    list.retain(|c| c.kind == "preference" && index::flag_note(c, now).is_none());
+    list.sort_by_key(|c| (std::cmp::Reverse(index::changed_at(c).to_string()), c.address.clone()));
+    let global = list.len();
+    let mut ranks = vec![];
+    if let Some(own) = &own {
+        for (rank, c) in index::repo_rules(&home(), rest, own, now) {
+            ranks.push(rank);
+            list.push(c);
+        }
+    }
     if list.is_empty() {
         return Ok(());
     }
-    list.sort_by_key(|c| (!c.address.starts_with("global/"), std::cmp::Reverse(changed_at(c).to_string()), c.address.clone()));
-    let here = own.map_or(String::new(), |o| format!("; {o} ones apply in this repo"));
+    let (here, order) = own.map_or((String::new(), ""), |o| {
+        (format!("; {o} ones apply in this repo"), " When two lines of this repo disagree, follow the earlier one.")
+    });
     let lines: Vec<String> = list.iter().map(|c| format!("- {}: {}", c.address, c.description)).collect();
+    let cut = if ranks.is_empty() {
+        ", the ones changed longest ago."
+    } else {
+        ". Cut first are this repo's lines that are not from the user's own words, then ones of unknown origin, then the \
+         user's own, then global ones; in each group the ones changed longest ago go first."
+    };
     let text_of = |shown: usize| {
         let head = format!(
             "{}\n{}",
             said(&format!(
                 "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
-                 For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first."
+                 For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.{order}"
             )),
             lines[..shown].join("\n")
         );
@@ -467,7 +473,7 @@ fn habits() -> Result<()> {
             left => format!(
                 "{head}\n{}",
                 said(&format!(
-                    "{left} more habits did not fit, the ones changed longest ago in their group. To look for one, call mcp__plugin_monot_monot__recall with words of the task as `query`."
+                    "{left} more habits did not fit{cut} To look for one, call mcp__plugin_monot_monot__recall with words of the task as `query`."
                 ))
             ),
         }
@@ -480,8 +486,13 @@ fn habits() -> Result<()> {
         }
     }
     let text = text_of(shown);
-    let global = list[..shown].iter().filter(|c| c.address.starts_with("global/")).count();
-    log(json!({"event": "habits", "session": sid, "lines": shown, "global": global, "repo": shown - global,
+    let count = |ranks: &[index::Rank]| {
+        let of = |rank| ranks.iter().filter(|r| **r == rank).count();
+        json!({"you": of(index::Rank::You), "unknown": of(index::Rank::Unknown), "brief": of(index::Rank::Brief)})
+    };
+    let (seen, left_out) = ranks.split_at(shown.saturating_sub(global));
+    log(json!({"event": "habits", "session": sid, "lines": shown, "global": shown.min(global), "repo": seen.len(),
+               "rules": count(seen), "rules_left_out": count(left_out),
                "chars": text.chars().count(), "left_out": lines.len() - shown}));
     println!("{}", json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
     Ok(())

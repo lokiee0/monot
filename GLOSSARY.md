@@ -212,7 +212,7 @@ _Avoid_: digest, push (only when contrasting with pull)
 
 **Pick**:
 The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
-_Avoid_: prefetch, rerank, suggestion (that is a line for CLAUDE.md or AGENTS.md)
+_Avoid_: prefetch, rerank, suggestion (that is a numbered line of `monot suggestions`)
 
 **History**:
 The turns of past sessions that Claude searches and reads with the `history` tool, as far back as the coding agent keeps their transcripts. It covers the sessions of both coding agents when Monot is installed in both, and otherwise only those of the one it is installed in. A turn is shown as its prompt, the assistant's text and one line per tool call, after the secret scan. Monot keeps no transcript of its own.
@@ -230,8 +230,16 @@ _Avoid_: seen-set, cache
 Experimental, and off unless `extract.toml` holds `hot = true`. Up to 3 memories that the session start hook adds to Claude's context on startup, clear and compact, before any prompt: the memories of the session's scopes that the used signal said yes to in 3 or more sessions, the most sessions first, then the latest yes, in a budget of 1,500 characters. It skips what recall would drop, never holds a handoff record, and puts each memory in the session ledger. Its `hot` log line is neither an injection nor a pick, so the uses file never counts it. Daily stats count it apart: `hot_delivered`, `hot_used` (the used signal over the answered turns of its context window, from the hot line to the next compaction) and the `hot` part of the added tokens._Avoid_: L0, tier, hot path (that is the prompt path), pinned memories, preload
 
 **Habit list**:
-The lines that the `habits` session start hook adds on startup, clear and compact: one line per global preference and per preference of the session's repo, as address and description. Global lines come first, then the repo's, each group newest change first, and past 9,900 characters the list stops before the first line that does not fit and a last line counts the habits left out. It has its own hook, so the hook cap applies to it alone.
+The lines that the `habits` session start hook adds on startup, clear and compact: one line per global preference and per rule of the session's repo, as address and description. Global lines come first, newest change first. The repo's rules follow by rank, `by: you`, then not known, then `by: brief`, newest change first in each, and its first lines say that of two repo lines that disagree the earlier one wins. Past 9,900 characters the list stops before the first line that does not fit and a last line counts the habits left out. It has its own hook, so the hook cap applies to it alone.
 _Avoid_: index (that is the search cache), hot cache, rules list
+
+**Rule**:
+A preference of one repo, stored as a memory. A person states it once, extraction writes it, and every later session of the repo gets it in the habit list. The files that the person writes rules in are CLAUDE.md and AGENTS.md; Monot adds a rule to them only on `monot suggestions --apply`.
+_Avoid_: standing suggestion, `claude_md_rules` (the field that versions before 0.32.0 asked for)
+
+**Rank**:
+Who said a rule, from the `by` line of its file: `by: you` when the person's own words state it, `by: brief` when they do not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule; a flag's rewrite keeps the rank. No global memory and no other type has the line.
+_Avoid_: priority, level (that is the recall level), trust
 
 **Demotion**:
 The part of the gate, off unless `extract.toml` holds `demote = true`, that drops a candidate the uses file shows delivered 5 or more times and never used, unless the identifier rule passes it. The recall log line counts the drops as `demoted`.
@@ -252,7 +260,7 @@ One model call over the short form of a repo's old sessions, newest first, that 
 _Avoid_: backfill, sync, extraction (that reads each new session whole)
 
 **Dedupe**:
-The step in extraction that compares each proposed fact with the existing memories most like it, and writes the fact new, skips it as a repeat, or replaces an existing fact with a merged text. Global memories can be replaced, never reconciled. Built-in memories and handoff records are never replaced.
+The step in extraction that compares each proposed fact with the existing memories most like it, and writes the fact new, skips it as a repeat, or replaces an existing fact with a merged text. When a run holds a new rule, the call gets every rule of the repo too, so that one subject keeps one rule. Global memories can be replaced, never reconciled. Built-in memories and handoff records are never replaced.
 _Avoid_: merge, consolidation, cleanup
 
 **Reconcile**:
@@ -292,8 +300,8 @@ A failed extraction run that is the session's own fault: too long for the model,
 _Avoid_: error, retry
 
 **Suggestion**:
-A line that extraction proposes for a repo's CLAUDE.md or AGENTS.md, kept in a per-repo file until the user applies or drops it with `monot suggestions`. Applying appends the line to the file that each coding agent with Monot reads at the folder root: for Claude Code that is CLAUDE.md, or an existing AGENTS.md when the folder has neither CLAUDE.md nor .claude/CLAUDE.md. It is never a fact and never recalled.
-_Avoid_: rule (a rule lives in CLAUDE.md or AGENTS.md), tip, recommendation
+A numbered line of `monot suggestions`: a rule of the repo, or a line that a version before 0.32.0 kept in `claude-md-suggestions.md` and that still waits. Applying appends it to the file that each coding agent with Monot reads at the folder root: for Claude Code that is CLAUDE.md, or AGENTS.md, created when it is missing, when the folder has neither CLAUDE.md nor .claude/CLAUDE.md. After an extraction run, Monot turns up to 25 waiting lines into rules of unknown rank and keeps their text under `replaced/`.
+_Avoid_: tip, recommendation
 
 **Own tool call**:
 A call Claude makes to one of Monot's six MCP tools: recall, remember, forget, flag, stats or history. Extraction and picks never see one, since a memory about using memory is noise and a remembered fact is already stored.

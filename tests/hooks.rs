@@ -2094,8 +2094,8 @@ fn extraction_writes_dedupes_and_moves_the_cursor() {
         {"type": "state", "name": "pr-345-review", "description": "PR #345 waits for review", "body": "PR #345 for ABC-12 is open and waits for review."},
         {"type": "decision", "name": "leaky", "description": "The CI token", "body": format!("CI pushes with {token}.")},
         {"type": "chat", "name": "x", "description": "d", "body": "b"},
-        {"type": "preference", "name": "fmt-before-commit", "description": "Run cargo fmt before each commit", "body": "The user wants cargo fmt run before each commit."}],
-        "claude_md_rules": ["Always run cargo fmt before committing."]});
+        {"type": "preference", "name": "fmt-before-commit", "description": "Run cargo fmt before each commit", "body": "The user wants cargo fmt run before each commit.",
+         "said": "stop failing on empty rows"}]});
     let merged = json!({"decisions": [
         {"fact": 0, "action": "replace", "address": "github.com/someone/app/export-empty-rows",
          "description": "Exports fail on empty rows unless src/export.py skips them",
@@ -2106,7 +2106,7 @@ fn extraction_writes_dedupes_and_moves_the_cursor() {
     let p = Provider::start(vec![
         answer(facts),
         answer(merged),
-        answer(json!({"facts": [], "claude_md_rules": []})),
+        answer(json!({"facts": []})),
         (400, json!({"error": {"code": 400, "message": "too long", "metadata": {"error_type": "context_length_exceeded"}}})),
     ]);
     extraction_on(&w, &p);
@@ -2142,8 +2142,7 @@ fn extraction_writes_dedupes_and_moves_the_cursor() {
     assert!(!repo.join("leaky.md").exists() && !repo.join("export-empty-rows-2.md").exists());
     assert_eq!(fs::read_to_string(repo.join("cargo-fmt-rule.md")).unwrap(), fmt_rule, "a merge holding a key leaves the old fact as it was");
     assert!(!repo.join("fmt-before-commit.md").exists());
-    let suggestions = fs::read_to_string(repo.join("claude-md-suggestions.md")).unwrap();
-    assert!(suggestions.starts_with("- Always run cargo fmt before committing. (S1, 20") && suggestions.lines().count() == 1);
+    assert!(!repo.join("claude-md-suggestions.md").exists());
     for event in [
         "\"dropped\":{\"secret\":2,\"type\":1}",
         "\"action\":\"dropped\",\"address\":\"github.com/someone/app/cargo-fmt-rule\"",
@@ -2203,7 +2202,7 @@ fn dedupe_sees_a_built_in_memory_past_the_top_five_and_past_its_start() {
     let p = Provider::start(vec![
         answer(json!({"facts": [{"type": "gotcha", "name": "search-tool-fills-k",
             "description": "The search tool has no score gate and k defaults to 5, so weak matches fill the slots",
-            "body": "The search tool has no score gate and k defaults to 5, so weak matches fill the slots."}], "claude_md_rules": []})),
+            "body": "The search tool has no score gate and k defaults to 5, so weak matches fill the slots."}]})),
         answer(json!({"decisions": [{"fact": 0, "action": "skip", "address": "", "description": "", "body": ""}]})),
     ]);
     extraction_on(&w, &p);
@@ -2278,7 +2277,7 @@ fn a_fact_reconciles_an_older_memory_that_names_its_ticket_only_in_the_body_past
     let p = Provider::start(vec![
         answer(json!({"facts": [{"type": "state", "name": "abc-12-closed",
             "description": "ABC-12 is closed: the export retry queue now drains on each deploy",
-            "body": "ABC-12 is closed. The export retry queue now drains on each deploy."}], "claude_md_rules": []})),
+            "body": "ABC-12 is closed. The export retry queue now drains on each deploy."}]})),
         answer(json!({"decisions": [
             {"fact": 0, "action": "reconcile", "address": format!("{APP}/billing-cleanup"),
              "description": "Billing cleanup can land: ABC-12 is closed", "body": "Billing cleanup waited for ABC-12, which is now closed."},
@@ -2332,7 +2331,7 @@ fn a_memory_the_session_received_reaches_dedupe_when_no_fact_looks_like_it() {
     w.memory(&repo, "gone-plan", "state", &format!("{OLD}expires: 2026-01-15\n"), "Payroll plan", "Payroll plan.");
     let p = Provider::start(vec![
         answer(json!({"facts": [{"type": "state", "name": "abc-12-closed",
-            "description": "ABC-12 is closed", "body": "ABC-12 is closed."}], "claude_md_rules": []})),
+            "description": "ABC-12 is closed", "body": "ABC-12 is closed."}]})),
         answer(json!({"decisions": [
             {"fact": 0, "action": "new", "address": "", "description": "", "body": ""},
             {"fact": 0, "action": "reconcile", "address": format!("{APP}/tuesday-window"),
@@ -2396,7 +2395,7 @@ fn a_flag_hides_a_memory_until_reconcile_rewrites_it_from_the_note() {
     assert_eq!(injected("S2"), (false, json!(1)), "a flagged memory is not injected");
 
     let p = Provider::start(vec![
-        answer(json!({"facts": [], "claude_md_rules": []})),
+        answer(json!({"facts": []})),
         answer(json!({"decisions": [{"fact": 0, "action": "reconcile", "address": address,
             "description": "The walrus export writes UTF-8", "body": "The walrus export writes UTF-8 files."}]})),
     ]);
@@ -2432,7 +2431,7 @@ fn flags_are_numbered_after_the_facts_and_only_the_repos_own_reach_dedupe() {
 
     let p = Provider::start(vec![
         answer(json!({"facts": [{"type": "state", "name": "kiwi-shipped", "description": "The kiwi importer shipped",
-            "body": "The kiwi importer shipped."}], "claude_md_rules": []})),
+            "body": "The kiwi importer shipped."}]})),
         answer(json!({"decisions": [
             {"fact": 0, "action": "new", "address": "", "description": "", "body": ""},
             {"fact": 1, "action": "reconcile", "address": address,
@@ -2473,7 +2472,7 @@ fn a_dropped_reconcile_writes_nothing_and_a_secret_in_its_rewrite_logs_the_rule(
         answer(json!({"facts": [
             {"type": "gotcha", "name": "export-streams", "description": "src/export.py streams rows", "body": "src/export.py now streams rows."},
             {"type": "decision", "name": "export-owner-team", "description": "The data team owns src/export.py", "body": "The data team owns src/export.py."}],
-            "claude_md_rules": []})),
+        })),
         answer(json!({"decisions": [
             {"fact": 0, "action": "replace", "address": format!("{APP}/export-notes"), "description": "Exports stream rows from src/export.py", "body": "src/export.py streams rows."},
             rewrite(0, &format!("{APP}/export-notes"), "src/export.py streams rows."),
@@ -2524,7 +2523,7 @@ fn dedupe_sees_the_runs_time_and_each_candidates_to_the_second_and_writes_the_ru
         answer(json!({"facts": [
             {"type": "gotcha", "name": "export-streams", "description": "src/export.py streams rows", "body": "src/export.py now streams rows."},
             {"type": "pointer", "name": "export-owner-moved", "description": "src/export.py owns the streaming export", "body": "src/export.py owns the streaming export."}],
-            "claude_md_rules": []})),
+        })),
         answer(json!({"decisions": [
             {"fact": 0, "action": "new", "address": "", "description": "", "body": ""},
             {"fact": 0, "action": "reconcile", "address": format!("{APP}/export-notes"), "description": "Exports stream from src/export.py", "body": "Exports stream from src/export.py."},
@@ -2565,9 +2564,9 @@ fn a_memory_remembered_in_the_new_turns_reconciles_others_at_the_next_run() {
     let limits = fs::read_to_string(repo.join("queue-limits.md")).unwrap();
     let p = Provider::start(vec![
         answer(json!({"facts": [{"type": "gotcha", "name": "queue-batches", "description": "src/queue.py sends retries in batches",
-            "body": "src/queue.py sends retries in batches."}], "claude_md_rules": []})),
+            "body": "src/queue.py sends retries in batches."}]})),
         answer(json!({"decisions": [{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}]})),
-        answer(json!({"facts": [], "claude_md_rules": []})),
+        answer(json!({"facts": []})),
         answer(json!({"decisions": [
             {"fact": 0, "action": "replace", "address": format!("{APP}/queue-limits"), "description": "Wrong", "body": "Wrong."},
             {"fact": 0, "action": "reconcile", "address": format!("{APP}/queue-owner"), "description": "src/worker.py runs the retry queue",
@@ -2612,9 +2611,9 @@ fn a_memory_an_earlier_run_wrote_at_its_wall_clock_time_is_not_remembered_withou
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos").join(APP);
     let p = Provider::start(vec![
-        answer(json!({"facts": [], "claude_md_rules": []})),
+        answer(json!({"facts": []})),
         answer(json!({"facts": [{"type": "gotcha", "name": "queue-batch-size", "description": "src/queue.py sends retries in batches of 50",
-            "body": "src/queue.py sends retries in batches of 50."}], "claude_md_rules": []})),
+            "body": "src/queue.py sends retries in batches of 50."}]})),
         answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/queue-batches"),
             "description": "src/queue.py sends retries in batches of 50", "body": "src/queue.py sends retries in batches of 50."}]})),
     ]);
@@ -2693,7 +2692,7 @@ fn worker_done(w: &World) {
 fn a_stop_starts_the_worker_and_quiet_goes_by_the_last_line_not_the_mtime() {
     let w = World::new("quiet");
     w.branch("feat/x");
-    let none = || answer(json!({"facts": [], "claude_md_rules": []}));
+    let none = || answer(json!({"facts": []}));
     let p = Provider::start(vec![none(), none()]);
     extraction_on(&w, &p);
     let recent = queue(&w, "B", &[ago(29, user("Rename the export job")), ago(29, said("Renamed.", None))], json!({}));
@@ -2717,7 +2716,7 @@ fn a_worker_whose_binary_was_replaced_hands_its_queue_to_a_worker_of_the_new_bin
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy(env!("CARGO_BIN_EXE_monot"), &exe).unwrap();
     let w = World { exe: exe.clone(), ..w };
-    let none = || answer(json!({"facts": [], "claude_md_rules": []}));
+    let none = || answer(json!({"facts": []}));
     let p = Provider::start_with(vec![none(), none()], move |i| {
         if i == 0 {
             let fresh = exe.with_extension("new");
@@ -2746,7 +2745,7 @@ fn the_worker_polls_only_while_a_session_can_still_become_due() {
     let turn = |text: &str, mins: u64| [ago(mins, user(text)), ago(mins, said("Done.", None))];
     let grows = w.root.join("G.jsonl");
     let more: String = turn("Also note the retry limit", 35).iter().map(|l| format!("{l}\n")).collect();
-    let none = || answer(json!({"facts": [], "claude_md_rules": []}));
+    let none = || answer(json!({"facts": []}));
     let too_long = (400, json!({"error": {"code": 400, "message": "too long", "metadata": {"error_type": "context_length_exceeded"}}}));
     let grown = grows.clone();
     let p = Provider::start_with(vec![too_long, none(), none(), none()], move |i| {
@@ -2788,7 +2787,7 @@ fn the_worker_sends_nothing_after_extraction_is_turned_off() {
     let w = World::new("off-mid-run");
     w.branch("feat/x");
     let turn = |text: &str, mins: u64| [ago(mins, user(text)), ago(mins, said("Done.", None))];
-    let none = || answer(json!({"facts": [], "claude_md_rules": []}));
+    let none = || answer(json!({"facts": []}));
     let toml = w.home.join(".monot/extract.toml");
     let p = Provider::start_with(vec![none(), none()], move |_| {
         let _ = fs::remove_file(&toml);
@@ -2829,7 +2828,7 @@ fn extraction_holds_wake_up_turns_until_a_real_turn_follows() {
     let w = World::new("extract-wake-up");
     w.branch("feat/x");
     let home = w.home.join(".monot");
-    let p = Provider::start(vec![answer(json!({"facts": [], "claude_md_rules": []}))]);
+    let p = Provider::start(vec![answer(json!({"facts": []}))]);
     extraction_on(&w, &p);
     let fire = json!({"type": "user", "isMeta": true, "turnOrigin": "scheduled", "message": {"content": "check the build"}});
     let lines = [
@@ -3773,7 +3772,7 @@ fn a_new_fact_a_replace_and_a_reconcile_write_the_full_path_and_log_paths() {
         answer(json!({"facts": [
             fact("pointer", "export-writer", "The export writer is src/export.py", "The export writer is `run_export` in src/export.py:12."),
             fact("pointer", "export-reader", "The export reader sits beside it", "The export reader is src/export.py."),
-            fact("pointer", "export-entry-moved", "The export entry point moved", "The export entry point moved.")], "claude_md_rules": []})),
+            fact("pointer", "export-entry-moved", "The export entry point moved", "The export entry point moved.")]})),
         answer(json!({"decisions": [
             {"fact": 0, "action": "new", "address": "", "description": "", "body": ""},
             {"fact": 1, "action": "replace", "address": format!("{APP}/no-such-memory"), "description": "d", "body": "b"},
@@ -3816,11 +3815,11 @@ fn git_runs_once_per_run_and_only_when_a_written_pointer_reads_rotted() {
     let p = Provider::start(vec![
         answer(json!({"facts": [
             fact("pointer", "sound-pointer", "The sound one", "The writer is pkg/app/src/export.py."),
-            fact("gotcha", "retry-note", note, note)], "claude_md_rules": []})),
+            fact("gotcha", "retry-note", note, note)]})),
         answer(json!({"facts": [
             fact("pointer", "export-writer", "The writer", "The writer is src/export.py."),
             fact("pointer", "report-writer", "The report", "The report is src/report.py."),
-            fact("decision", "keep-the-name", note, note)], "claude_md_rules": []})),
+            fact("decision", "keep-the-name", note, note)]})),
         answer(json!({"decisions": []})),
     ]);
     extraction_on(&w, &p);
@@ -3853,7 +3852,7 @@ fn an_entry_with_no_folder_or_a_gone_folder_keeps_the_text_as_it_came() {
         git_repo(&w, &["pkg/app/src/export.py"]);
         let (w, calls) = counted_git(&w);
         let p = Provider::start(vec![answer(json!({"facts": [
-            fact("pointer", "export-writer", "The writer is src/export.py", "The writer is src/export.py.")], "claude_md_rules": []}))]);
+            fact("pointer", "export-writer", "The writer is src/export.py", "The writer is src/export.py.")]}))]);
         extraction_on(&w, &p);
         let mut entry = json!({"ended": true, "main": w.folder});
         if let Some(folder) = folder {
@@ -3882,7 +3881,7 @@ fn a_reconcile_goes_by_the_memorys_type_and_a_replace_by_the_facts() {
     };
     let (owner, rule, note) = ("The owner is src/export.py.", "The rule is src/export.py.", "The note is src/export.py.");
     let p = Provider::start(vec![
-        answer(json!({"facts": [fact("gotcha", "export-moved", "The export job moved", "The export job moved.")], "claude_md_rules": []})),
+        answer(json!({"facts": [fact("gotcha", "export-moved", "The export job moved", "The export job moved.")]})),
         answer(json!({"decisions": [decide("replace", "export-note", note), decide("reconcile", "export-owner", owner), decide("reconcile", "export-rule", rule)]})),
     ]);
     extraction_on(&w, &p);
@@ -3912,7 +3911,7 @@ fn session_start_turns_extraction_on_with_the_plan_provider_and_keeps_an_existin
 fn writing_the_default_file_skips_the_queued_turns_and_extracts_later_ones() {
     let w = World::new("default-backlog");
     w.branch("feat/x");
-    let none = || answer(json!({"facts": [], "claude_md_rules": []}));
+    let none = || answer(json!({"facts": []}));
     let p = Provider::start(vec![none(), none()]);
     p.install(&w);
     let transcript = queue(&w, "A", &[ago(50, user("Ship the old one")), ago(50, said("Done.", None))], json!({}));
@@ -3940,7 +3939,7 @@ fn writing_the_default_file_skips_the_queued_turns_and_extracts_later_ones() {
 fn an_existing_extract_toml_leaves_the_queue_untouched() {
     let w = World::new("default-existing");
     w.branch("feat/x");
-    let p = Provider::start(vec![answer(json!({"facts": [], "claude_md_rules": []}))]);
+    let p = Provider::start(vec![answer(json!({"facts": []}))]);
     extraction_on(&w, &p);
     queue(&w, "A", &[ago(50, user("Ship the old one")), ago(50, said("Done.", None))], json!({}));
 
@@ -3985,7 +3984,7 @@ fn a_skip_keeps_its_cursor_when_session_end_read_the_entry_before_it() {
 #[test]
 fn a_run_that_started_before_the_default_file_keeps_the_skip_after_a_success_or_a_strike() {
     let too_long = (400, json!({"error": {"code": 400, "message": "too long", "metadata": {"error_type": "context_length_exceeded"}}}));
-    for (name, reply, strikes) in [("ok", answer(json!({"facts": [], "claude_md_rules": []})), 0), ("strike", too_long, 1)] {
+    for (name, reply, strikes) in [("ok", answer(json!({"facts": []})), 0), ("strike", too_long, 1)] {
         let w = World::new(&format!("skip-run-{name}"));
         w.branch("feat/x");
         let transcript = w.root.join("A.jsonl");
@@ -4043,7 +4042,7 @@ fn user_commands_print_their_result_even_when_monot_is_off() {
     assert_eq!((out.as_str(), code), ("", Some(1)));
     assert!(err.starts_with("monot: no replaced copy of global/x"), "{err}");
     assert_eq!(run(&["suggestions", "--apply", "1"]).2, Some(0));
-    assert_eq!(fs::read_to_string(w.folder.join("CLAUDE.md")).unwrap(), "- Run make lint\n");
+    assert_eq!(fs::read_to_string(w.folder.join("AGENTS.md")).unwrap(), "- Run make lint\n");
     for args in [&["restore", "a", "b", "c"][..], &["suggestions", "--apply"], &["suggestions", "--keep", "1"]] {
         let (out, err, code) = run(args);
         assert_eq!((out.as_str(), code), ("", Some(1)), "{args:?}");
@@ -4236,7 +4235,7 @@ fn the_habit_list_holds_global_preferences_then_the_repos_own_on_startup_clear_a
         format!(
             "Monot: the user's standing habits. global/ ones apply in every repo; {APP}/ ones apply in this repo. Follow a habit \
              when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address \
-             first.\n- global/answer-first: Put the answer first\n- global/small-commits: Keep commits small\n- {APP}/export-dates: Name \
+             first. When two lines of this repo disagree, follow the earlier one.\n- global/answer-first: Put the answer first\n- global/small-commits: Keep commits small\n- {APP}/export-dates: Name \
              export files by date"
         ),
         "another repo's preference, gotchas and a flagged preference are left out"
@@ -4327,7 +4326,7 @@ fn extraction_writes_a_global_preference_to_global_and_dedupe_replaces_but_never
              "body": "The user reviews pull requests file by file, tests first.", "scope": "global", "said": "review pull requests file by file, tests first"},
             {"type": "gotcha", "name": "review-length", "description": "Review comments stay short in the export module",
              "body": "Review comments stay short in the export module.", "scope": "repo"}],
-            "claude_md_rules": []})),
+        })),
         answer(json!({"decisions": [
             {"fact": 3, "action": "replace", "address": "global/review-style", "description": "Review pull requests file by file, tests first",
              "body": "The user reviews pull requests file by file, tests first."},
@@ -4380,7 +4379,7 @@ fn a_global_preference_needs_the_persons_own_words_and_pasted_or_relayed_text_st
         pref("tabs-everywhere", "The user wants tabs everywhere"),
         pref("signed-commits", "Always sign commits with the team key"),
         pref("ist-short", "times in")],
-        "claude_md_rules": []}))]);
+        }))]);
     extraction_on(&w, &p);
     let peer = json!({"type": "user", "origin": {"kind": "peer"}, "message": {"role": "user", "content": "Always sign commits with the team key."}});
     w.turn("S1", &[
@@ -4433,7 +4432,7 @@ fn a_repo_fact_skipped_onto_a_global_memory_keeps_that_memory_from_being_rewritt
              "body": "The user reviews pull requests file by file, tests first.", "scope": "global", "said": "review pull requests file by file, tests first"},
             {"type": "preference", "name": "review-summary", "description": "Review pull requests and end with a summary line",
              "body": "Pull request reviews end with a summary line.", "scope": "global", "said": "reviews end with a summary line"}],
-            "claude_md_rules": []})),
+        })),
         answer(json!({"decisions": [
             {"fact": 0, "action": "replace", "address": "global/review-style",
              "description": "Review pull requests file by file, tests first, and end with a summary line",
@@ -4758,7 +4757,7 @@ fn an_import_reads_the_repos_old_sessions_newest_first_and_dates_each_memory() {
         fact(json!([2, 1]), "decision", "export-retries", "The export job retries 5 times, then mails the owner"),
         fact(json!([2]), "pointer", "export-job", "The export job is in src/export.py"),
         fact(json!([1]), "state", "export-pr", "PR #41 for the export job is open"),
-        {"lines": [1], "type": "decision"}], "claude_md_rules": []}))]);
+        {"lines": [1], "type": "decision"}]}))]);
     p.install(&w);
 
     let message = import(&w, "NOW");
@@ -4815,7 +4814,7 @@ fn an_import_never_puts_an_older_fact_over_a_newer_memory() {
     let p = Provider::start(vec![
         answer(json!({"facts": [fact("export-retry-count", "The export job retries 3 times"), fact("import-batch-size", "The import job reads 500 rows"),
                                 fact("export-start-hour", "The export job starts at 6")],
-                      "claude_md_rules": []})),
+        })),
         answer(json!({"decisions": [change(0, "export-retries", "The export job retries 3 times"), change(1, "import-batch", "The import job reads 500 rows"),
                                     change(2, "export-start", "The export job starts at 6")]})),
     ]);
@@ -4838,7 +4837,7 @@ fn a_failed_import_saves_nothing_and_can_run_again() {
     w.branch("main");
     old_session(&w, "OLD", &w.folder, "cli", &[("2026-01-10T09:00:00Z", user("use five retries")), ("2026-01-10T09:05:00Z", said("Done.", None))]);
     let bad = (200, json!({"choices": [{"finish_reason": "stop", "message": {"content": "no json"}}], "usage": {}}));
-    let p = Provider::start(vec![bad, answer(json!({"facts": [], "claude_md_rules": []}))]);
+    let p = Provider::start(vec![bad, answer(json!({"facts": []}))]);
     extraction_on(&w, &p);
     let message = import(&w, "NOW");
     assert_eq!(message, "Monot could not import this repo's old sessions: invalid json. To try again, type: monot import.");
@@ -4898,4 +4897,396 @@ fn an_import_leaves_out_a_session_that_ran_with_monot_off() {
     assert!(hook.wait_with_output().unwrap().stdout.is_empty());
     assert_eq!(import(&w, "NOW"), "Monot found no old session of this repo that it has not read.");
     assert!(p.requests().is_empty());
+}
+
+const RULE_RULE: &str = "A preference of this repository is a standing rule, and one subject has one rule. When a new rule is about the \
+same subject as a stored one, replace the stored one, also when they disagree, and do not write a second one.";
+const WAITING_RULE: &str = "A rule that holds only for one ticket, release or date is a skip with an empty address. The new facts are \
+listed newest first: when two or more of them are about the same subject, decide the first one as new or replace, and give each later one \
+a skip with an empty address.";
+
+fn a_rule(name: &str, said: &str) -> Value {
+    json!({"type": "preference", "name": name, "description": format!("Rule {name}"), "body": format!("Rule {name}."), "scope": "repo", "said": said})
+}
+
+fn a_choice(name: &str, said: &str) -> Value {
+    json!({"type": "decision", "name": name, "description": format!("Choice {name}"), "body": format!("Choice {name}."), "scope": "repo", "said": said})
+}
+
+fn rewrite_of(fact: usize, action: &str, name: &str) -> Value {
+    json!({"fact": fact, "action": action, "address": format!("{APP}/{name}"), "description": format!("New text of {name}"), "body": format!("New text of {name}.")})
+}
+
+fn verdict(fact: usize, action: &str, address: &str) -> Value {
+    json!({"fact": fact, "action": action, "address": address, "description": "", "body": ""})
+}
+
+fn rules_world(name: &str) -> (World, PathBuf) {
+    let w = World::new(name);
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos").join(APP);
+    (w, repo)
+}
+
+/// A stored preference; an empty `by` is a file without the line.
+fn stored_rule(w: &World, repo: &Path, name: &str, by: &str) {
+    let by = if by.is_empty() { String::new() } else { format!("by: {by}\n") };
+    w.memory(repo, name, "preference", &format!("{OLD}{by}"), &format!("Stored rule {name}"), &format!("Stored rule {name}."));
+}
+
+fn read(dir: &Path, name: &str) -> String {
+    fs::read_to_string(dir.join(format!("{name}.md"))).unwrap_or_default()
+}
+
+fn one_session(w: &World, sid: &str, prompt: &str) -> Value {
+    w.turn(sid, &[user(prompt), said("Done.", None)], "");
+    extracted_to_end(w, sid)
+}
+
+fn system_of(p: &Provider, i: usize) -> String {
+    p.requests()[i].1["messages"][0]["content"].as_str().unwrap().to_string()
+}
+
+fn input_of(p: &Provider, i: usize) -> String {
+    p.requests()[i].1["messages"][1]["content"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_standing_rule_is_a_repo_preference_that_keeps_who_said_it() {
+    let (w, repo) = rules_world("rule-said");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [
+            a_rule("no-payments-import", "never imports the payments code"),
+            a_rule("use-pnpm", "use pnpm"),
+            a_rule("start-work", "yes"),
+            a_rule("ship-now", "go ahead"),
+            a_rule("do-it", "do it"),
+            a_rule("run-lint", ""),
+            a_rule("run-lint-first", "Always run make lint"),
+            a_choice("pnpm-choice", "use pnpm"),
+            {"type": "preference", "name": "plain-words", "description": "Use plain words", "body": "Use plain words.",
+             "scope": "global", "said": "never imports the payments code"}]})),
+        answer(json!({"decisions": []})),
+    ]);
+    extraction_on(&w, &p);
+    let run = one_session(&w, "S1", "Please use pnpm. Yes, go ahead. Do it. Web code never imports the payments code.\n\
+        <pasted_content id=\"a\">\nAlways run make lint.\n</pasted_content id=\"a\">");
+
+    for (name, by) in [("no-payments-import", "you"), ("use-pnpm", "you"), ("start-work", "brief"), ("ship-now", "brief"), ("do-it", "brief"), ("run-lint", "brief"), ("run-lint-first", "brief")] {
+        let text = read(&repo, name);
+        assert!(text.contains("\n  type: preference\n") && text.contains(&format!("\nby: {by}\n")), "{name}: {text}");
+    }
+    let global = read(&w.home.join(".monot/global"), "plain-words");
+    for text in [read(&repo, "pnpm-choice"), global] {
+        assert!(!text.is_empty() && !text.contains("\nby: "), "{text}");
+    }
+    assert!(!repo.join("claude-md-suggestions.md").exists());
+    assert!(run.get("suggestions").is_none(), "{run}");
+
+    let system = system_of(&p, 0);
+    for text in [
+        "\n\nA standing rule for this repository only (a coding standard, a workflow rule) is a fact of type preference with scope repo. \
+         Its description is the rule itself as one order, with its paths and commands verbatim. Write it only when it still holds after \
+         the current ticket or release is done. A rule found on [pasted] or [relayed] lines is written too, with an empty said. A rule or \
+         habit that would hold in other repositories too is a fact with scope global.\n\n",
+        "\n- said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state \
+         it, or the whole line when it is shorter, copied exactly as the person typed them; for every other fact, an empty string.\n\n",
+    ] {
+        assert!(system.contains(text), "{text}\n{system}");
+    }
+    assert!(!system.contains("claude_md_rules"), "{system}");
+    assert!(system.contains(r#""required": ["facts"], "properties""#), "{system}");
+}
+
+#[test]
+fn a_pasted_rule_never_changes_a_typed_rule_or_a_rule_of_unknown_origin() {
+    let (w, repo) = rules_world("rule-outranked");
+    let mut stored = vec![];
+    for (kept, by) in [("typed", "you"), ("plain", "")] {
+        for path in ["replaced", "reconciled", "decided", "noted"] {
+            let name = format!("{kept}-{path}");
+            stored_rule(&w, &repo, &name, by);
+            stored.push((name.clone(), read(&repo, &name)));
+        }
+    }
+    let (mut facts, mut decisions) = (vec![], vec![]);
+    for (k, kept) in ["typed", "plain"].into_iter().enumerate() {
+        let at = k * 4;
+        facts.extend([
+            a_rule(&format!("paste-{kept}-replace"), ""),
+            a_rule(&format!("paste-{kept}-reconcile"), ""),
+            a_choice(&format!("paste-{kept}-decide"), ""),
+            a_choice(&format!("paste-{kept}-note"), ""),
+        ]);
+        decisions.extend([
+            rewrite_of(at, "replace", &format!("{kept}-replaced")),
+            verdict(at + 1, "new", ""),
+            rewrite_of(at + 1, "reconcile", &format!("{kept}-reconciled")),
+            rewrite_of(at + 2, "replace", &format!("{kept}-decided")),
+            verdict(at + 3, "new", ""),
+            rewrite_of(at + 3, "reconcile", &format!("{kept}-noted")),
+        ]);
+    }
+    let p = Provider::start(vec![answer(json!({"facts": facts})), answer(json!({"decisions": decisions}))]);
+    extraction_on(&w, &p);
+    let run = one_session(&w, "S1", "carry on");
+
+    for (name, text) in &stored {
+        assert_eq!(&read(&repo, name), text, "{name}");
+    }
+    for kept in ["typed", "plain"] {
+        for gone in ["replace", "reconcile"] {
+            assert!(!repo.join(format!("paste-{kept}-{gone}.md")).exists(), "a refused rule is not a second rule");
+        }
+        for written in ["decide", "note"] {
+            let text = read(&repo, &format!("paste-{kept}-{written}"));
+            assert!(text.contains("\n  type: decision\n"), "a refused decision is written as its own type: {text}");
+        }
+    }
+    let refused = log_of(&w, "dedupe").into_iter().filter(|l| l["why"] == "outranked").count();
+    assert_eq!(refused, 10);
+    assert_eq!((run["new"].as_u64(), run["skipped"].as_u64(), run["replaced"].as_u64(), run["reconciled"].as_u64()), (Some(4), Some(4), Some(0), Some(0)), "{run}");
+}
+
+#[test]
+fn a_rule_of_the_same_or_a_higher_rank_rewrites_and_the_memory_stays_a_preference() {
+    let (w, repo) = rules_world("rule-ranked");
+    for (name, by) in [("typed-a", "you"), ("plain-a", ""), ("brief-a", "brief"), ("typed-b", "you"), ("plain-b", ""), ("brief-b", "brief"), ("brief-c", "brief"), ("flagged", "you")] {
+        stored_rule(&w, &repo, name, by);
+    }
+    let mut m = Mcp::start(&w);
+    let (_, err) = m.tool("flag", json!({"address": format!("{APP}/flagged"), "note": "It is out of date."}));
+    assert!(!err);
+    m.close();
+    let typed = "use the new layout";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [
+            a_rule("new-a", typed), a_rule("new-b", typed), a_rule("new-c", typed),
+            a_choice("choice-a", typed), a_choice("choice-b", typed), a_choice("choice-c", typed),
+            a_rule("new-d", "")]})),
+        answer(json!({"decisions": [
+            rewrite_of(0, "replace", "typed-a"),
+            verdict(1, "new", ""), rewrite_of(1, "reconcile", "plain-a"),
+            rewrite_of(2, "replace", "brief-a"),
+            rewrite_of(3, "replace", "typed-b"),
+            rewrite_of(4, "replace", "plain-b"),
+            verdict(5, "new", ""), rewrite_of(5, "reconcile", "brief-b"),
+            rewrite_of(6, "replace", "brief-c"),
+            rewrite_of(7, "reconcile", "flagged")]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "From now on use the new layout here.");
+
+    for (name, by) in [("typed-a", "you"), ("plain-a", "you"), ("brief-a", "you"), ("typed-b", "you"), ("plain-b", "you"), ("brief-b", "you"), ("brief-c", "brief"), ("flagged", "you")] {
+        let text = read(&repo, name);
+        assert!(text.ends_with(&format!("New text of {name}.\n")), "{name}: {text}");
+        assert!(text.contains("\n  type: preference\n") && text.contains(&format!("\nby: {by}\n")), "{name}: {text}");
+    }
+    let list = habit_list(&w, "S2", "startup").unwrap();
+    assert!(list.contains(&format!("- {APP}/typed-b: New text of typed-b")), "{list}");
+}
+
+#[test]
+fn a_skip_raises_a_typed_rule_and_a_rule_skipped_against_a_non_rule_is_written() {
+    let (w, repo) = rules_world("rule-skip");
+    for (name, by) in [("brief-a", "brief"), ("plain-a", ""), ("plain-b", ""), ("brief-b", "brief")] {
+        stored_rule(&w, &repo, name, by);
+    }
+    w.memory(&repo, "api-choice", "decision", OLD, "The api choice rule", "The api choice rule.");
+    w.memory(&w.builtin_dir(), "api-style", "feedback", "", "The house style rule for the api", "The house style rule for the api.");
+    let (plain_b, brief_b) = (read(&repo, "plain-b"), read(&repo, "brief-b"));
+    let slug = w.builtin_dir().parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    let typed = "keep the old names";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [
+            a_rule("same-a", typed), a_rule("same-b", typed), a_rule("same-c", ""),
+            a_rule("api-choice-rule", ""), a_rule("api-style-rule", ""),
+            a_rule("same-d", ""), a_choice("same-e", typed)]})),
+        answer(json!({"decisions": [
+            verdict(0, "skip", &format!("{APP}/brief-a")),
+            verdict(1, "skip", &format!("{APP}/plain-a")),
+            verdict(2, "skip", &format!("{APP}/plain-b")),
+            verdict(3, "skip", &format!("{APP}/api-choice")),
+            verdict(4, "skip", &format!("builtin/{slug}/api-style")),
+            verdict(5, "skip", &format!("{APP}/brief-b")),
+            verdict(6, "skip", &format!("{APP}/brief-b"))]})),
+    ]);
+    extraction_on(&w, &p);
+    let run = one_session(&w, "S1", "Please keep the old names.");
+
+    for name in ["brief-a", "plain-a"] {
+        let text = read(&repo, name);
+        assert!(text.contains("\nby: you\n") && text.contains("\nupdated: S1 20"), "{name}: {text}");
+        assert!(text.contains(&format!("description: Stored rule {name}\n")) && text.ends_with(&format!("\n\nStored rule {name}.\n")), "{text}");
+    }
+    assert_eq!((read(&repo, "plain-b"), read(&repo, "brief-b")), (plain_b, brief_b));
+    for name in ["api-choice-rule", "api-style-rule"] {
+        assert!(read(&repo, name).contains("\nby: brief\n"), "{name} is written, because only a preference is listed");
+    }
+    assert_eq!(log_of(&w, "dedupe").into_iter().filter(|l| l["why"] == "not a preference").count(), 2);
+    assert_eq!((run["new"].as_u64(), run["skipped"].as_u64()), (Some(2), Some(5)), "{run}");
+}
+
+#[test]
+fn only_a_run_with_a_new_rule_shows_the_merge_call_every_rule() {
+    let (w, repo) = rules_world("rule-prompt");
+    w.memory(&repo, "indent", "preference", OLD, "Indent with tabs", "Indent with tabs.");
+    w.memory(&repo, "quotes", "preference", OLD, "Quote strings with apostrophes", "Quote strings with apostrophes.");
+    w.memory(&repo, "export-empty-rows", "gotcha", OLD, "Exports fail on empty rows", "Exports fail on empty rows.");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [{"type": "gotcha", "name": "export-rows", "description": "Exports fail on empty rows", "body": "Exports fail on empty rows.", "scope": "repo", "said": ""}]})),
+        answer(json!({"decisions": []})),
+        answer(json!({"facts": [{"type": "preference", "name": "release-tags", "description": "Tag each release as vN", "body": "Tag each release as vN.", "scope": "repo", "said": "tag the release"}]})),
+        answer(json!({"decisions": [rewrite_of(0, "replace", "quotes")]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "fix the export");
+    let schema: Value = serde_json::from_str(system_of(&p, 1).strip_prefix(MERGE_SYSTEM).expect("today's text")).unwrap();
+    assert!(schema["properties"]["decisions"].is_object());
+    assert!(!input_of(&p, 1).contains("/indent ["), "{}", input_of(&p, 1));
+
+    one_session(&w, "S2", "tag the release");
+    let with_rules = MERGE_SYSTEM.replacen("\n\nMemories whose", &format!("\n\n{RULE_RULE}\n\nMemories whose"), 1);
+    assert!(system_of(&p, 3).starts_with(&with_rules), "{}", system_of(&p, 3));
+    let input = input_of(&p, 3);
+    for name in ["indent", "quotes"] {
+        assert_eq!(input.matches(&format!("{APP}/{name} [preference]")).count(), 1, "{input}");
+        assert_eq!(input.matches(&format!("{APP}/{name}")).count(), 1, "no rule under Looks like: {input}");
+    }
+    assert!(read(&repo, "quotes").ends_with("New text of quotes.\n"), "a decision may name any rule");
+}
+
+#[test]
+fn the_habit_list_puts_typed_rules_first_and_leaves_rules_from_a_brief_out_first() {
+    let (w, repo) = rules_world("habit-ranks");
+    for (name, by, month, n) in [("typed", "by: you\n", 1, 10), ("plain", "", 2, 10), ("brief", "by: brief\n", 3, 100)] {
+        for i in 0..n {
+            let source = format!("source: E0 2026-{month:02}-{:02}T{:02}:00:00.000Z\n{by}", 1 + i % 28, i / 28);
+            let text = format!("Habit {name} {i:03} for this repo, written out in full so that the list grows past the hook cap");
+            w.memory(&repo, &format!("{name}-{i:03}"), "preference", &source, &text, &text);
+        }
+    }
+    let list = habit_list(&w, "S", "startup").unwrap();
+    assert!(list.chars().count() <= 9_900, "{}", list.chars().count());
+    let shown: Vec<&str> = list.lines().filter(|l| l.starts_with("- ")).map(|l| l[2..].split(':').next().unwrap().rsplit('/').next().unwrap()).collect();
+    let of = |kind: &str| shown.iter().filter(|n| n.starts_with(kind)).count();
+    assert_eq!((of("typed"), of("plain")), (10, 10), "{list}");
+    assert!(of("brief") > 0 && of("brief") < 100, "{list}");
+    assert_eq!((shown[0], shown[9], shown[10], shown[19]), ("typed-009", "typed-000", "plain-009", "plain-000"), "{list}");
+    assert!(shown[20..].iter().all(|n| n.starts_with("brief")), "{list}");
+    assert!(list.contains("When two lines of this repo disagree, follow the earlier one."), "{list}");
+    let left = 100 - of("brief");
+    let last = list.lines().last().unwrap();
+    assert!(last.starts_with(&format!("{left} more habits did not fit. Cut first are this repo's lines that are not from the user's own words")), "{last}");
+    let logged = &log_of(&w, "habits")[0];
+    assert_eq!(logged["rules"], json!({"you": 10, "unknown": 10, "brief": of("brief")}), "{logged}");
+    assert_eq!(logged["rules_left_out"], json!({"you": 0, "unknown": 0, "brief": left}), "{logged}");
+}
+
+/// `n` waiting lines of earlier versions, one a day from 2026-02-01.
+fn filler_lines(n: usize) -> String {
+    (1..=n).map(|i| format!("- Keep module {i} small (S{i}, 2026-02-{i:02})\n")).collect()
+}
+
+fn waiting_file(repo: &Path, text: &str) -> PathBuf {
+    let path = repo.join("claude-md-suggestions.md");
+    put(&path, text);
+    path
+}
+
+fn batch_lines(w: &World, n: usize) -> Vec<Value> {
+    let started = Instant::now();
+    loop {
+        let lines = log_of(w, "waiting_rules");
+        if lines.len() >= n {
+            return lines;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{n} batches: {lines:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn waiting_lines_become_rules_in_one_call_after_an_extraction() {
+    let (w, repo) = rules_world("waiting");
+    let token = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
+    let old = "- Keep the oldest note (X, 2026-01-01)\n- Keep the next note (Y, 2026-01-02)\n";
+    let editions = "- Run make lint before a push (A, 2026-03-02)\n- Run make lint and make test before a push (B, 2026-03-03)\n";
+    let secret = format!("- Push with {token} (T, 2026-03-01)\n");
+    let list = waiting_file(&repo, &format!("{old}{}{secret}{editions}", filler_lines(22)));
+    let p = Provider::start(vec![answer(json!({"facts": []})), answer(json!({"decisions": [verdict(1, "skip", "")]}))]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "carry on");
+    let batch = &batch_lines(&w, 1)[0];
+    worker_done(&w);
+
+    assert_eq!(p.requests().len(), 2, "one call for the whole batch");
+    let system = system_of(&p, 1);
+    assert!(system.starts_with("You keep a memory store free of near-copies. You get new facts extracted from old Claude Code sessions"), "{system}");
+    assert!(system.contains(&format!("\n\n{RULE_RULE} {WAITING_RULE}\n\nMemories whose")), "{system}");
+    let input = input_of(&p, 1);
+    assert!(input.contains("Fact 0 [preference] run-make-lint-and-make-test-before-a-push 2026-03-03T00:00:00Z\nRun make lint and make test before a push\n"), "{input}");
+    assert!(input.contains("Fact 23 [preference] ") && !input.contains("Fact 24 ") && !input.contains("note") && !input.contains(&token), "{input}");
+    assert_eq!((batch["lines"].as_u64(), batch["new"].as_u64(), batch["skipped"].as_u64()), (Some(25), Some(23), Some(1)), "{batch}");
+    assert_eq!(batch["dropped"], json!({"secret": 1}), "{batch}");
+
+    let rule = read(&repo, "run-make-lint-and-make-test-before-a-push");
+    assert!(rule.contains("\n  type: preference\n") && rule.contains("\nsource: B 2026-03-03T00:00:00.000Z\n") && !rule.contains("\nby: "), "{rule}");
+    assert!(!repo.join("run-make-lint-before-a-push.md").exists(), "two editions of one rule end as one memory");
+    assert_eq!(fs::read_to_string(&list).unwrap(), old, "the two oldest lines still wait");
+    let copies: Vec<PathBuf> = fs::read_dir(repo.join("replaced")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(copies.len(), 1);
+    let name = copies[0].file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with("claude-md-suggestions.20") && name.ends_with("Z.md"), "{name}");
+    let kept = fs::read_to_string(&copies[0]).unwrap();
+    assert_eq!(kept.lines().count(), 25, "{kept}");
+
+    assert_eq!(w.run(&["stats", "--job"], "").1, 0);
+    let rows = fs::read_to_string(w.home.join(".monot/stats/daily.jsonl")).unwrap();
+    let today: Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();
+    assert_eq!(today["model_tokens"]["extraction"]["runs"], 2, "the session's extraction and the batch's call: {today}");
+    assert_eq!((&today["extraction_runs"], &today["facts"]["new"]), (&json!(1), &json!(23)), "{today}");
+}
+
+#[test]
+fn a_skipped_extraction_run_leaves_the_waiting_lines() {
+    let (w, repo) = rules_world("waiting-skipped");
+    let list = waiting_file(&repo, "- Use tabs (A, 2026-03-02)\n");
+    let p = Provider::start(vec![]);
+    extraction_on(&w, &p);
+    let note = user("<task-notification><status>completed</status></task-notification>");
+    queue(&w, "S1", &[note, said("Noted.", None)], json!({"ended": true}));
+    w.run(&["extract", "--job"], "");
+
+    assert_eq!(runs(&w, "S1", 1)[0]["held"], true);
+    assert!(p.requests().is_empty() && log_of(&w, "waiting_rules").is_empty());
+    assert_eq!(fs::read_to_string(&list).unwrap(), "- Use tabs (A, 2026-03-02)\n");
+}
+
+#[test]
+fn a_failing_batch_keeps_the_sessions_facts_and_stops_after_three_tries() {
+    let (w, repo) = rules_world("waiting-fails");
+    let list = waiting_file(&repo, "- Use tabs (A, 2026-03-02)\n");
+    let too_long = || (400, json!({"error": {"code": 400, "message": "too long", "metadata": {"error_type": "context_length_exceeded"}}}));
+    let none = || answer(json!({"facts": []}));
+    let gotcha = answer(json!({"facts": [{"type": "gotcha", "name": "export-rows", "description": "Exports fail on empty rows", "body": "Exports fail on empty rows.", "scope": "repo", "said": ""}]}));
+    let p = Provider::start(vec![gotcha, too_long(), none(), too_long(), none(), too_long(), none()]);
+    extraction_on(&w, &p);
+    for (n, sid) in ["S1", "S2", "S3"].into_iter().enumerate() {
+        one_session(&w, sid, "carry on");
+        batch_lines(&w, n + 1);
+        worker_done(&w);
+    }
+    one_session(&w, "S4", "carry on");
+    worker_done(&w);
+
+    assert_eq!(p.requests().len(), 7, "a fourth try is never made");
+    let tries = log_of(&w, "waiting_rules");
+    assert_eq!(tries.iter().map(|l| l["tries"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2, 3], "{tries:?}");
+    assert!(tries[2]["gave_up"] == true && tries[0]["gave_up"].is_null() && tries[0]["failed_try"] == "context length", "{tries:?}");
+    assert_eq!(fs::read_to_string(&list).unwrap(), "- Use tabs (A, 2026-03-02)\n");
+    assert!(!read(&repo, "export-rows").is_empty(), "the session's own facts are saved");
+    assert!(log_of(&w, "extract").iter().chain(&tries).all(|l| l.get("strike").is_none() && l.get("stop").is_none()));
+    let queued: Value = serde_json::from_str(&fs::read_to_string(w.home.join(".monot/extract/S1.json")).unwrap()).unwrap();
+    assert_eq!((queued["strikes"].as_u64(), queued["cursor"].as_u64()), (Some(0), Some(fs::metadata(w.root.join("S1.jsonl")).unwrap().len())));
 }
