@@ -1176,6 +1176,227 @@ fn level_two_recalls_the_repos_memories_above_the_gate() {
     }
 }
 
+/// `monot why` run from the world's repo.
+fn why(w: &World, args: &[&str]) -> (String, i32) {
+    let w = World { cwd: Some(w.folder.clone()), ..w.clone() };
+    w.run(&[&["why"], args].concat(), "")
+}
+
+/// The output with each run of spaces as one, so an assertion does not depend on the column widths.
+fn squeezed(out: &str) -> String {
+    out.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ") + "\n").collect()
+}
+
+#[test]
+fn why_says_for_each_memory_of_a_prompt_whether_claude_got_it() {
+    let w = World::new("why");
+    w.branch("feat/x");
+    fs::create_dir_all(w.folder.join("src")).unwrap();
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    w.fillers(&repo);
+    let source = "source: E 2026-01-02T03:04:05Z\n";
+    let strong = "Walrus exports fail on empty rows until the null check moves ahead of the batch seal.";
+    for stem in ["export-nulls", "export-rows", "export-seal", "export-batch"] {
+        w.memory(&repo, stem, "gotcha", source, "Walrus exports and empty rows", strong);
+    }
+    w.memory(&repo, "header-format", "decision", source, "The header row",
+        &format!("The header row goes first in every file. {} Exports keep it.", "Column names stay lower case. ".repeat(8)));
+    w.memory(&repo, "own-note", "gotcha", "source: S 2026-01-03T00:00:00Z\n", "Own", strong);
+    w.memory(&repo, "release-steps", "gotcha", &format!("{source}expires: 2026-01-15\n"), "Old", strong);
+    w.memory(&repo, "old-pointer", "pointer", source, "Gone", &format!("{strong} See src/gone.py."));
+
+    let prompt = "walrus exports fail on empty rows before the batch seal zebrasentinel";
+    w.hook(&["recall"], "S", json!({"prompt": prompt, "prompt_id": "p1"}));
+    let line = log_of(&w, "recall").pop().unwrap();
+    assert_eq!((&line["repo"], &line["prompt_id"], line.get("skip")), (&json!("github.com/someone/app"), &json!("p1"), None), "{line}");
+    let gone = &line["dropped_addresses"];
+    assert_eq!(
+        (&gone["own"], &gone["expired"], &gone["rot"], &gone["no_room"].as_array().map(Vec::len)),
+        (&json!([app("own-note")]), &json!([app("release-steps")]), &json!([app("old-pointer")]), &Some(1)),
+        "{line}"
+    );
+    assert_eq!(line["dropped"], json!({"own": 1, "expired": 1, "rot": 1}), "no_room is not counted: {line}");
+    let (out, code) = why(&w, &[]);
+    let got = squeezed(&out);
+    assert_eq!(code, 0, "{out}");
+    assert!(got.contains(" session S 3 memories injected\n"), "{out}");
+    assert_eq!(got.matches("injected export-").count(), 3, "{out}");
+    assert!(got.contains(" score "), "{out}");
+    for row in [
+        "no room, better memories filled it",
+        "dropped own-note this session wrote it",
+        "dropped release-steps expired",
+        "dropped old-pointer the path or the code symbol it points to is gone",
+    ] {
+        assert!(got.contains(row), "{row}\n{out}");
+    }
+    assert!(got.lines().any(|l| l.starts_with("left out header-format score ") && l.ends_with(", below the threshold of 1.5")), "{out}");
+
+    w.hook(&["recall"], "S", json!({"prompt": prompt, "prompt_id": "p2"}));
+    let (out, _) = why(&w, &["1"]);
+    assert!(squeezed(&out).contains("this context window already has it"), "{out}");
+
+    w.hook(&["recall"], "S", json!({"prompt": "fix it now"}));
+    let (out, _) = why(&w, &["1"]);
+    assert!(out.ends_with("no memory injected\n  no search: the prompt has fewer than 4 words and no identifier\n"), "{out}");
+    w.hook(&["recall"], "S", json!({"prompt": "/implement"}));
+    let (out, _) = why(&w, &["1"]);
+    assert!(out.ends_with("no memory injected\n  no search: the slash command has no text after it\n"), "{out}");
+    assert_eq!(log_of(&w, "recall").pop().unwrap()["skip"], "empty-args");
+
+    let log = fs::read_to_string(w.home.join(".monot/log/monot.jsonl")).unwrap();
+    let (out, _) = why(&w, &["9"]);
+    assert!(!log.contains("zebrasentinel") && !out.contains("zebrasentinel"), "{log}\n{out}");
+    assert_eq!(out.matches("  session ").count(), 4, "{out}");
+    assert_eq!(fs::read_to_string(w.home.join(".monot/log/monot.jsonl")).unwrap(), log, "why writes nothing");
+}
+
+#[test]
+fn why_names_a_small_index_and_a_pushed_handoff_record() {
+    let w = World::new("why-small");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    for stem in ["walrus-one", "walrus-two"] {
+        w.memory(&repo, stem, "gotcha", "source: E 2026-01-02T03:04:05Z\n", "Walrus", "The walrus export writes UTF-16 files.");
+    }
+    w.turn("E", &[user("Build ABC-12 in the walrus export"), said("Editing.", None)], "");
+    w.turn("E", &[user("open the PR"), said("Opened PR #345.", None)], "");
+    assert!(w.pushed("S", "why does the walrus export for ABC-12 fail").is_some());
+    let (out, _) = why(&w, &[]);
+    let got = squeezed(&out);
+    assert!(got.contains("no memory injected\n"), "a handoff record is not counted: {out}");
+    assert!(got.contains("handoff handoffs/feat--x a pushed handoff record\n"), "{out}");
+    assert!(got.contains("left out walrus-one the index holds 2 memories, and recall starts at 10\n"), "{out}");
+}
+
+#[test]
+fn why_prints_every_row_from_the_log_alone() {
+    let w = World::new("why-log");
+    let empty = "No prompt of this repo is in the log yet.\n".to_string();
+    assert_eq!(why(&w, &[]), (empty.clone(), 0));
+
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    let recall = |at: u64, id: &str, extra: Value| {
+        let mut line = json!({"event": "recall", "session": "8c1d2e4f-0000-4000-8000-000000000000", "started_at": at,
+                              "prompt_id": id, "repo": "github.com/someone/app", "injected": []});
+        line.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        line
+    };
+    let of = |event: &str, id: &str, extra: Value| {
+        let mut line = json!({"event": event, "session": "8c1d2e4f-0000-4000-8000-000000000000", "prompt_id": id});
+        line.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        line
+    };
+    let candidate = |address: String, score: f64| json!({"address": address, "score": score});
+    let write = |lines: &[Value]| {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        put(&w.home.join(".monot/log/monot.jsonl"), &format!("{text}{{\"event\": \"recall\", \"repo\": \"github.com/so"));
+    };
+    let mut old = recall(1778736000000, "p0", json!({}));
+    old.as_object_mut().unwrap().remove("repo");
+    write(std::slice::from_ref(&old));
+    assert_eq!(why(&w, &[]), (empty, 0), "a line of an older version is left out");
+
+    let injected = recall(1778735527000, "p2", json!({
+        "injected": [app("windows-runner-timeout")], "via": {app("windows-runner-timeout"): "score"}, "index_size": 40,
+        "candidates": [candidate(app("windows-runner-timeout"), 2.31), candidate(app("export-header-format"), 0.84)],
+        "dropped_addresses": {"expired": [app("release-steps")], "ledger": [app("ci-cache-key")]}}));
+    write(&[
+        old,
+        recall(1778735391000, "p1", json!({"skip": "short"})),
+        injected,
+        of("deliver", "p2", json!({"memory": app("retry-budget")})),
+        recall(1778735700000, "p3", json!({"repo": "github.com/someone/other", "skip": "short"})),
+    ]);
+    let (out, code) = why(&w, &["2"]);
+    assert_eq!(code, 0);
+    assert_eq!(out, "\
+2026-05-14 10:42:07  session 8c1d2e4f  1 memory injected
+  injected   windows-runner-timeout  score 2.31
+  left out   export-header-format    score 0.84, below the threshold of 1.5
+  dropped    ci-cache-key            this context window already has it
+  dropped    release-steps           expired
+  pick       retry-budget            delivered
+
+2026-05-14 10:39:51  session 8c1d2e4f  no memory injected
+  no search: the prompt has fewer than 4 words and no identifier
+");
+
+    let skip = |id: &str, stem: &str, reason: &str| of("pick", id, json!({"memory": app(stem), "skip": reason}));
+    let all = recall(1778736605000, "p9", json!({
+        "injected": [app("handoffs/feat--x"), app("by-ticket"), "global/short-docs"],
+        "via": {app("by-ticket"): "identifier", "global/short-docs": "score"}, "index_size": 40,
+        "candidates": [candidate(app("by-ticket"), 0.2), candidate("global/short-docs".into(), 1.5),
+                       candidate(app("echoed"), 3.0), candidate(app("demoted"), 2.0), candidate(app("crowded"), 1.9),
+                       candidate(app("close"), 1.497)],
+        "dropped_addresses": {"echo": [app("echoed")], "demoted": [app("demoted")], "no_room": [app("crowded")],
+                              "own": [app("mine")], "flagged": [app("wrong")], "rot": [app("rotten")]}}));
+    write(&[
+        all,
+        of("pick_drop", "p9", json!({"memory": app("a"), "reason": "ledger"})),
+        of("pick_drop", "p9", json!({"memory": app("b"), "reason": "no_tool_call"})),
+        skip("p9", "c", "own"),
+        skip("p9", "d", "echo"),
+        skip("p9", "e", "unpublished"),
+        of("pick", "p9", json!({"memory": app("not-yet"), "skip": null})),
+        of("pick", "p9", json!({"memory": null, "skip": "cap"})),
+        of("pick_drop", "p9", json!({"memory": null, "reason": "late"})),
+        of("deliver", "another-prompt", json!({"memory": app("other-prompt")})),
+        {
+            let mut other = of("deliver", "p9", json!({"memory": app("other-session")}));
+            other["session"] = json!("T");
+            other
+        },
+        recall(1778736604000, "p8", json!({"index_size": 7, "candidates": [candidate(app("by-ticket"), 4.0)], "dropped_addresses": {}})),
+        recall(1778736603000, "p7", json!({"index_size": 40, "candidates": [], "dropped_addresses": {}})),
+        recall(1778736602000, "p6", json!({})),
+        recall(1778736601000, "p5", json!({"skip": "empty-args"})),
+        recall(1778736600000, "p4", json!({"index_size": 40, "candidates": [], "dropped_addresses": {"own": [app("mine")]}})),
+    ]);
+    let (out, _) = why(&w, &[]);
+    assert_eq!(squeezed(&out), "\
+2026-05-14 11:00:05 session 8c1d2e4f 2 memories injected
+handoff handoffs/feat--x a pushed handoff record
+injected by-ticket shares a ticket, PR number or path with the prompt
+injected global/short-docs score 1.50
+left out echoed the prompt already names its path
+left out demoted delivered 5 or more times and never used
+left out crowded no room, better memories filled it
+left out close score 1.49, below the threshold of 1.5
+dropped mine this session wrote it
+dropped wrong flagged as wrong
+dropped rotten the path or the code symbol it points to is gone
+pick a this context window already has it
+pick b not delivered, the turn made no tool call after it
+pick c this session wrote it
+pick d the prompt already names its path
+pick e unpublished
+
+2026-05-14 11:00:04 session 8c1d2e4f no memory injected
+left out by-ticket the index holds 7 memories, and recall starts at 10
+
+2026-05-14 11:00:03 session 8c1d2e4f no memory injected
+no memory matches the words of the prompt
+
+2026-05-14 11:00:02 session 8c1d2e4f no memory injected
+the search failed
+
+2026-05-14 11:00:01 session 8c1d2e4f no memory injected
+no search: the slash command has no text after it
+");
+    assert!(why(&w, &["6"]).0.contains("dropped    mine  this session wrote it"), "a drop needs no other line");
+
+    for bad in [&["0"][..], &["x"], &["-1"], &["2", "3"]] {
+        assert_eq!(why(&w, bad).1, 1, "{bad:?}");
+    }
+    let (help, code) = why(&w, &["--help"]);
+    assert!(code == 0 && help.starts_with("Usage: monot why [N]") && help.contains("10 memories"), "{help}");
+    assert_eq!(why(&w, &["-h"]), (help, 0));
+    let outside = World { folder: w.root.clone(), ..w.clone() };
+    assert_eq!(why(&outside, &[]).1, 1);
+}
+
 #[test]
 fn a_memory_goes_in_whole_only_in_the_room_the_other_lines_leave() {
     let w = World::new("whole");
@@ -1370,6 +1591,9 @@ fn an_echo_frees_its_line_and_stays_out_of_the_ledger() {
     assert_eq!(lines.len(), 3, "the echo frees its line for the next candidate: {ctx}");
     let log = recall("S");
     assert_eq!((&log["dropped"]["echo"], &log["echoes"]), (&json!(1), &json!([address])), "{log}");
+    assert_eq!(log["dropped_addresses"]["echo"], json!([address]), "{log}");
+    let (out, _) = why(&w, &[]);
+    assert!(squeezed(&out).contains("left out walrus-migration-map the prompt already names its path\n"), "{out}");
 
     let ctx = w.pushed("S", "walrus migration map lives where").expect("the pointer passes");
     assert!(ctx.contains(address), "an echo never enters the session ledger: {ctx}");
@@ -3656,6 +3880,30 @@ fn nothing_is_delivered_in_a_subagent_for_another_prompt_or_with_picks_off() {
 }
 
 #[test]
+fn why_shows_a_delivered_pick_under_its_own_prompt() {
+    let w = World::new("why-pick");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "walrus-header", "decision", "source: E 2026-01-02T03:04:05Z\n",
+        "The walrus export puts the header row first", "The walrus export puts the header row first.");
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]})), answer(json!({"ids": []}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row");
+    pick_line(&w, "p1");
+    prompt(&w, "S", "p2", "and what about the kiwi importer today");
+    pick_line(&w, "p2");
+    assert!(!w.hook(&["deliver"], "S", json!({"prompt_id": "p1"})).is_empty());
+
+    let (out, _) = why(&w, &[]);
+    let got = squeezed(&out);
+    let blocks: Vec<&str> = got.split("\n\n").collect();
+    assert!(blocks.len() == 2 && !blocks[0].contains("pick "), "{out}");
+    assert!(blocks[1].contains("pick walrus-header delivered"), "{out}");
+}
+
+#[test]
 fn the_stop_hook_drops_what_the_turn_left_and_session_end_deletes_the_folder() {
     let w = World::new("deliver-stop");
     w.branch("feat/x");
@@ -4208,6 +4456,9 @@ fn demotion_drops_a_never_used_memory_unless_the_identifier_rule_passes_it() {
     assert!(ctx.contains("ledger-cents") && !ctx.contains("ledger-rounding"), "{ctx}");
     let b = log_of(&w, "recall").into_iter().find(|e| e["session"] == "B").unwrap();
     assert_eq!((&b["dropped"]["demoted"], &b["via"][app("ledger-cents")]), (&json!(1), &json!("identifier")), "{b}");
+    assert_eq!(b["dropped_addresses"]["demoted"], json!([app("ledger-rounding")]), "{b}");
+    let (out, _) = why(&w, &["1"]);
+    assert!(squeezed(&out).contains("left out ledger-rounding delivered 5 or more times and never used\n"), "{out}");
 }
 
 fn habit_list(w: &World, sid: &str, source: &str) -> Option<String> {

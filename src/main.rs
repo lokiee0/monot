@@ -14,6 +14,7 @@ mod scan;
 mod stats;
 mod turn;
 mod update;
+mod why;
 
 use record::Record;
 use serde_json::{Value, json};
@@ -192,6 +193,10 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
         ["doctor", ..] => Err(doctor::HELP.into()),
         ["stats", "--help" | "-h"] => Ok(stats::HELP.into()),
         ["stats", rest @ ..] if rest != ["--job"] => stats::cli(rest),
+        ["why"] => why::cli("5"),
+        ["why", "--help" | "-h"] => Ok(why::HELP.into()),
+        ["why", n] => why::cli(n),
+        ["why", ..] => Err(why::HELP.into()),
         _ => return None,
     })
 }
@@ -879,6 +884,15 @@ fn recall(started: u128) -> Result<()> {
     if let (Some(line), Some(searched)) = (line.as_object_mut(), searched.as_object()) {
         line.extend(searched.clone());
     }
+    if let Some(repo) = &repo {
+        line["repo"] = json!(repo.identity);
+    }
+    if let Some(id) = pick::prompt_id(&input) {
+        line["prompt_id"] = json!(id);
+    }
+    if let Err(reason) = query {
+        line["skip"] = json!(reason);
+    }
     log(line);
     status(&sid, &format!("recall {total} · {} ms", ended - started))
 }
@@ -895,7 +909,7 @@ fn level2(
 ) -> Result<(Vec<(String, String)>, Value)> {
     let terms = index::terms(query);
     let (ix, scopes) = index::open_for(&home(), &user_home(), repo)?;
-    let mut dropped: HashMap<&str, usize> = HashMap::new();
+    let mut gone: HashMap<&str, Vec<String>> = HashMap::new();
     let mut kept = vec![];
     for c in ix.search(&terms, &scopes, 10)? {
         let reason = if seen(s, &c.address) {
@@ -906,7 +920,7 @@ fn level2(
             drop_reason(&c, sid, repo)
         };
         match reason {
-            Some(r) => *dropped.entry(r).or_default() += 1,
+            Some(r) => gone.entry(r).or_default().push(c.address),
             None => kept.push(c),
         }
     }
@@ -916,23 +930,34 @@ fn level2(
         .into_iter()
         .partition(|(c, _)| index::echo(c, query));
     if !echoes.is_empty() {
-        dropped.insert("echo", echoes.len());
+        gone.insert("echo", echoes.iter().map(|(c, _)| c.address.clone()).collect());
     }
-    let demoted = if demote {
-        let passed = index::gate(&kept, &scores, size, query, false).len();
-        passed - echoes.len() - passing.len()
-    } else {
-        0
-    };
-    if demoted > 0 {
-        dropped.insert("demoted", demoted);
+    if demote {
+        let gated = |c: &index::Candidate| echoes.iter().chain(&passing).any(|(g, _)| g.address == c.address);
+        let demoted: Vec<String> = index::gate(&kept, &scores, size, query, false)
+            .into_iter()
+            .filter(|(c, _)| !gated(c))
+            .map(|(c, _)| c.address.clone())
+            .collect();
+        if !demoted.is_empty() {
+            gone.insert("demoted", demoted);
+        }
     }
+    let dropped: HashMap<&str, usize> = gone.iter().map(|(reason, addresses)| (*reason, addresses.len())).collect();
     let lines = index::fit(passing.iter().map(|(c, _)| *c), index::FRAME.chars().count(), index::MAX_CHARS);
     let vias: serde_json::Map<String, Value> = passing
         .iter()
         .filter(|(c, _)| lines.iter().any(|(l, _)| std::ptr::eq(*l, *c)))
         .map(|(c, via)| (c.address.clone(), json!(via)))
         .collect();
+    let no_room: Vec<String> = passing
+        .iter()
+        .filter(|(c, _)| !lines.iter().any(|(l, _)| std::ptr::eq(*l, *c)))
+        .map(|(c, _)| c.address.clone())
+        .collect();
+    if !no_room.is_empty() {
+        gone.insert("no_room", no_room);
+    }
     let identifiers: serde_json::Map<String, Value> = lines
         .iter()
         .map(|(c, line)| (c.address.clone(), json!(index::identifiers(c, line))))
@@ -950,6 +975,7 @@ fn level2(
     Ok((
         lines,
         json!({"terms": terms.len(), "index_size": size, "candidates": candidates, "dropped": dropped, "via": vias,
+               "dropped_addresses": gone,
                "echoes": echoes.iter().map(|(c, _)| &c.address).collect::<Vec<_>>(), "identifiers": identifiers}),
     ))
 }
