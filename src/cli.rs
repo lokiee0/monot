@@ -172,9 +172,10 @@ fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> 
     let agents = folder.join("AGENTS.md");
     let root = folder.join("CLAUDE.md");
     let dot = folder.join(".claude/CLAUDE.md");
+    // Any of the three CLAUDE files hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
+    let hidden = folder.join("CLAUDE.local.md").exists();
     let Some(codex_home) = codex_home else {
-        // A new CLAUDE.md hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
-        let lone = !root.exists() && !dot.exists();
+        let lone = !hidden && !root.exists() && !dot.exists();
         return vec![if lone { agents } else { root }];
     };
     let own = [&root, &dot].into_iter().find(|f| f.exists());
@@ -186,7 +187,7 @@ fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> 
     } else {
         &agents
     };
-    let mine = claude.then(|| own.unwrap_or(&agents));
+    let mine = claude.then(|| own.unwrap_or(if hidden { &root } else { &agents }));
     let mut files: Vec<PathBuf> = mine
         .into_iter()
         .chain([theirs])
@@ -299,6 +300,17 @@ pub fn suggestions_in(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_local_claude_file_keeps_claude_from_agents_md() {
+        let folder = std::env::temp_dir().join(format!("monot-local-claude-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("CLAUDE.local.md"), "").unwrap();
+        let (claude, agents) = (folder.join("CLAUDE.md"), folder.join("AGENTS.md"));
+        assert_eq!(super::instruction_files(&folder, true, None), std::slice::from_ref(&claude));
+        assert_eq!(super::instruction_files(&folder, true, Some(&folder.join("codex"))), [claude, agents]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     use super::*;
     use crate::record;
 
