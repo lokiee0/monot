@@ -1754,6 +1754,86 @@ fn recall_finds_the_working_directorys_memories() {
     m.close();
 }
 
+#[test]
+fn recall_narrows_by_type_and_local_day() {
+    let w = World::new("mcp-recall-days");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let add = |stem: &str, kind: &str, stamps: &str, body: &str| w.memory(&repo, stem, kind, stamps, body, body);
+    add("heron-cap", "decision", "source: S 2026-12-16T09:00:00.000Z\n", "The heron cap is 5.");
+    add("heron-late", "decision", "source: S 2026-12-15T23:30:00.000Z\n", "The heron job runs late.");
+    add("heron-early", "decision", "source: S 2026-12-15T18:29:59.999Z\n", "The heron job ran early.");
+    add("heron-old", "decision", "source: S 2026-10-14T09:00:00.000Z\nupdated: T 2026-12-18T09:00:00.000Z\n", "The heron export is CSV.");
+    add("heron-trap", "gotcha", "source: S 2026-12-17T09:00:00.000Z\n", "The heron queue drops nulls.");
+    add("heron-pr", "state", "source: S 2026-12-17T10:00:00.000Z\nexpires: 2026-12-18\n", "The heron PR waits.");
+    add("walrus", "decision", "source: S 2026-12-23T09:00:00.000Z\n", "The walrus is grey.");
+    let builtin = w.builtin_dir();
+    w.memory(&builtin, "heron-map", "project", "", "The heron map", "The heron map is reached.");
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(1_797_500_000);
+    fs::File::options().write(true).open(builtin.join("heron-map.md")).unwrap().set_modified(at).unwrap();
+
+    let mut m = Mcp::start(&w);
+    let own = "1 of Claude Code's own memories matches too (type project).";
+    let line = |kind: &str, days: &str, stem: &str, body: &str| format!("- {kind} {days} github.com/someone/app/{stem}: {body}");
+    let old = line("decision", "2026-10-14, changed 2026-12-18", "heron-old", "The heron export is CSV.");
+    let cap = line("decision", "2026-12-16", "heron-cap", "The heron cap is 5.");
+    let late = line("decision", "2026-12-16", "heron-late", "The heron job runs late.");
+    let week = json!({"type": "decision", "from": "2026-12-16", "to": "2026-12-22"});
+    let (text, err) = m.tool("recall", week.clone());
+    assert!(!err, "{text}");
+    assert_eq!(text, [&old, &cap, &late, own].join("\n"), "newest first, local days, and the day of a rewrite");
+
+    let mut words = week.clone();
+    words["query"] = json!("heron cap");
+    let (text, _) = m.tool("recall", words);
+    assert_eq!(text.lines().next(), Some(cap.as_str()), "best match first with words: {text}");
+    let (text, _) = m.tool("recall", json!({"type": "decision", "to": "2026-10-31"}));
+    assert_eq!(text, old, "the day it was saved counts too");
+    let (text, _) = m.tool("recall", json!({"type": "decision", "from": "2026-11-01", "to": "2026-12-01"}));
+    assert_eq!(text, "No memory matches.", "neither day is in the range");
+    let (text, _) = m.tool("recall", json!({"from": "2026-12-17", "to": "2026-12-17"}));
+    let project = text.lines().find(|l| l.contains("/heron-map: ")).unwrap_or_default();
+    assert!(project.starts_with("- project 2026-12-17 builtin/"), "a built-in memory has the day of its file: {text}");
+    assert_eq!(text.lines().count(), 3, "every type, an expired state too: {text}");
+    let (text, _) = m.tool("recall", json!({"type": "project"}));
+    assert!(text.starts_with("- project 2026-12-17 builtin/") && text.lines().count() == 1, "{text}");
+    let (text, _) = m.tool("recall", json!({"query": "github.com/someone/app/heron-cap", "type": "gotcha"}));
+    assert!(text.contains("\nname: heron-cap\n"), "an address still reads the memory: {text}");
+
+    for (args, what) in [
+        (json!({}), "give a query, a type, from or to"),
+        (json!({"type": "fact"}), "type must be one of decision, preference, pointer, state, gotcha, project, reference, feedback, user"),
+        (json!({"from": "last week"}), "from: \"last week\" is not a date; use YYYY-MM-DD"),
+        (json!({"to": "2026-02-30"}), "to: \"2026-02-30\" is not a date; use YYYY-MM-DD"),
+        (json!({"from": "2026-12-22", "to": "2026-12-16"}), "from 2026-12-22 is after to 2026-12-16"),
+    ] {
+        let (text, err) = m.tool("recall", args);
+        assert!(err && text == what, "{text}");
+    }
+    m.close();
+}
+
+#[test]
+fn recall_says_how_many_matches_it_left_out() {
+    let w = World::new("mcp-recall-more");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    for i in 0..23 {
+        let source = format!("source: S 2026-12-{:02}T09:00:00.000Z\n", 1 + i);
+        w.memory(&repo, &format!("heron-{i}"), "decision", &source, "The heron", "The heron is grey.");
+    }
+    let mut m = Mcp::start(&w);
+    let mut shown = |args: Value| {
+        let (text, _) = m.tool("recall", args);
+        let lines = text.lines().filter(|l| l.starts_with("- decision ")).count();
+        (lines, text.lines().last().unwrap().to_string())
+    };
+    let more = |n: usize| format!("{n} more match. To see them, narrow the days or the type, add words, or raise `k` (at most 20).");
+    assert_eq!(shown(json!({"type": "decision"})), (20, more(3)), "a list holds 20");
+    assert_eq!(shown(json!({"type": "decision", "query": "heron"})), (5, more(18)), "a search holds 5");
+    assert_eq!(shown(json!({"type": "decision", "k": 2, "from": "2026-12-21"})), (2, more(1)));
+    let (lines, last) = shown(json!({"query": "heron"}));
+    assert!(lines == 5 && last.starts_with("- decision "), "without a type or a day, nothing is added: {last}");
+}
+
 /// A made-up daily stats row with every field, `extra` laid over it.
 fn stats_row(day: &str, written_at: u64, extra: Value) -> Value {
     let mut row = json!({"day": day, "written_at": written_at, "versions": ["0.9.0"], "sessions": 2, "prompts": 10,

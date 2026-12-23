@@ -6,6 +6,7 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
@@ -25,9 +26,16 @@ const CODEX_INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RecallParams {
-    /// Words to search for, or a memory's address to read that whole memory.
-    query: String,
-    /// How many memories to return, 1 to 20; 5 when left out.
+    /// Words to search for, or a memory's address to read that whole memory. Leave it out to list every memory of a `type` or of the days `from` to `to`, newest first.
+    query: Option<String>,
+    /// Only this type: decision, preference, pointer, state or gotcha; or project, reference, feedback or user, the types of the memories that Claude Code writes itself.
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// Only memories saved or last changed on this local day, YYYY-MM-DD, or later.
+    from: Option<String>,
+    /// Only memories saved or last changed on this local day, YYYY-MM-DD, or earlier.
+    to: Option<String>,
+    /// How many memories to return, 1 to 20; when left out, 5 for a search and 20 for a list.
     k: Option<usize>,
 }
 
@@ -123,11 +131,11 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\" and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session.",
+        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
-        let query = p.query.trim();
+        let query = p.query.as_deref().unwrap_or("").trim();
         if let Some((path, kind)) = file_of(query, &self.home, &self.user_home)
             && path.is_file()
             && (!matches!(kind, Kind::Builtin) || self.reaches_builtin(&path))
@@ -135,6 +143,13 @@ impl Server {
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
             self.log("recall", json!({"address": query}));
             return Ok(format!("{}\n\n{text}", path.display()));
+        }
+        let (kind, from, to) = (given(&p.kind), given(&p.from), given(&p.to));
+        if kind.is_some() || from.is_some() || to.is_some() {
+            return self.narrowed(query, kind, from, to, p.k);
+        }
+        if p.query.is_none() {
+            return Err("give a query, a type, from or to".into());
         }
         let repo = self.repo();
         let (ix, scopes) =
@@ -331,7 +346,6 @@ impl Server {
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn history(&self, Parameters(p): Parameters<HistoryParams>) -> Result<String, String> {
-        let given = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let (query, session) = (given(&p.query), given(&p.session));
         let identity = match session.is_some() || p.all == Some(true) {
             true => None,
@@ -383,6 +397,52 @@ impl Server {
             true => format!("No turn matches in {} sessions.", sessions.len()),
             false => found.join("\n"),
         })
+    }
+
+    /// `recall` with a type or local days: what it leaves out is said, so a list never looks whole when it is not.
+    fn narrowed(&self, query: &str, kind: Option<String>, from: Option<String>, to: Option<String>, k: Option<usize>) -> Result<String, String> {
+        let kinds = [&index::KINDS[..], &index::BUILTIN_KINDS].concat();
+        if kind.as_deref().is_some_and(|k| !kinds.contains(&k)) {
+            return Err(format!("type must be one of {}", kinds.join(", ")));
+        }
+        let day = |name: &str, v: &Option<String>, open: &str| {
+            v.as_deref().map_or(Ok(open.into()), stats::day).map_err(|e| format!("{name}: {e}"))
+        };
+        let (first, last) = (day("from", &from, "")?, day("to", &to, "9999-12-31")?);
+        if first > last {
+            return Err(format!("from {first} is after to {last}"));
+        }
+        let repo = self.repo();
+        let (ix, scopes) =
+            index::open_for(&self.home, &self.user_home, repo.as_ref()).map_err(|e| e.to_string())?;
+        let terms = index::terms(query);
+        let k = k.unwrap_or(if terms.is_empty() { MAX_K } else { DEFAULT_K }).clamp(1, MAX_K);
+        let (mut found, others): (Vec<_>, Vec<_>) = ix
+            .in_days(&terms, &scopes, &first, &last)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .partition(|c| kind.as_ref().is_none_or(|k| *k == c.kind));
+        let more = found.len().saturating_sub(k);
+        found.truncate(k);
+        let addresses: Vec<&str> = found.iter().map(|c| c.address.as_str()).collect();
+        self.log(
+            "recall",
+            json!({"query_hash": crate::fnv(query), "addresses": addresses, "type": kind, "from": from, "to": to, "more": more}),
+        );
+        let mut out: Vec<String> = found.iter().map(|c| index::line(c, 0)).collect();
+        if out.is_empty() {
+            out.push("No memory matches.".into());
+        }
+        if more > 0 {
+            out.push(format!("{more} more match. To see them, narrow the days or the type, add words, or raise `k` (at most {MAX_K})."));
+        }
+        let own: Vec<&str> = others.iter().filter(|c| c.address.starts_with("builtin/")).map(|c| c.kind.as_str()).collect();
+        if !own.is_empty() && kind.is_some_and(|k| index::KINDS.contains(&k.as_str())) {
+            let verb = if own.len() == 1 { "matches" } else { "match" };
+            let kinds: Vec<&str> = own.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+            out.push(format!("{} of Claude Code's own memories {verb} too (type {}).", own.len(), kinds.join(", ")));
+        }
+        Ok(out.join("\n"))
     }
 
     /// Claude Code writes a tool call to the transcript before it runs the call, so the running session is the newest
@@ -494,6 +554,11 @@ pub fn serve() -> crate::Result<()> {
             server.serve(stdio()).await?.waiting().await?;
             Ok(())
         })
+}
+
+/// A tool's text parameter, None when it is left out or blank.
+fn given(s: &Option<String>) -> Option<String> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 pub(crate) fn last_cwd(transcript: &Path) -> Option<String> {
