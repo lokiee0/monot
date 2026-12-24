@@ -4212,6 +4212,9 @@ fn a_grep_match_comes_for_every_form_of_the_search() {
 
     let mut failed = json!({"hook_event_name": "PostToolUseFailure", "tool_name": "Bash"});
     failed["tool_input"] = json!({"command": format!("grep walrus.write {PAST}")});
+    let mut stopped = failed.clone();
+    stopped["is_interrupt"] = json!(true);
+    assert_eq!(w.hook(&["deliver"], "V", stopped), "", "a stopped search leaves the memories for the next one");
     let out = w.hook(&["deliver"], "V", failed);
     assert!(out.contains("PostToolUseFailure") && out.contains("/walrus-write:"), "a grep without a hit fails: {out}");
 }

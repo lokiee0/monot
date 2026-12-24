@@ -42,7 +42,10 @@ static WILD: LazyLock<Regex> =
 
 /// The memories for this tool call and its log line. A grep that finds none is logged here.
 pub fn due(input: &Value, sid: &str, started: u128) -> crate::Result<Option<(String, Value)>> {
-    if !input["agent_id"].is_null() || input["tool_name"] == "apply_patch" {
+    if !input["agent_id"].is_null()
+        || input["is_interrupt"] == true
+        || input["tool_name"] == "apply_patch"
+    {
         return Ok(None);
     }
     let words = words(input, sid);
