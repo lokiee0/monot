@@ -368,9 +368,11 @@ fn the_stop_hook_of_a_codex_session_queues_it_with_its_coding_agent_and_writes_i
         "stop_hook_active": false, "last_assistant_message": "Retries are in."}),
     );
     assert_eq!(w.run(&["capture", "--codex"], &input.to_string()), "");
-    wait_for("the record", || {
+    // The state is saved after the record, so wait for both.
+    wait_for("the record and the turn count", || {
         w.record("feat--x")
             .is_some_and(|r| answer_of(&r) == "Retries are in.")
+            && w.state(&s.sid)["turns"] == 1
     });
     let e = w.entry(&s.sid);
     assert_eq!(e["coding_agent"], "codex", "{e}");

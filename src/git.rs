@@ -80,6 +80,37 @@ impl Repo {
         self.git(&["rev-parse", &format!("refs/heads/{branch}")])
     }
 
+    /// The candidates that name a commit of this repo, by one `git cat-file --batch-check` call (issue 10).
+    /// Keeps them all when Git fails, as before the check.
+    pub fn commits(&self, candidates: Vec<String>) -> Vec<String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        if candidates.is_empty() {
+            return candidates;
+        }
+        let input: String = candidates.iter().map(|c| format!("{c}^{{commit}}\n")).collect();
+        let out = Command::new("git")
+            .args(["cat-file", "--batch-check=%(objecttype)"])
+            .current_dir(&self.folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .and_then(|mut child| {
+                child.stdin.take().unwrap().write_all(input.as_bytes())?;
+                child.wait_with_output()
+            });
+        let Some(text) = out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        else {
+            return candidates;
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        if lines.len() != candidates.len() {
+            return candidates;
+        }
+        candidates.into_iter().zip(lines).filter(|(_, l)| *l == "commit").map(|(c, _)| c).collect()
+    }
+
     fn git(&self, args: &[&str]) -> Option<String> {
         std::process::Command::new("git")
             .args(args)
@@ -401,6 +432,17 @@ mod tests {
         assert!(!repo.merged_task("feat/remote"));
         git(&tmp, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
         assert!(repo.merged_task("feat/remote"));
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn commits_keeps_only_the_commits_of_this_repo() {
+        let tmp = merged_fixture("commits");
+        let repo = Repo::find(tmp.to_str().unwrap()).unwrap();
+        let head = repo.head("main").unwrap().trim().to_string();
+        let found = vec![head[..7].to_string(), "ed25519".to_string(), "deadbeef1".to_string(), head.clone()];
+        assert_eq!(repo.commits(found), [head[..7].to_string(), head]);
+        assert!(repo.commits(vec![]).is_empty());
         fs::remove_dir_all(tmp).unwrap();
     }
 }
