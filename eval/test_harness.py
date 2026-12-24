@@ -1216,11 +1216,56 @@ class HarnessTest(unittest.TestCase):
                     json.dump(e, fh)
             return run
 
-        self.assertEqual(harness.xr_session(s, "/t.jsonl", orhome, job([dict(failed=True), dict(cursor=500)]))[:2], (2, True))
-        tries, retried, e = harness.xr_session(s, "/t.jsonl", orhome, job([dict(failed=True), dict(failed=True)]))
+        self.assertEqual(harness.xr_session(s, "/t.jsonl", orhome, "", job([dict(failed=True), dict(cursor=500)]))[:2], (2, True))
+        tries, retried, e = harness.xr_session(s, "/t.jsonl", orhome, "", job([dict(failed=True), dict(failed=True)]))
         self.assertEqual((tries, retried, e["failed"]), (2, True, True), "failed twice is recorded as failed")
-        tries, retried, e = harness.xr_session(s, "/t.jsonl", orhome, job([dict(failed=False)] * 8))
+        tries, retried, e = harness.xr_session(s, "/t.jsonl", orhome, "", job([dict(failed=False)] * 8))
         self.assertEqual((tries, retried, e["failed"]), (8, False, False), "at most 8 tries")
+        harness.xr_session(s, "/t.jsonl", orhome, "/run/folders/abc", job([dict(cursor=500)]))
+        with open(entry) as fh:
+            self.assertEqual(json.load(fh)["folder"], "/run/folders/abc", "the queue entry names the session's folder")
+
+    def test_extraction_replay_gives_each_session_its_folder_as_it_stood(self):
+        main, run = tempfile.mkdtemp(), tempfile.mkdtemp()
+        env = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
+                   GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid")
+
+        def commit(text, when):
+            with open(os.path.join(main, "GLOSSARY.md"), "w") as fh:
+                fh.write(text)
+            dated = dict(env, GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
+            for args in (["add", "."], ["commit", "-qm", text]):
+                subprocess.run(["git", "-C", main] + args, env=dated, check=True, capture_output=True)
+
+        subprocess.run(["git", "-C", main, "init", "-q", "-b", "main"], check=True)
+        commit("old terms", "2026-01-05T10:00:00Z")
+        subprocess.run(["git", "-C", main, "checkout", "-qb", "feat/x"], check=True)
+        commit("branch terms", "2026-01-06T10:00:00Z")
+        commit("later terms", "2026-01-08T10:00:00Z")
+        subprocess.run(["git", "-C", main, "checkout", "-q", "main"], check=True)
+        glossary = lambda folder: harness.read_text(os.path.join(folder, "GLOSSARY.md"))
+        at = datetime(2026, 1, 7, tzinfo=timezone.utc)
+
+        folder = harness.xr_folder(run, main, "feat/x", at)
+        self.assertEqual(glossary(folder), "branch terms", "the branch's last commit before the session's time")
+        self.assertTrue(os.path.isdir(os.path.join(folder, ".git")), "a checkout that git ls-files can read")
+        shutil.rmtree(folder)
+        self.assertEqual(glossary(harness.xr_folder(run, main, "feat/x", at)), "branch terms",
+                         "a checkout deleted after its session is made again for the next one")
+        self.assertEqual(glossary(harness.xr_folder(run, main, "gone/branch", at)), "old terms",
+                         "a deleted branch falls back to the main checkout's HEAD")
+        self.assertEqual(harness.xr_folder(run, main, "feat/x", datetime(2026, 1, 1, tzinfo=timezone.utc)), "",
+                         "no commit before the session's time")
+        self.assertEqual(harness.xr_folder(run, "/nonexistent/app", "feat/x", at), "", "the main checkout is gone")
+        self.assertEqual(subprocess.run(["git", "-C", main, "worktree", "list"], capture_output=True, text=True).stdout.count("\n"), 1,
+                         "the main checkout gets no worktree")
+
+        transcript = os.path.join(run, "t.jsonl")
+        with open(transcript, "w") as fh:
+            fh.write(json.dumps(dict(type="user", gitBranch="main")) + "\n" + json.dumps(dict(type="user", gitBranch="feat/x")) + "\n")
+        size = os.path.getsize(transcript)
+        self.assertEqual(harness.xr_branch(transcript, size), "feat/x")
+        self.assertEqual(harness.xr_branch(transcript, size // 2), "main", "only the bytes before the cut")
 
     def test_extraction_replay_after_the_last_session(self):
         orhome = os.path.join(harness.EVAL, "home")

@@ -572,7 +572,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
                 bump(&mut r.pushes, &e["how"]);
                 chars.pushes += n(&e["chars"]);
             }
-            "extract" => {
+            "extract" | "import" | "waiting_rules" => {
                 r.extraction_runs += u64::from(e.get("to").is_some() && e.get("skip").is_none());
                 r.strikes += u64::from(e.get("strike").is_some());
                 r.failed_sessions += u64::from(e["failed"] == true);
@@ -1093,18 +1093,23 @@ fn candidates(e: &Value) -> HashSet<&str> {
 const HEADER: &str = "day versions sessions prompts injections used_signal push_used picks_delivered picks_used typed_used pushes \
     right_pushes late_pushes extraction_runs facts_new facts_replaced facts_reconciled strikes cost_usd hook_ms errors";
 
+fn date(query: &str, v: &str) -> Result<Option<String>, String> {
+    sql(query, v).map_err(|e| e.to_string())
+}
+
+/// The day itself, when it is one in the form YYYY-MM-DD.
+pub fn day(v: &str) -> Result<String, String> {
+    date("SELECT date(?1)", v)?.filter(|d| d == v).ok_or_else(|| format!("\"{v}\" is not a date; use YYYY-MM-DD"))
+}
+
 /// The `stats` tool's local days, both inclusive: `to` is today and `from` is 6 days before `to` when left out.
 pub fn range(from: Option<&str>, to: Option<&str>) -> Result<(String, String), String> {
-    let date = |query: &str, v: &str| sql::<Option<String>>(query, v).map_err(|e| e.to_string());
-    let check = |v: &str| {
-        date("SELECT date(?1)", v)?.filter(|d| d == v).ok_or_else(|| format!("\"{v}\" is not a date; use YYYY-MM-DD"))
-    };
     let to = match to {
-        Some(v) => check(v)?,
+        Some(v) => day(v)?,
         None => date("SELECT date(?1, 'localtime')", "now")?.unwrap_or_default(),
     };
     let from = match from {
-        Some(v) => check(v)?,
+        Some(v) => day(v)?,
         None => date("SELECT date(?1, '-6 days')", &to)?.unwrap_or_default(),
     };
     Ok((from, to))
@@ -1176,7 +1181,9 @@ fn summary(rows: &[&Value]) -> Vec<String> {
     // A row is both coding agents and its `codex` block only Codex, so Claude Code is the difference.
     let in_codex = |p: &str| sum(&format!("/codex{p}"));
     let in_claude = |p: &str| sum(p) - in_codex(p);
-    let (claude, codex) = (in_claude("/sessions") > 0, in_codex("/sessions") > 0);
+    // An import counts no session, so its tokens alone show the program.
+    let seen = |sum: &dyn Fn(&str) -> u64| sum("/sessions") + sum("/model_tokens/extraction/runs") > 0;
+    let (claude, codex) = (seen(&in_claude), seen(&in_codex));
     let calls = |program: &str, sum: &dyn Fn(&str) -> u64| {
         let model = |of: &str| {
             let n = |k: &str| sum(&format!("/model_tokens/{of}/{k}"));

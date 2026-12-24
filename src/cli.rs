@@ -19,12 +19,15 @@ Usage: monot suggestions
        monot suggestions --apply <n>
        monot suggestions --drop <n>
 
-The first form lists, numbered, the lines that extraction suggests for the CLAUDE.md or
-AGENTS.md of the repo in the working directory.
---apply adds suggestion n to CLAUDE.md at the root of the folder, creates the file when it
-is missing, and removes the suggestion. When the folder has AGENTS.md and neither CLAUDE.md
-nor .claude/CLAUDE.md, the line goes into AGENTS.md, because Claude Code stops reading
-AGENTS.md when there is a CLAUDE.md. --drop removes suggestion n and adds nothing.
+The first form lists, numbered, the lines that an earlier version suggested and that still
+wait, then the rules that Monot keeps for the repo in the working directory, in the order a
+session gets them.
+--apply adds line n to CLAUDE.md at the root of the folder. When the folder has neither
+CLAUDE.md nor .claude/CLAUDE.md, the line goes into AGENTS.md, which is created when it is
+missing, because Claude Code stops reading AGENTS.md when there is a CLAUDE.md. A waiting
+line then leaves the list, and a stored rule stays stored.
+--drop removes line n and adds nothing. For a stored rule it deletes the memory, as the
+forget tool does.
 ";
 
 /// The copy's time as its file name keeps it: `2026-12-03T055600Z`, with `-2` when that second was taken.
@@ -169,9 +172,10 @@ fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> 
     let agents = folder.join("AGENTS.md");
     let root = folder.join("CLAUDE.md");
     let dot = folder.join(".claude/CLAUDE.md");
+    // Any of the three CLAUDE files hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
+    let hidden = folder.join("CLAUDE.local.md").exists();
     let Some(codex_home) = codex_home else {
-        // A new CLAUDE.md hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
-        let lone = agents.exists() && !root.exists() && !dot.exists();
+        let lone = !hidden && !root.exists() && !dot.exists();
         return vec![if lone { agents } else { root }];
     };
     let own = [&root, &dot].into_iter().find(|f| f.exists());
@@ -183,7 +187,7 @@ fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> 
     } else {
         &agents
     };
-    let mine = claude.then(|| own.unwrap_or(&agents));
+    let mine = claude.then(|| own.unwrap_or(if hidden { &root } else { &agents }));
     let mut files: Vec<PathBuf> = mine
         .into_iter()
         .chain([theirs])
@@ -198,7 +202,7 @@ fn suggestions(cwd: &Path, home: &Path, action: Option<(&str, &str)>) -> Result<
     suggestions_in(cwd, home, None, action)
 }
 
-/// Lists the suggestions of the repo around `cwd`, or applies or drops suggestion `n` (`--apply` or `--drop`).
+/// Lists the waiting suggestion lines and then the rules of the repo around `cwd`, or applies or drops number `n`.
 /// `user_home` is where `--apply` looks for the coding agents that have Monot.
 pub fn suggestions_in(
     cwd: &Path,
@@ -216,25 +220,52 @@ pub fn suggestions_in(
     let entries: Vec<usize> = (0..lines.len())
         .filter(|&i| lines[i].starts_with("- "))
         .collect();
+    let scopes = index::scopes(home, Path::new(""), Some(&repo.identity), None);
+    let mut ix = index::Index::open(home).map_err(|e| e.to_string())?;
+    ix.sync(&scopes).map_err(|e| e.to_string())?;
+    let memories = ix.all(&scopes).map_err(|e| e.to_string())?;
+    let rules = index::repo_rules(home, memories, &format!("{}/", repo.identity), crate::now_ms() as i64);
+    let listed: Vec<&str> = entries
+        .iter()
+        .map(|&i| line_of(lines[i]))
+        .chain(rules.iter().map(|(_, c)| c.description.as_str()))
+        .collect();
+    // What each number stands for, saved with the list: a number must keep meaning the entry that the person saw.
+    let keys: Vec<String> = entries
+        .iter()
+        .map(|&i| lines[i].to_string())
+        .chain(rules.iter().map(|(m, c)| format!("{} {}", c.address, index::render(m))))
+        .collect();
+    let seen = path.with_extension("listed");
     let Some((flag, n)) = action else {
-        if entries.is_empty() {
+        if !keys.is_empty() || seen.exists() {
+            crate::write_atomic(&seen, &serde_json::to_string(&keys).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        }
+        if listed.is_empty() {
             return Ok(format!("No suggestions for {}.\n", repo.identity));
         }
-        return Ok(entries
+        return Ok(listed
             .iter()
             .enumerate()
-            .map(|(k, &i)| format!("{}. {}\n", k + 1, line_of(lines[i])))
+            .map(|(k, line)| format!("{}. {line}\n", k + 1))
             .collect());
     };
-    let at = n
+    let shown: Vec<String> = fs::read_to_string(&seen)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or("run monot suggestions first, then use a number from its list")?;
+    let entry = n
         .parse::<usize>()
         .ok()
-        .and_then(|n| entries.get(n.checked_sub(1)?))
-        .copied()
+        .and_then(|n| shown.get(n.checked_sub(1)?))
         .ok_or_else(|| {
             format!("{n} is not a suggestion number; run monot suggestions to list them")
         })?;
-    let line = line_of(lines[at]);
+    let k = keys.iter().position(|key| key == entry).ok_or_else(|| {
+        format!("entry {n} is gone or changed since it was listed, so nothing was done; run monot suggestions again")
+    })?;
+    let line = listed[k];
+    let waiting = entries.get(k).copied();
     let out = if flag == "--apply" {
         let claude = user_home.is_some_and(codex::installed_in_claude_code);
         let codex_home = user_home
@@ -263,7 +294,15 @@ pub fn suggestions_in(
         }
         added
     } else {
+        if waiting.is_none() {
+            let address = &rules[k - entries.len()].1.address;
+            crate::mcp::delete_fact(&home.join("repos").join(format!("{address}.md")))
+                .map_err(|e| format!("cannot drop {address}: {e}"))?;
+        }
         format!("Dropped: {line}\n")
+    };
+    let Some(at) = waiting else {
+        return Ok(out);
     };
     let rest: String = lines
         .iter()
@@ -277,6 +316,17 @@ pub fn suggestions_in(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_local_claude_file_keeps_claude_from_agents_md() {
+        let folder = std::env::temp_dir().join(format!("monot-local-claude-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("CLAUDE.local.md"), "").unwrap();
+        let (claude, agents) = (folder.join("CLAUDE.md"), folder.join("AGENTS.md"));
+        assert_eq!(super::instruction_files(&folder, true, None), std::slice::from_ref(&claude));
+        assert_eq!(super::instruction_files(&folder, true, Some(&folder.join("codex"))), [claude, agents]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     use super::*;
     use crate::record;
 
@@ -446,6 +496,37 @@ mod tests {
     }
 
     #[test]
+    fn a_number_means_the_entry_that_the_list_showed() {
+        let (tmp, home, folder) = world("suggest-seen");
+        let repo = home.join("repos").join(ID);
+        fs::create_dir_all(&repo).unwrap();
+        let rule = |stem: &str, text: &str, day: u8| {
+            fs::write(repo.join(format!("{stem}.md")), format!("---\nname: {stem}\ndescription: {text}\nmetadata:\n  type: preference\nsource: s1 2026-12-{day:02}T00:00:00.000Z\n---\n\n{text}\n")).unwrap();
+        };
+        rule("tabs", "Use tabs", 1);
+        rule("pnpm", "Use pnpm", 2);
+        let s = |action| suggestions(&folder.join("src"), &home, action);
+        assert!(s(Some(("--drop", "1"))).unwrap_err().contains("run monot suggestions"), "nothing was listed yet");
+        assert_eq!(s(None).unwrap(), "1. Use pnpm\n2. Use tabs\n");
+
+        rule("newer", "Use spaces", 3);
+        rule("tabs", "Use tabs in Go", 1);
+        for bad in [("--drop", "2"), ("--apply", "2")] {
+            assert!(s(Some(bad)).unwrap_err().contains("gone or changed"), "{bad:?}");
+        }
+        assert!(repo.join("tabs.md").exists() && !folder.join("AGENTS.md").exists());
+        assert_eq!(s(Some(("--drop", "1"))).unwrap(), "Dropped: Use pnpm\n");
+        assert!(!repo.join("pnpm.md").exists() && repo.join("newer.md").exists());
+
+        assert_eq!(s(None).unwrap(), "1. Use spaces\n2. Use tabs in Go\n");
+        let file = repo.join("newer.md");
+        fs::write(&file, format!("{}And never tabs.\n", fs::read_to_string(&file).unwrap())).unwrap();
+        assert!(s(Some(("--drop", "1"))).unwrap_err().contains("gone or changed"), "only the body changed");
+        assert!(file.exists());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn suggestions_list_apply_and_drop() {
         let (tmp, home, folder) = world("suggest");
         let file = home.join("repos").join(ID).join("claude-md-suggestions.md");
@@ -465,7 +546,7 @@ mod tests {
                 "{bad}"
             );
         }
-        assert!(!folder.join("CLAUDE.md").exists());
+        assert!(!folder.join("AGENTS.md").exists() && !folder.join("CLAUDE.md").exists());
 
         assert!(
             s(Some(("--apply", "1")))
@@ -473,19 +554,20 @@ mod tests {
                 .ends_with(": Run make lint (before a push)\n")
         );
         assert_eq!(
-            fs::read_to_string(folder.join("CLAUDE.md")).unwrap(),
+            fs::read_to_string(folder.join("AGENTS.md")).unwrap(),
             "- Run make lint (before a push)\n"
         );
-        assert_eq!(s(Some(("--drop", "1"))).unwrap(), "Dropped: Use tabs\n");
+        assert!(!folder.join("CLAUDE.md").exists(), "a repo with no instruction file gets AGENTS.md");
+        assert!(s(Some(("--drop", "1"))).unwrap_err().contains("gone or changed"), "the listed entry 1 has left");
+        assert_eq!(s(Some(("--drop", "2"))).unwrap(), "Dropped: Use tabs\n");
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
             "- Keep docs short (s3, 2026-12-02)\n"
         );
 
         fs::write(folder.join("AGENTS.md"), "# Rules").unwrap();
-        fs::remove_file(folder.join("CLAUDE.md")).unwrap();
         std::os::unix::fs::symlink("AGENTS.md", folder.join("CLAUDE.md")).unwrap();
-        s(Some(("--apply", "1"))).unwrap();
+        s(Some(("--apply", "3"))).unwrap();
         assert!(
             fs::symlink_metadata(folder.join("CLAUDE.md"))
                 .unwrap()
@@ -519,6 +601,7 @@ mod tests {
         for f in files {
             fs::write(folder.join(f), "# Rules").unwrap();
         }
+        suggestions(&folder, &home, None).unwrap();
         let out = suggestions(&folder, &home, Some(("--apply", "1"))).unwrap();
         (tmp, folder, out)
     }
@@ -558,6 +641,7 @@ mod tests {
         fs::create_dir_all(list.parent().unwrap()).unwrap();
         fs::write(&list, "- Use tabs (s1, 2026-12-01)\n").unwrap();
         fs::write(&agents, b"# Caf\xe9 rules\n").unwrap();
+        suggestions(&folder, &home, None).unwrap();
         let out = suggestions(&folder, &home, Some(("--apply", "1")));
         assert_eq!(fs::read(&agents).unwrap(), b"# Caf\xe9 rules\n", "{out:?}");
         let error = out.unwrap_err();
@@ -567,6 +651,44 @@ mod tests {
         );
         assert!(!folder.join("CLAUDE.md").exists());
         assert_eq!(suggestions(&folder, &home, None).unwrap(), "1. Use tabs\n");
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn suggestions_lists_waiting_lines_then_the_repos_rules_and_applies_or_drops_either() {
+        let (tmp, home, folder) = world("suggest-rules");
+        let repo = home.join("repos").join(ID);
+        let rule = |stem: &str, text: &str, day: u8, by: &str| {
+            let file = repo.join(format!("{stem}.md"));
+            fs::write(
+                &file,
+                format!("---\nname: {stem}\ndescription: {text}\nmetadata:\n  type: preference\nsource: s1 2026-12-{day:02}T00:00:00.000Z\n{by}---\n\n{text}\n"),
+            )
+            .unwrap();
+            file
+        };
+        fs::create_dir_all(repo.join("replaced")).unwrap();
+        let list = repo.join("claude-md-suggestions.md");
+        fs::write(&list, "- Keep docs short (s3, 2026-12-02)\n").unwrap();
+        let brief = rule("from-a-brief", "Use spaces", 9, "by: brief\n");
+        let typed = rule("typed", "Use pnpm", 1, "by: you\n");
+        let old = rule("old", "Never import payments", 5, "");
+        let copy = repo.join("replaced/typed.2026-12-01T000000Z.md");
+        fs::write(&copy, "older").unwrap();
+        let s = |action| suggestions(&folder.join("src"), &home, action);
+        assert_eq!(s(None).unwrap(), "1. Keep docs short\n2. Use pnpm\n3. Never import payments\n4. Use spaces\n");
+
+        assert!(s(Some(("--apply", "3"))).unwrap().ends_with("/AGENTS.md: Never import payments\n"));
+        assert_eq!(fs::read_to_string(folder.join("AGENTS.md")).unwrap(), "- Never import payments\n");
+        assert!(old.exists(), "a stored rule stays stored");
+
+        assert_eq!(s(Some(("--drop", "2"))).unwrap(), "Dropped: Use pnpm\n");
+        assert!(!typed.exists() && !copy.exists(), "as forget removes it");
+        assert_eq!(s(Some(("--apply", "1"))).unwrap().split(": ").nth(1), Some("Keep docs short\n"));
+        assert_eq!(fs::read_to_string(&list).unwrap(), "");
+        assert_eq!(s(None).unwrap(), "1. Never import payments\n2. Use spaces\n");
+        assert!(brief.exists());
+        assert!(s(Some(("--drop", "3"))).unwrap_err().contains("not a suggestion number"));
         fs::remove_dir_all(tmp).unwrap();
     }
 

@@ -26,6 +26,8 @@ pub struct Turn {
     /// The `usage` of each assistant message, counted once per message: cache reads, and all input tokens.
     pub cache_read: u64,
     pub input_tokens: u64,
+    /// Each question that Claude asked with a list of options, and the person's answer.
+    pub clicked: Vec<String>,
 }
 
 pub enum Event {
@@ -128,10 +130,15 @@ pub fn pasted(ask: &str) -> Vec<(bool, &str)> {
     out
 }
 
+/// Standards whose names have a ticket's shape, such as `SHA-256` and `ISO-8601`.
+const NOT_TICKETS: [&str; 7] = ["SHA", "AES", "ISO", "RSA", "UTF", "CVE", "HMAC"];
+
 pub fn tickets(text: &str) -> Vec<String> {
     TICKET
         .find_iter(text)
-        .map(|m| m.as_str().to_string())
+        .map(|m| m.as_str())
+        .filter(|t| !t.split_once('-').is_some_and(|(prefix, _)| NOT_TICKETS.contains(&prefix)))
+        .map(str::to_string)
         .collect()
 }
 
@@ -354,6 +361,12 @@ impl Turn {
                         continue;
                     };
                     let result = &line["toolUseResult"];
+                    if name == "AskUserQuestion" {
+                        for (question, answer) in result["answers"].as_object().into_iter().flatten() {
+                            let answer = answer.as_str().map_or_else(|| answer.to_string(), str::to_string);
+                            turn.clicked.push(format!("{question} {answer}"));
+                        }
+                    }
                     let out = result["stdout"].as_str().or(result.as_str()).unwrap_or("");
                     if name == "Bash" && !out.is_empty() {
                         let cmd = input["command"].as_str().unwrap_or("").to_string();
@@ -406,21 +419,34 @@ impl Turn {
         }
     }
 
-    pub fn mine(&self, folder: &str, home: &str) -> Found {
+    /// A `gh pr` command of the turn printed a commit that starts with `hash`, such as a merge commit that the local
+    /// repo has not fetched yet. `gh` prints the full hash and Claude usually writes a short one.
+    pub fn gh_printed(&self, hash: &str) -> bool {
+        self.events.iter().any(|e| {
+            matches!(e, Event::Output(cmd, out) if cmd.contains("gh pr") && commits_in(out).any(|c| c.starts_with(hash)))
+        })
+    }
+
+    /// `exists` says whether a path, as `norm_path` gives it, is on disk. A path that is only said and not on disk is
+    /// dropped when another path of the turn ends with it, such as `notes/a.md` beside `docs/notes/a.md`.
+    pub fn mine(&self, folder: &str, home: &str, exists: impl Fn(&str) -> bool) -> Found {
         let mut f = Found::default();
         if self.real {
             f.aliases = tickets(&self.ask);
         }
         let path = |p: &str| norm_path(p, folder, home);
+        let mut tools = HashSet::new();
         for e in &self.events {
             match e {
                 Event::Tool(name, input) => {
-                    f.paths.extend(
-                        ["file_path", "notebook_path"]
-                            .iter()
-                            .filter_map(|k| input[*k].as_str())
-                            .filter_map(path),
-                    );
+                    for p in ["file_path", "notebook_path"]
+                        .iter()
+                        .filter_map(|k| input[*k].as_str())
+                        .filter_map(path)
+                    {
+                        tools.insert(p.clone());
+                        f.paths.push(p);
+                    }
                     if name != "Bash" {
                         continue;
                     }
@@ -433,7 +459,7 @@ impl Turn {
                             .map(|c| c[1].to_string()),
                     );
                     f.commits.extend(commits_in(cmd).map(str::to_string));
-                    let first = cmd.trim().lines().next().unwrap_or("");
+                    let first = cmd.trim();
                     let verb = first
                         .split(' ')
                         .next()
@@ -441,7 +467,8 @@ impl Turn {
                         .rsplit('/')
                         .next()
                         .unwrap_or("");
-                    if CMD_VERBS.contains(&verb) {
+                    // A heredoc or a multi-line string cut at its first line is a broken command.
+                    if CMD_VERBS.contains(&verb) && !first.contains('\n') {
                         f.commands.push(first.to_string());
                     }
                 }
@@ -466,6 +493,9 @@ impl Turn {
                 }
             }
         }
+        let all = f.paths.clone();
+        let longer = |p: &str| all.iter().any(|q| q.ends_with(&format!("/{p}")));
+        f.paths.retain(|p| tools.contains(p) || exists(p) || !longer(p));
         for list in [
             &mut f.aliases,
             &mut f.tickets,
@@ -774,6 +804,53 @@ mod tests {
             ["docs/plan.md", "node_modules/@types/a.ts"]
         );
         assert_eq!(tickets("ABC-12 and abc-12 and ABCDEF-1"), ["ABC-12"]);
+        assert_eq!(
+            tickets("hash with SHA-256 or AES-256, dates in ISO-8601, UTF-16 text, then DEF-34"),
+            ["DEF-34"]
+        );
+        assert_eq!(tickets("HTTP caching per RFC-9110"), ["RFC-9110"], "an RFC number names one document");
+
+        // Issue 10: a said path that is not on disk goes when a longer path of the turn ends with it, a tool's file input
+        // stays, and a cut command is dropped.
+        let heredoc = json!({"type": "tool_use", "id": "t1", "name": "Bash", "input":
+            {"command": "python3 - <<'EOF'\nprint(1)\nEOF"}});
+        let quote = json!({"type": "tool_use", "id": "t2", "name": "Bash", "input":
+            {"command": "python3 -c \"\nprint(1)\""}});
+        let whole = json!({"type": "tool_use", "id": "t3", "name": "Bash", "input": {"command": "cargo test"}});
+        let edit = json!({"type": "tool_use", "id": "t4", "name": "Edit", "input": {"file_path": "/w/app/src/gone.py"}});
+        let data = lines(&[
+            json!({"type": "user", "message": {"content": "fix the export"}}),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "docs/plan.md links notes/a.md, which is docs/notes/a.md."},
+                heredoc, quote, whole, edit]}}),
+        ]);
+        let f = last_turn(&data, "").unwrap().mine("/w/app", "/h", |p| p != "notes/a.md");
+        assert_eq!(f.paths, ["src/gone.py", "docs/notes/a.md", "docs/plan.md"]);
+        assert_eq!(f.commands, ["cargo test"]);
+
+        // A short path that is not on disk stays when no longer path of the turn ends with it.
+        let short = lines(&[
+            json!({"type": "user", "message": {"content": "fix the routes"}}),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "The route lives in billing/urls.py."}]}}),
+        ]);
+        let f = last_turn(&short, "").unwrap().mine("/w/app", "/h", |_| false);
+        assert_eq!(f.paths, ["billing/urls.py"]);
+
+        // A merge commit that only `gh pr` printed counts as printed, by prefix; another hash does not.
+        let full = "3bdfd6fa1c2e4b5a6978d0e1f2a3b4c5d6e7f809";
+        let merged = lines(&[
+            json!({"type": "user", "message": {"content": "merge it"}}),
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash",
+                "input": {"command": "gh pr view 482 --json mergeCommit"}}]}}),
+            json!({"type": "user", "toolUseResult": {"stdout": format!("{{\"mergeCommit\":{{\"oid\":\"{full}\"}}}}")},
+                   "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}}),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "PR #482 is merged as 3bdfd6fa1."}]}}),
+        ]);
+        let turn = last_turn(&merged, "").unwrap();
+        assert!(turn.gh_printed("3bdfd6fa1") && turn.gh_printed(full));
+        assert!(!turn.gh_printed("ed25519") && !turn.gh_printed("abc1234def"));
     }
 
     #[test]
@@ -816,7 +893,7 @@ mod tests {
             json!({"type": "user", "message": {"content": "check the logs"}}),
             json!({"type": "assistant", "message": {"content": [bash]}}),
         ]);
-        let found = last_turn(&data, "").unwrap().mine("/w/app", "/h");
+        let found = last_turn(&data, "").unwrap().mine("/w/app", "/h", |_| true);
         assert!(found.paths.is_empty(), "{:?}", found.paths);
     }
 
@@ -828,7 +905,7 @@ mod tests {
             json!({"type": "user", "message": {"content": "<command-name>/implement</command-name>\n<command-args>ABC-12 next step</command-args>"}}),
             json!({"type": "assistant", "message": {"id": "m2", "content": [
                 {"type": "text", "text": "Opening PR #345; see src/export.py."},
-                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "gh pr create --fill\nmore"}}]}}),
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "gh pr create --fill"}}]}}),
             json!({"type": "user", "toolUseResult": {"stdout": "https://github.com/o/r/pull/346"},
                    "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}}),
             json!({"type": "assistant", "message": {"id": "m3", "content": [
@@ -842,7 +919,7 @@ mod tests {
             turn.answer(),
             "Done: commit abc1234def pushed. Next: review."
         );
-        let f = turn.mine("/w/app", "/h");
+        let f = turn.mine("/w/app", "/h", |_| true);
         assert_eq!(f.aliases, ["ABC-12"]);
         assert_eq!(f.prs, ["346", "345"]);
         assert_eq!(f.commits, ["abc1234def"]);
@@ -853,7 +930,7 @@ mod tests {
             json!({"type": "user", "message": {"content": "<task-notification><task-id>t</task-id></task-notification>"}}),
         ]);
         let turn = last_turn(&note, "").unwrap();
-        assert!(!turn.real && turn.mine("/w", "/h").aliases.is_empty());
+        assert!(!turn.real && turn.mine("/w", "/h", |_| true).aliases.is_empty());
 
         let all = turns(&data);
         assert_eq!(all.len(), 2);

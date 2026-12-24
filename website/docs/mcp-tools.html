@@ -11,14 +11,14 @@
 <meta property="og:title" content="MCP tools · Monot docs">
 <meta property="og:description" content="Claude Code and Codex can call six tools: recall, remember, forget, flag, stats and history.">
 <meta property="og:url" content="https://monot.dev/docs/mcp-tools.html">
-<meta property="og:image" content="https://monot.dev/assets/og/docs-mcp-tools.png">
+<meta property="og:image" content="https://monot.dev/assets/og/docs-mcp-tools.png?v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The Monot docs page MCP tools: recall, remember, forget, flag, stats and history.">
+<meta property="og:image:alt" content="The Monot docs page MCP tools: Six tools that Claude and Codex can call.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MCP tools · Monot docs">
 <meta name="twitter:description" content="Claude Code and Codex can call six tools: recall, remember, forget, flag, stats and history.">
-<meta name="twitter:image" content="https://monot.dev/assets/og/docs-mcp-tools.png">
+<meta name="twitter:image" content="https://monot.dev/assets/og/docs-mcp-tools.png?v=2">
 <meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -64,6 +64,15 @@ what did we decide about the export format?
 query: "export format"
 <span class="c"># the assistant sees</span>
 - decision 2026-11-02 github.com/acme/exporter/export-format: Exports stay CSV with a header row; JSON was dropped for size</code></pre></div>
+<p>It can also list memories by type and date, newest first:</p>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
+what did we decide last week?
+<span class="c"># the assistant calls recall</span>
+type: "decision", from: "2026-11-09", to: "2026-11-15"
+<span class="c"># the assistant sees</span>
+- decision 2026-11-12 github.com/acme/exporter/batch-ids: Batch IDs are ULIDs, so that they sort by time
+- decision 2026-10-02, changed 2026-11-10 github.com/acme/exporter/compression: Batches are compressed with zstd; before that it was gzip</code></pre></div>
+<ul><li>A memory is listed when it was saved or last changed on one of those days, in your local time. The second one above was saved in October and changed in November.</li><li>A list holds up to 20 memories. When more match, the reply says how many it left out.</li><li>The types are Monot's <a href="recall.html#fact-types">five fact types</a>, and project, reference, feedback and user for the memories that Claude Code writes itself.</li></ul>
 <h2 id="remember">remember</h2>
 <p>Saves a fact now, without waiting for extraction. It refuses a fact that holds a secret.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
@@ -101,6 +110,7 @@ monot stats --memories 2026-11-01 2026-11-07</code></pre></div>
 <h2 id="history">history</h2>
 <p>Searches and reads your past sessions, from the transcripts that your coding agent keeps. Tool output is left out, and secrets are replaced. With Monot in both, it searches both, and a session marked <code>(Codex)</code> ran in Codex.</p>
 <p>When a session starts in a git repo, Monot tells the assistant that it can search past sessions.</p>
+<p>A fact from extraction can have a <code>turn</code> line, which names the turn that states it. The assistant gives that session and time to <code>history</code> and reads the turn.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 how did we fix the flaky upload test?
 <span class="c"># the assistant calls history</span>

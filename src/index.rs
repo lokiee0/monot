@@ -38,6 +38,8 @@ const WEIGHTS: &str = "2.0, 2.0, 1.0, 4.0";
 /// Bumped when the cache's tables or what its rows hold change; an older `index.db` is rebuilt.
 const SCHEMA: i64 = 3;
 pub const KINDS: [&str; 5] = ["decision", "preference", "pointer", "state", "gotcha"];
+/// The types of the memories that Claude Code writes itself.
+pub const BUILTIN_KINDS: [&str; 4] = ["project", "reference", "feedback", "user"];
 const NAME_CHARS: usize = 64;
 const EXPIRES_SECS: u64 = 14 * 86400;
 const FLAG_MS: i64 = 14 * 86_400_000;
@@ -145,9 +147,23 @@ pub struct Memory {
     pub kind: String,
     pub scope: String,
     pub source: String,
+    /// The session id and the time of the turn that states the fact, or empty.
+    pub turn: String,
     pub updated: String,
     pub expires: String,
     pub body: String,
+    pub by: Rank,
+    /// The `file:` and `run:` entries of a repo preference: the work at which the rule starts to matter.
+    pub when: Vec<String>,
+}
+
+/// Who said a repo preference, lowest first: its file's `by` line, and no line is `Unknown`.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rank {
+    Brief,
+    #[default]
+    Unknown,
+    You,
 }
 
 /// Flat frontmatter by hand: `key: value` lines, with `type` also read from under `metadata:`. Claude Code's
@@ -172,8 +188,12 @@ pub fn parse(text: &str) -> Memory {
             "type" => m.kind = value,
             "scope" => m.scope = value,
             "source" | "originSessionId" => m.source = value,
+            "turn" => m.turn = value,
             "updated" => m.updated = value,
             "expires" => m.expires = value,
+            "by" if value == "you" => m.by = Rank::You,
+            "by" if value == "brief" => m.by = Rank::Brief,
+            "when" => m.when = value.split(',').filter_map(crate::rules::entry).collect(),
             _ => {}
         }
     }
@@ -191,9 +211,19 @@ pub fn render(m: &Memory) -> String {
         m.scope,
         m.source
     );
-    for (key, value) in [("updated", &m.updated), ("expires", &m.expires)] {
+    for (key, value) in [("turn", &m.turn), ("updated", &m.updated), ("expires", &m.expires)] {
         if !value.is_empty() {
             s += &format!("{key}: {value}\n");
+        }
+    }
+    if m.kind == "preference" && m.scope != "global" {
+        s += match m.by {
+            Rank::You => "by: you\n",
+            Rank::Brief => "by: brief\n",
+            Rank::Unknown => "",
+        };
+        if !m.when.is_empty() {
+            s += &format!("when: {}\n", m.when.join(", "));
         }
     }
     s + &format!("---\n\n{}\n", m.body.trim())
@@ -244,6 +274,28 @@ pub fn expires_from(secs: u64) -> String {
 fn date_of(stamp: &str) -> Option<String> {
     let date = stamp.split_whitespace().nth(1)?;
     (date.len() >= 10).then(|| date[..10].to_string())
+}
+
+/// The full time of the last change, from `updated` or else `source`, as `date_of` reads them.
+pub fn changed_at(c: &Candidate) -> &str {
+    let stamp = if c.updated.is_empty() { &c.source } else { &c.updated };
+    stamp.split_whitespace().nth(1).unwrap_or("")
+}
+
+/// The repo's preferences, each with its file, in the order of the habit list: by rank, then the newest change first.
+pub fn repo_rules(home: &Path, memories: Vec<Candidate>, own: &str, now: i64) -> Vec<(Memory, Candidate)> {
+    let file = |address: &str| parse(&fs::read_to_string(home.join("repos").join(format!("{address}.md"))).unwrap_or_default());
+    let mut rules: Vec<(Memory, Candidate)> = memories
+        .into_iter()
+        .filter(|c| c.kind == "preference" && c.address.starts_with(own) && flag_note(c, now).is_none())
+        .map(|c| (file(&c.address), c))
+        .collect();
+    rules.sort_by(|(a, x), (b, y)| {
+        b.by.cmp(&a.by)
+            .then_with(|| changed_at(y).cmp(changed_at(x)))
+            .then_with(|| x.address.cmp(&y.address))
+    });
+    rules
 }
 
 pub struct Index {
@@ -356,11 +408,7 @@ impl Index {
         if terms.is_empty() {
             return Ok(vec![]);
         }
-        let query = terms
-            .iter()
-            .map(|t| phrase(t))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let query = any_of(terms);
         let sql = format!(
             "SELECT m.id, f.address, m.bm25, f.hash, f.kind, f.date, f.source, f.updated, f.expires, m.name, m.description, m.body, f.mtime, g.at, g.note, {NEVER_USED}
              FROM (SELECT rowid AS id, -bm25(ft, {WEIGHTS}) / ?6 AS bm25, name, description, body FROM ft WHERE ft MATCH ?1) m
@@ -374,6 +422,29 @@ impl Index {
                 params![query, dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), limit as i64, (terms.len() as f64).sqrt(), today],
                 candidate,
             )?
+            .collect()
+    }
+
+    /// The memories saved or last changed in the local days `from` to `to`, both included: the matches of `terms`, best
+    /// first, or with None every memory, newest first. Each one's `date` is that local day, or both days when they differ.
+    pub fn in_days(&self, terms: Option<&[String]>, scopes: &[Scope], from: &str, to: &str) -> rusqlite::Result<Vec<Candidate>> {
+        // FTS5 rejects an empty query, and an empty phrase matches nothing.
+        let query = terms.filter(|t| !t.is_empty()).map_or_else(|| phrase(""), any_of);
+        let sql = format!(
+            "WITH q AS MATERIALIZED (SELECT rowid AS id, -bm25(ft, {WEIGHTS}) AS bm25 FROM ft WHERE ft MATCH ?6)
+             SELECT f.id, f.address, COALESCE(q.bm25, 0.0), f.hash, f.kind, IIF(f.saved = f.changed, f.saved, f.saved || ', changed ' || f.changed),
+                    f.source, f.updated, f.expires, m.name, m.description, m.body, f.mtime, g.at, g.note, {NEVER_USED}
+             FROM (SELECT *, date(saved_at, 'unixepoch', 'localtime') AS saved, date(changed_at, 'unixepoch', 'localtime') AS changed
+                   FROM (SELECT *, COALESCE({SOURCE_AT}, {FILE_AT}) AS saved_at, COALESCE({UPDATED_AT}, {SOURCE_AT}, {FILE_AT}) AS changed_at
+                         FROM files)) f
+             JOIN ft m ON m.rowid = f.id LEFT JOIN q ON q.id = f.id
+             LEFT JOIN flags g ON g.address = f.address LEFT JOIN uses u ON u.address = f.address
+             WHERE f.dir IN (?1, ?2, ?3) AND (f.saved BETWEEN ?4 AND ?5 OR f.changed BETWEEN ?4 AND ?5) AND (?7 OR q.id IS NOT NULL)
+             ORDER BY q.bm25 DESC, f.changed_at DESC, f.address"
+        );
+        self.conn
+            .prepare(&sql)?
+            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), from, to, query, terms.is_none()], candidate)?
             .collect()
     }
 
@@ -555,12 +626,22 @@ fn candidate(r: &rusqlite::Row) -> rusqlite::Result<Candidate> {
 /// The `never_used` column of the queries that join the uses table as `u`.
 const NEVER_USED: &str = "COALESCE(u.delivered >= 5 AND u.used = 0, 0)";
 
+/// The seconds since 1970 of a `<session id> <time>` column, NULL when it holds no time, and of the file.
+const SOURCE_AT: &str = "unixepoch(substr(source, instr(source, ' ') + 1))";
+const UPDATED_AT: &str = "unixepoch(substr(updated, instr(updated, ' ') + 1))";
+const FILE_AT: &str = "mtime / 1000000000";
+
 /// The note of a flag that is still live: no rewrite of the memory since, and at most 14 days old.
 pub fn flag_note(c: &Candidate, now_ms: i64) -> Option<&str> {
     c.flag
         .as_ref()
-        .filter(|(at, _)| *at >= c.mtime / 1_000_000 && now_ms - at < FLAG_MS)
+        .filter(|(at, _)| flag_holds(*at, c.mtime / 1_000_000, now_ms))
         .map(|(_, note)| note.as_str())
+}
+
+/// A flag holds until its memory's file changes or `FLAG_MS` pass.
+pub fn flag_holds(at: i64, changed_ms: i64, now_ms: i64) -> bool {
+    at >= changed_ms && now_ms - at < FLAG_MS
 }
 
 /// The candidates that pass, best score first, each with how: from `MIN_ROWS` rows, at the threshold (`"score"`), or
@@ -613,6 +694,10 @@ pub(crate) fn shares_identifier(a: &str, b: &str) -> bool {
     rule_identifiers(a)
         .iter()
         .any(|x| b.iter().any(|y| x == y || x.ends_with(&format!("/{y}")) || y.ends_with(&format!("/{x}"))))
+}
+
+fn any_of(terms: &[String]) -> String {
+    terms.iter().map(|t| phrase(t)).collect::<Vec<_>>().join(" OR ")
 }
 
 pub(crate) fn phrase(term: &str) -> String {
@@ -1020,17 +1105,34 @@ mod tests {
             kind: "state".into(),
             scope: "github.com/a/b".into(),
             source: "S1 2026-01-02T03:04:05.000Z".into(),
+            turn: "S1 2026-01-02T03:00:00.500Z".into(),
             updated: "S2 2026-01-03T00:00:00.000Z".into(),
             expires: "2026-01-17".into(),
             body: "PR #345 is merged.\n".into(),
+            by: Rank::Unknown,
+            when: vec![],
         };
         let text = render(&fact);
+        assert!(!text.contains("\nby: "), "{text}");
+        for (kind, scope, by, line) in [
+            ("preference", "github.com/a/b", Rank::You, Some("you")),
+            ("preference", "github.com/a/b", Rank::Brief, Some("brief")),
+            ("preference", "github.com/a/b", Rank::Unknown, None),
+            ("preference", "global", Rank::You, None),
+            ("gotcha", "github.com/a/b", Rank::You, None),
+        ] {
+            let text = render(&Memory { kind: kind.into(), scope: scope.into(), by, ..Default::default() });
+            assert_eq!(text.contains("\nby: "), line.is_some(), "{text}");
+            assert_eq!(parse(&text).by, if line.is_some() { by } else { Rank::Unknown });
+        }
+        assert!(Rank::Brief < Rank::Unknown && Rank::Unknown < Rank::You);
         assert!(text.starts_with("---\nname: pr-345\ndescription: PR #345 is merged\nmetadata:\n  type: state\n"));
         let back = parse(&text);
         assert_eq!(
             (back.scope.as_str(), back.updated.as_str(), back.expires.as_str(), back.body.as_str()),
             ("github.com/a/b", "S2 2026-01-03T00:00:00.000Z", "2026-01-17", "PR #345 is merged.")
         );
+        assert_eq!(back.turn, "S1 2026-01-02T03:00:00.500Z");
     }
 
     #[test]

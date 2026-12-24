@@ -1,6 +1,6 @@
 # Monot
 
-> Persistent, branch-aware memory plugin for Claude Code and Codex. One Rust binary (`monot`), local Markdown storage under `~/.monot/`, six hooks in each coding agent, and six MCP tools. MIT licensed.
+> Persistent, branch-aware memory plugin for Claude Code and Codex. One Rust binary (`monot`), local Markdown storage under `~/.monot/`, seven hooks in Claude Code and six in Codex, and six MCP tools. MIT licensed.
 
 Repository: https://github.com/rajnandan1/monot
 Releases: https://github.com/rajnandan1/monot/releases
@@ -14,8 +14,8 @@ Monot lets you start a fresh Claude Code or Codex session without reconstructing
 2. **Post-session fact extraction**: After a session ends (or sits quiet for 30 minutes), a background worker extracts lasting facts (`decision`, `preference`, `pointer`, `state`, `gotcha`), deduplicates repeats, and reconciles outdated facts.
 3. **Selective prompt recall**: On `UserPromptSubmit`, Monot searches its local SQLite FTS5 cache (`~/.monot/index.db`) in milliseconds — no LLM on the prompt path — injecting at most 3 memories (~400 tokens / 1,040 chars) clearing score `1.50` or matching a shared ticket ID, 3–6 digit PR number, or path. Silence is the default below 10 memories or on prompts under 4 words without an identifier.
 4. **Optional background pick**: When `pick = true` (default; Claude Code 2.1.196+, or Codex), a background model call can add at most 1 extra memory on the assistant's next tool call (capped at `pick_cap = 50` per context window, all the text the assistant sees at one time).
-5. **Standing habit list**: At `SessionStart`, `/clear`, and `/compact`, Monot lists global and repo `preference` facts.
-6. **Works alongside Claude Code's built-in memory**: Monot indexes `~/.claude/projects/<slug>/memory/` topic files read-only (skipping `MEMORY.md`) and never edits `CLAUDE.md` or `AGENTS.md` automatically (`monot suggestions` lets you apply or drop proposed rules). It does not read Codex's own memories.
+5. **Standing habit list**: At `SessionStart`, `/clear`, and `/compact`, Monot lists global and repo `preference` facts, the repo rules you said first. A repo rule that does not fit the list is shown after the first tool call that touches its files or commands, such as `when: file:web/**`. In Codex a file read is seen only as a shell command, and a left-out rule with no file or command is found only by search.
+6. **Works alongside Claude Code's built-in memory**: Monot indexes `~/.claude/projects/<slug>/memory/` topic files read-only (skipping `MEMORY.md`) and never edits `CLAUDE.md` or `AGENTS.md` automatically (`monot suggestions --apply` adds a rule when you ask). It does not read Codex's own memories.
 
 ## Prerequisites and limitations
 
@@ -57,23 +57,26 @@ monot doctor
 ## CLI commands
 
 - `monot version` — print binary version
+- `monot import [--codex]` — read the repo's old sessions in the background and save their lasting facts as memories; in a session, type `monot import` as a prompt
 - `monot doctor` — check the install (binary, plugin, settings, login, repo; in Codex also hooks and sessions) and print the fix for each failure
 - `monot dashboard` — live terminal TUI (Overview 24 h, Live feed, Trends 30 d, health checks)
+- `monot why [N]`: for the last N prompts of this repo (default 5), which memories the search found, whether the assistant got each one, and why not
 - `monot stats [--memories] [FROM [TO]]` — daily counts, used signal, added tokens, and model tokens
 - `monot restore <address> [--to <n|time>]` — list and restore previous copies of rewritten memories
-- `monot suggestions [--apply <n> | --drop <n>]` — review proposed `CLAUDE.md` or `AGENTS.md` rules
+- `monot suggestions [--apply <n> | --drop <n>]`: list the repo's rules, add one to `CLAUDE.md` or `AGENTS.md`, or delete one; `<n>` is its number in the last list it printed
 
 ## MCP tools
 
-`recall`, `remember`, `forget`, `flag`, `stats`, `history`.
+`recall` (by words or address, or a list by type and dates), `remember`, `forget`, `flag`, `stats`, `history`.
 
 ## Privacy, network calls, and tokens
 
 - Everything stored by Monot lives under `~/.monot/` (or `MONOT_HOME`) as plain Markdown plus two rebuildable SQLite caches (`index.db`, `history.db`).
-- Three features go online, each independently switchable:
+- Four features go online. The first three run on their own and each has its own off switch; the import runs only when typed:
   - **Extraction** (on by default): sends condensed finished sessions (no tool output) + candidate memories to Anthropic via local `claude -p` (Claude Code sessions) or to OpenAI via local `codex exec` (Codex sessions). Disable with `extract = false` in `~/.monot/extract.toml`.
   - **Picks** (on by default): sends prompt, condensed turns, up to 50 memory descriptions, and (for ≤ 10-word prompts naming a local text doc) up to 8,000 chars of that doc via the same program. Disable with `pick = false` in `~/.monot/extract.toml`.
   - **Update check** (release binaries only): checks `github.com` at most once per 24 h; sends no user text. Disable with `update = false` in `~/.monot/extract.toml` (`MONOT_UPDATE=0` still works).
+  - **Import** (only when you type `monot import`): sends a short form of the repo's old sessions (prompts, clicked answers, the last message of each turn, names of changed files, branch names and dates) + candidate memories via the same program, about 200,000 tokens for a full run.
 - Extraction and picks use your existing `claude` or `codex` login (no separate API key). Calls count toward Claude Pro/Max/Ultra or ChatGPT plan limits, or bill as API usage on an Anthropic Console or Codex API key login. Inspect with `monot stats`.
 - With Monot in both coding agents, memories and `history` are shared, so text of one can reach the other company. Install Monot in only one to keep them apart.
 - Secrets matching gitleaks v8.30.1 rules plus Monot's `NAME=value` and URL password rules are replaced with `[REDACTED:<rule-id>]` in handoffs, session transcripts, prompts, named docs, and `history` output; pattern scanning is best-effort and does not re-scan existing stored memory text sent for picks or deduplication.

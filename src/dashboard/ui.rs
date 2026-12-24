@@ -58,7 +58,7 @@ pub(super) fn keyed(title: &str, items: &[(&'static str, Color)], width: u16) ->
     }
 }
 
-pub(super) fn cut(text: &str, width: usize) -> String {
+pub(crate) fn cut(text: &str, width: usize) -> String {
     // Logged error text comes from outside, so no control character may reach the terminal.
     let clean: String = text
         .chars()
