@@ -41,7 +41,9 @@ const VALUED: [&str; 16] = [
 static SIGNS: LazyLock<Regex> = LazyLock::new(|| {
     let count = r"(?:\\?[*+?]|\\?\{[\d,]+\\?\})";
     let class = r"\\[bBsSwWdDn<>]|\[[^\]]+\]";
-    let signs = format!(r"\(\?[a-zA-Z]+\)|(?:{class}){count}*|\.{count}+|\\(.)");
+    let signs = format!(
+        r"\(\?(?:[a-zA-Z]+\)|[a-zA-Z]*:|P?<\w+>)|(?:{class}){count}*|\.{count}+|\\?\{{[\d,]+\\?\}}|\\(.)"
+    );
     Regex::new(&signs).unwrap()
 });
 
@@ -131,7 +133,9 @@ fn words(input: &Value, sid: &str) -> Vec<String> {
             let first = program(&command[0]);
             if command.iter().any(|w| past(w)) {
                 listed = ["ls", "find"].contains(&first);
-            } else if first == "xargs" || command.iter().any(|w| w.contains('$')) {
+            } else if first == "xargs"
+                || !PROGRAMS.contains(&first) && command.iter().any(|w| w.contains('$'))
+            {
                 listed = false;
             }
             if first == "cd" {
@@ -267,7 +271,8 @@ fn plain(pattern: &str, literal: bool) -> Vec<String> {
     let pieces: Vec<&str> = if literal {
         vec![pattern]
     } else {
-        text.split(['|', '(', ')', '^', '$', '*']).collect()
+        text.split(['|', '(', ')', '^', '$', '*', '+', '?'])
+            .collect()
     };
     pieces
         .iter()

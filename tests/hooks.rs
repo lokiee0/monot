@@ -4143,6 +4143,7 @@ fn a_grep_brings_nothing_when_it_reads_no_past_transcript_or_no_memory_holds_its
         ("O", "rg -g O.jsonl walrus.write ~/.claude/projects/-Users-me-app".into()),
         ("P", format!("grep 404 {PAST}")),
         ("T", "ls ~/.claude/projects/ | grep walrus.write".into()),
+        ("X", format!("ls {PAST} | grep -E 'walrus.write$'")),
     ] {
         assert_eq!(ran(&w, sid, &command), "", "{command}");
     }
@@ -4214,6 +4215,8 @@ fn a_grep_match_comes_for_every_form_of_the_search() {
         format!("ls -t {PAST} | head -1 | xargs cat | grep walrus.write"),
         format!("f=$(ls -t {PAST} | head -1); cat \"$f\" | grep walrus.write"),
         format!("grep -E '\\bwalrus[._]?\\s+role\\[?\\w{{2,}}\\s*every' {PAST}"),
+        format!("rg '(?:walrus.write|penguin)' {folder}"),
+        format!("grep -E 'walrus.write{{1}}|walrus.write +perm?' {PAST}"),
         format!("grep 'walrus.write.\\{{0,9\\}}permission\\b' {PAST}"),
     ]
     .iter()
