@@ -948,7 +948,10 @@ fn store(run: Run) -> Result<Value, Fail> {
         let (description, body) = with_full_paths(kind, &d.description, &d.body, line);
         let scope = if d.address.starts_with("global/") { "global" } else { e.identity.as_str() };
         let f = facts.get(d.fact);
-        let copy = replace(path, scope, kind, &Decision { description, body, ..d.clone() }, f, &stamp(f), secs, since(f))?;
+        let last = stored(&d.address).and_then(|m| [m.updated, m.source].iter().find_map(|s| turn::ms_of(s.split_whitespace().nth(1)?)));
+        // An older status can add a detail to a newer memory, whose time must not go back.
+        let dated = f.map(|f| Fact { seen: f.seen.max(f.seen.and(last)), ..f.clone() });
+        let copy = replace(path, scope, kind, &Decision { description, body, ..d.clone() }, f, &stamp(dated.as_ref()), secs, since(f))?;
         date_file(path, f).map(|()| copy)
     };
     // A repo fact skipped onto a global memory that this run also replaces may sit inside that rewrite.
