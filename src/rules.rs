@@ -1,0 +1,441 @@
+//! A repo rule's `when` entries, and the showing of a rule that the start list left out, once a tool call touches them.
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::index::{self, Candidate, Memory, Rank};
+
+/// The most that one tool call adds.
+const MAX_RULES: usize = 5;
+const MAX_CHARS: usize = 2_000;
+
+/// `file:<glob>` or `run:<first words>`, tidied, or None. A comma cannot stand inside the frontmatter's list.
+pub fn entry(text: &str) -> Option<String> {
+    let (kind, rest) = text.trim().split_once(':')?;
+    if rest.contains([',', '\n']) {
+        return None;
+    }
+    match kind {
+        "file" => {
+            let glob = rest.trim().trim_start_matches("./");
+            let everything = glob.chars().all(|c| matches!(c, '*' | '/'));
+            let outside = glob.starts_with(['/', '~']) || glob.split('/').any(|s| s == "..");
+            (!everything && !outside).then(|| format!("file:{glob}"))
+        }
+        "run" => {
+            let words = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!words.is_empty()).then(|| format!("run:{words}"))
+        }
+        _ => None,
+    }
+}
+
+fn entries_of(memory: &Memory, description: &str) -> Vec<String> {
+    if memory.when.is_empty() { derived(&format!("{description}\n{}", memory.body)) } else { memory.when.clone() }
+}
+
+/// The entries of a rule without a `when` line: the repo paths that its text names, and its backticked commands.
+fn derived(text: &str) -> Vec<String> {
+    let paths = crate::turn::paths_in(text).into_iter().filter(|p| !p.starts_with(['/', '~']));
+    let mut out: Vec<String> = paths.filter_map(|p| entry(&format!("file:{}", p.split(':').next()?))).collect();
+    // Every second piece between backticks stands inside a pair.
+    for code in text.split('`').skip(1).step_by(2) {
+        let mut words = code.split_whitespace();
+        if let (Some(first), Some(second)) = (words.next(), words.next())
+            && first.starts_with(|c: char| c.is_ascii_alphabetic())
+            && !first.contains(['/', ':', '='])
+        {
+            out.extend(entry(&format!("run:{first} {second}")));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether `text` fits `pattern`, where a star is any run of items. It backtracks to the last star only.
+fn wild<P, T>(pattern: &[P], text: &[T], star: impl Fn(&P) -> bool, same: impl Fn(&P, &T) -> bool) -> bool {
+    let (mut p, mut t, mut back) = (0, 0, None);
+    while t < text.len() {
+        if pattern.get(p).is_some_and(&star) {
+            back = Some((p, t));
+            p += 1;
+        } else if pattern.get(p).is_some_and(|x| same(x, &text[t])) {
+            p += 1;
+            t += 1;
+        } else if let Some((at, from)) = back {
+            (p, t, back) = (at + 1, from + 1, Some((at, from + 1)));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(star)
+}
+
+/// The glob matches any end of `path` that starts at a folder, because a worktree inside the repo adds a prefix.
+fn file_matches(glob: &str, path: &str) -> bool {
+    let mut pattern: Vec<&str> = std::iter::once("**").chain(glob.split('/')).collect();
+    if let Some(last) = pattern.last_mut().filter(|s| s.is_empty()) {
+        *last = "**";
+    }
+    if pattern.last() == Some(&"**") {
+        pattern.push("*");
+    }
+    let path: Vec<&str> = path.split('/').collect();
+    let name = |p: &&str, s: &&str| wild(p.as_bytes(), s.as_bytes(), |&c| c == b'*', |a, b| a == b);
+    wild(&pattern, &path, |&s| s == "**", name)
+}
+
+/// Whether a search of the folder `dir` can reach a file of `glob`, for a glob that covers a whole folder tree.
+fn folder_matches(glob: &str, dir: &str) -> bool {
+    let Some(tree) = glob.strip_suffix("**").or_else(|| glob.ends_with('/').then_some(glob)) else { return false };
+    let folders = tree.split('/').filter(|s| !s.is_empty());
+    let pattern: Vec<&str> = std::iter::once("**").chain(folders).chain(["**"]).collect();
+    let dir: Vec<&str> = dir.split('/').collect();
+    let name = |p: &&str, s: &&str| wild(p.as_bytes(), s.as_bytes(), |&c| c == b'*', |a, b| a == b);
+    wild(&pattern, &dir, |&s| s == "**", name)
+}
+
+/// The folder that a Claude Code `Grep` or `Glob` searches: its path, then what its glob names before the first wildcard.
+fn searched(input: &Value) -> Option<PathBuf> {
+    let args = &input["tool_input"];
+    let glob = match input["tool_name"].as_str()? {
+        "Glob" => &args["pattern"],
+        "Grep" => &args["glob"],
+        _ => return None,
+    };
+    let dir = PathBuf::from(input["cwd"].as_str().unwrap_or("")).join(args["path"].as_str().unwrap_or(""));
+    let glob = glob.as_str().unwrap_or("");
+    let fixed = glob.split('/').take_while(|s| !s.contains(['*', '?', '[', '{']));
+    Some(fixed.fold(dir, |dir, s| dir.join(s)))
+}
+
+fn assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// Each command of a shell line as its words: cut at `&&`, `||`, `;`, `|`, `&`, brackets and new lines, without quotes,
+/// redirect signs, leading `NAME=value` words and here-document bodies.
+fn commands(line: &str) -> Vec<Vec<String>> {
+    let mut all: Vec<Vec<String>> = vec![];
+    let (mut words, mut word) = (vec![], String::new());
+    let (mut quote, mut wants_end, mut ends, mut before) = (None, false, Vec::<String>::new(), ' ');
+    let mut chars = line.chars().chain(['\n']).peekable();
+    while let Some(c) = chars.next() {
+        let last = std::mem::replace(&mut before, c);
+        if let Some(q) = quote {
+            match c {
+                _ if c == q => quote = None,
+                '\\' if q == '"' => word.extend(chars.next()),
+                _ => word.push(c),
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '\\' => word.extend(chars.next().filter(|&n| n != '\n')),
+            ' ' | '\t' | '\r' | '\n' | ';' | '|' | '&' | '(' | ')' | '<' | '>' => {
+                if !word.is_empty() {
+                    let done = std::mem::take(&mut word);
+                    if std::mem::take(&mut wants_end) { ends.push(done) } else { words.push(done) }
+                }
+                match c {
+                    '<' if chars.next_if_eq(&'<').is_some() => {
+                        if chars.next_if_eq(&'<').is_none() {
+                            chars.next_if_eq(&'-');
+                            wants_end = true;
+                        }
+                    }
+                    ' ' | '\t' | '\r' | '<' | '>' => {}
+                    '&' if last == '>' || chars.peek() == Some(&'>') => {}
+                    _ => {
+                        let command: Vec<String> = words.drain(..).skip_while(|w: &String| assignment(w)).collect();
+                        if !command.is_empty() {
+                            all.push(command);
+                        }
+                        if matches!(c, '(' | ')') {
+                            all.push(vec![c.to_string()]);
+                        }
+                        if c == '\n' {
+                            for end in ends.drain(..) {
+                                while chars.peek().is_some() {
+                                    let body: String = chars.by_ref().take_while(|&c| c != '\n').collect();
+                                    if body.trim() == end {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => word.push(c),
+        }
+    }
+    all
+}
+
+/// The paths of one tool call, and its commands with the folder that each one runs in. Codex names a file only in a shell
+/// command or an apply_patch.
+fn touched(input: &Value, roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<(PathBuf, Vec<String>)>) {
+    let cwd = PathBuf::from(input["cwd"].as_str().unwrap_or(""));
+    let args = &input["tool_input"];
+    let at = |dir: &Path, path: &str| match path.strip_prefix("~/") {
+        Some(rest) => crate::user_home().join(rest),
+        None => dir.join(path),
+    };
+    let named = ["file_path", "notebook_path", "path"].iter().filter_map(|k| args[*k].as_str());
+    let mut paths: Vec<PathBuf> = named.map(|p| at(&cwd, p)).collect();
+    let text = args["command"].as_str().unwrap_or("");
+    let heads = ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "];
+    let patched = text.lines().filter_map(|l| heads.iter().find_map(|head| l.strip_prefix(head)));
+    paths.extend(patched.map(|p| at(&cwd, p.trim())));
+    let mut ran = vec![];
+    if input["tool_name"] != "apply_patch" {
+        // None once a `cd` has left the repo for a folder that relative paths must not be read from.
+        let (mut dir, mut outer) = (Some(cwd.clone()), vec![]);
+        let under_home = |rest: &str| Some(crate::user_home().join(rest)).filter(|p| inside(p, roots).is_some());
+        for words in commands(text) {
+            match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                ["("] => outer.push(dir.clone()),
+                [")"] => dir = outer.pop().unwrap_or(dir),
+                ["cd"] | ["cd", "~"] => dir = under_home(""),
+                ["cd", "-"] => dir = None,
+                ["cd", to] if !to.contains('$') => {
+                    dir = match to.strip_prefix("~/") {
+                        Some(rest) => under_home(rest),
+                        None => Some(dir.unwrap_or_default().join(to)).filter(|p| p.is_absolute()),
+                    }
+                }
+                _ => {
+                    let from = dir.clone().unwrap_or_default();
+                    paths.extend(words.iter().filter(|w| !w.starts_with('-')).map(|w| at(&from, w)).filter(|p| p.is_absolute()));
+                    ran.extend(dir.clone().map(|d| (d, words)));
+                }
+            }
+        }
+    }
+    (paths, ran)
+}
+
+/// The path from the repo root (empty for the root), or None for a path outside it.
+fn inside(path: &Path, roots: &[PathBuf]) -> Option<String> {
+    let mut clean = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            part => clean.push(part),
+        }
+    }
+    let under = |p: &Path| roots.iter().find_map(|r| Some(p.strip_prefix(r).ok()?.to_string_lossy().into_owned()));
+    under(&clean).or_else(|| under(&fs::canonicalize(&clean).ok()?))
+}
+
+fn folder() -> PathBuf {
+    crate::home().join("sessions")
+}
+
+/// The checkout as it was found and as it resolves, because a tool call may name either.
+fn roots(root: &Path) -> [PathBuf; 2] {
+    [root.to_path_buf(), fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())]
+}
+
+/// Whether the session has a rule file. A fork under a new id has none yet.
+pub fn armed(sid: &str) -> bool {
+    folder().join(format!("{sid}.rules")).exists()
+}
+
+/// A new context: what was shown is forgotten, and the repo's rules that have entries go into the session's rule file.
+/// The first `listed` of `rules` are on the start list.
+pub fn arm(sid: &str, root: Option<&Path>, rules: &[(Memory, Candidate)], listed: usize) -> crate::Result<()> {
+    let own = format!("{sid}.");
+    for file in fs::read_dir(folder()).into_iter().flatten().flatten() {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&own) && name.ends_with(".shown") {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+    let rows: Vec<Value> = rules
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (m, c))| {
+            let when = entries_of(m, &c.description);
+            let by = match m.by {
+                Rank::You => "you",
+                Rank::Brief => "brief",
+                Rank::Unknown => "",
+            };
+            (!when.is_empty())
+                .then(|| json!({"address": c.address, "description": c.description, "when": when, "by": by, "listed": i < listed}))
+        })
+        .collect();
+    let file = folder().join(format!("{sid}.rules"));
+    match root.filter(|_| !rows.is_empty()) {
+        Some(root) => {
+            crate::write_atomic(&file, &json!({"roots": roots(root), "rules": rows}).to_string())?;
+        }
+        None => {
+            let _ = fs::remove_file(file);
+        }
+    }
+    Ok(())
+}
+
+/// As `index::flag_note`, read from `flags.jsonl`, so that the tool hook opens no index.
+fn flagged(address: &str, file: &Path) -> bool {
+    let changed = fs::metadata(file).and_then(|m| m.modified()).ok();
+    let changed = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+    let now = crate::now_ms() as i64;
+    fs::read_to_string(crate::home().join("flags.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|v| v["address"] == address && v["at"].as_i64().is_some_and(|at| index::flag_holds(at, changed, now)))
+}
+
+/// The text of the rules that this tool call brings, and its log line. The main conversation gets the rules that the
+/// start list left out, and a subagent, which never saw the list, gets all. Of parallel calls, the one that creates a
+/// rule's `.shown` file shows it.
+pub fn due(input: &Value, sid: &str) -> Option<(String, Value)> {
+    let file = folder().join(format!("{sid}.rules"));
+    let list: Value = serde_json::from_str(&fs::read_to_string(&file).ok()?).ok()?;
+    // The sweep removes session files that are a week old, and this one is written once per context.
+    let _ = fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    let agent = &input["agent_id"];
+    let context = if agent.is_null() { "main" } else { agent.as_str().filter(|a| crate::plain(a))? };
+    let roots: Vec<PathBuf> = list["roots"].as_array()?.iter().filter_map(|r| r.as_str().map(PathBuf::from)).collect();
+    let (paths, ran) = touched(input, &roots);
+    let files: Vec<String> = paths.iter().filter_map(|p| inside(p, &roots)).filter(|rest| !rest.is_empty()).collect();
+    let dir = searched(input).and_then(|d| inside(&d, &roots));
+    let matches = |entry: &str| match entry.split_once(':') {
+        Some(("file", glob)) => files.iter().any(|f| file_matches(glob, f)) || dir.as_ref().is_some_and(|d| folder_matches(glob, d)),
+        Some(("run", first)) => {
+            let first: Vec<&str> = first.split(' ').collect();
+            ran.iter().any(|(dir, words)| {
+                words.len() >= first.len() && words.iter().zip(&first).all(|(a, b)| a == b) && inside(dir, &roots).is_some()
+            })
+        }
+        _ => false,
+    };
+
+    let (mut lines, mut memories, mut entries, mut size) = (Vec::new(), Vec::new(), Vec::new(), 0);
+    for rule in list["rules"].as_array()? {
+        if lines.len() == MAX_RULES {
+            break;
+        }
+        if agent.is_null() && rule["listed"] == true {
+            continue;
+        }
+        let when = rule["when"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let Some(address) = rule["address"].as_str().filter(|_| when.clone().any(&matches)) else {
+            continue;
+        };
+        let claim = folder().join(format!("{sid}.{context}.{}.shown", address.rsplit('/').next().unwrap_or_default()));
+        let file = crate::home().join("repos").join(format!("{address}.md"));
+        if claim.exists() {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else { continue };
+        if flagged(address, &file) {
+            continue;
+        }
+        let memory = index::parse(&text);
+        // The rule file holds the entries of the session's start, and the rule may name other work now.
+        let current = entries_of(&memory, &memory.description);
+        let Some(hit) = when.clone().find(|e| matches(e) && current.iter().any(|c| c == e)) else { continue };
+        let (whose, yields) = match memory.by {
+            Rank::You => ("the user's rule", ""),
+            _ => ("a rule", " Where it disagrees with a rule in the user's own words, the user's rule wins."),
+        };
+        let line = format!(
+            "Monot: {whose} for this repo, for work on `{}`: {}. Follow it now and for the rest of this session, also in \
+             what you changed before you saw this.{yields} ({address})",
+            hit.split_once(':').map_or(hit, |(_, v)| v),
+            memory.description.trim_end_matches('.'),
+        );
+        let line: String = line.chars().take(MAX_CHARS).collect();
+        let chars = line.chars().count() + usize::from(!lines.is_empty());
+        if size + chars > MAX_CHARS {
+            break;
+        }
+        if fs::File::create_new(&claim).is_err() {
+            continue;
+        }
+        size += chars;
+        lines.push(line);
+        memories.push(address.to_string());
+        entries.push(hit.to_string());
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    // The main conversation holds these now, so no prompt and no pick gives them again.
+    if agent.is_null()
+        && let Ok((_lock, mut s)) = crate::load_session(sid)
+    {
+        memories.iter().for_each(|address| crate::see(&mut s, address));
+        let _ = crate::save_session(sid, &s);
+    }
+    let line = json!({"event": "rule", "session": sid, "agent": !agent.is_null(), "memories": memories, "entries": entries,
+                      "chars": size});
+    Some((lines.join("\n"), line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glob_keeps_a_star_inside_one_folder() {
+        for (glob, path, hit) in [
+            ("web/**", "web/a.js", true),
+            ("web/**", "web/pages/a.js", true),
+            ("web/**", "trees/one/web/a.js", true),
+            ("web/**", "web", false),
+            ("web/**", "website/a.js", false),
+            ("web/", "web/a.js", true),
+            ("web/*.js", "web/a.js", true),
+            ("web/*.js", "web/pages/a.js", false),
+            ("web/**/*.js", "web/a.js", true),
+            ("web/**/*.js", "web/pages/deep/a.js", true),
+            ("*.sql", "db/schema.sql", true),
+            ("*.sql", "db/schema.sqlite", false),
+            ("db/schema.sql", "db/schema.sql", true),
+            ("db/schema.sql", "mydb/schema.sql", false),
+            ("a*b*c", "aXXbYbZc", true),
+            ("a*b*c", "aXXbYbZ", false),
+        ] {
+            assert_eq!(file_matches(glob, path), hit, "{glob} {path}");
+        }
+        let started = std::time::Instant::now();
+        assert!(!file_matches(&format!("{}x", "**/a/".repeat(8)), &format!("{}b", "a/".repeat(48))));
+        assert!(started.elapsed().as_secs() < 1, "the time grows with the glob times the path, not as their power");
+    }
+
+    #[test]
+    fn a_shell_line_is_cut_into_commands() {
+        let cut = |line: &str| commands(line).iter().map(|c| c.join(" ")).collect::<Vec<_>>();
+        assert_eq!(cut("cd web && A=1 B='x y' npm test || echo no; ls|wc -l &\nmake"), ["cd web", "npm test", "echo no", "ls", "wc -l", "make"]);
+        assert_eq!(cut("cat >web/a.js <<-'EOF' 2>&1\ncargo fmt\n\tEOF\necho \"a; b\" (c)"), ["cat web/a.js 2 1", "echo a; b", "(", "c", ")"]);
+        assert_eq!(cut("grep x <<< web/a.js"), ["grep x web/a.js"]);
+    }
+
+    #[test]
+    fn entries_are_tidied_and_derived_from_a_rules_text() {
+        assert_eq!(entry(" file:./web/** ").unwrap(), "file:web/**");
+        assert_eq!(entry("run: cargo   fmt").unwrap(), "run:cargo fmt");
+        for bad in ["web/**", "file:", "file:**", "file:**/**", "file:*", "file:**/*", "file:*/**", "file:***", "file:/etc/x", "file:~/x", "file:a/../b", "run: ", "read:x", "run:a,b"] {
+            assert_eq!(entry(bad), None, "{bad}");
+        }
+        let text = "Edit src/web/routes.rs:12, not ~/notes/a.md. Run `make routes --all`, `by: you`, `src/x.sh -v` and `pnpm`.";
+        assert_eq!(derived(text), ["file:src/web/routes.rs", "file:src/x.sh", "run:make routes"]);
+    }
+}

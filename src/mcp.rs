@@ -6,6 +6,7 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
@@ -25,9 +26,16 @@ const CODEX_INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RecallParams {
-    /// Words to search for, or a memory's address to read that whole memory.
-    query: String,
-    /// How many memories to return, 1 to 20; 5 when left out.
+    /// Words to search for, or a memory's address to read that whole memory. Leave it out to list every memory of a `type` or of the days `from` to `to`, newest first.
+    query: Option<String>,
+    /// Only this type: decision, preference, pointer, state or gotcha; or project, reference, feedback or user, the types of the memories that Claude Code writes itself.
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// Only memories saved or last changed on this local day, YYYY-MM-DD, or later.
+    from: Option<String>,
+    /// Only memories saved or last changed on this local day, YYYY-MM-DD, or earlier.
+    to: Option<String>,
+    /// How many memories to return, 1 to 20; when left out, 5 for a search and 20 for a list.
     k: Option<usize>,
 }
 
@@ -64,7 +72,7 @@ struct FlagParams {
 struct HistoryParams {
     /// Words to search for in the turns of past sessions. Leave it out to read one session or to list sessions.
     query: Option<String>,
-    /// A session id, as a search hit, the list or a memory's `source` line shows it.
+    /// A session id, as a search hit, the list or a memory's `turn` line shows it, or else its `source` line.
     session: Option<String>,
     /// The first turn to read; 0 when left out.
     from: Option<usize>,
@@ -72,7 +80,7 @@ struct HistoryParams {
     to: Option<usize>,
     /// How many characters of the turn `from` to pass over, as a search hit or a cut read gives it.
     skip: Option<usize>,
-    /// A time such as 2026-01-10T08:00:01Z, as a memory's `source` line shows it: the read ends at the turn of that time.
+    /// A time such as 2026-01-10T08:00:01Z, as a memory's `turn` line shows it, or else its `source` line: the read ends at the turn of that time.
     at: Option<String>,
     /// True to search or list the sessions of every repository, not only this one.
     all: Option<bool>,
@@ -123,11 +131,11 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\" and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from; `history` reads the turns of that session.",
+        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from, and may have a `turn` line for the turn that states it; give `history` the `turn` line when there is one, and else `source`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
-        let query = p.query.trim();
+        let query = p.query.as_deref().unwrap_or("").trim();
         if let Some((path, kind)) = file_of(query, &self.home, &self.user_home)
             && path.is_file()
             && (!matches!(kind, Kind::Builtin) || self.reaches_builtin(&path))
@@ -135,6 +143,13 @@ impl Server {
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
             self.log("recall", json!({"address": query}));
             return Ok(format!("{}\n\n{text}", path.display()));
+        }
+        let (kind, from, to) = (given(&p.kind), given(&p.from), given(&p.to));
+        if kind.is_some() || from.is_some() || to.is_some() {
+            return self.narrowed(query, kind, from, to, p.k);
+        }
+        if p.query.is_none() {
+            return Err("give a query, a type, from or to".into());
         }
         let repo = self.repo();
         let (ix, scopes) =
@@ -200,6 +215,8 @@ impl Server {
         );
         let now = crate::now_ms();
         let file = index::render(&index::Memory {
+            by: index::Rank::Unknown,
+            when: vec![],
             name: stem.clone(),
             description,
             expires: if p.kind == "state" {
@@ -210,6 +227,7 @@ impl Server {
             kind: p.kind,
             scope: scope.clone(),
             source: format!("{} {}", self.session, record::iso_ms(now)),
+            turn: String::new(),
             updated: String::new(),
             body: text.to_string(),
         });
@@ -246,16 +264,7 @@ impl Server {
         if !path.is_file() {
             return Err(format!("no memory at {address}"));
         }
-        fs::remove_file(&path).map_err(|e| e.to_string())?;
-        let stem = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let copies = replaced_copies(&path, &stem)
-            .into_iter()
-            .filter(|c| fs::remove_file(c).is_ok())
-            .count();
+        let copies = delete_fact(&path).map_err(|e| e.to_string())?;
         self.log("forget", json!({"address": address, "replaced": copies}));
         Ok(match copies {
             0 => format!("Forgot {address} ({})", path.display()),
@@ -327,11 +336,10 @@ impl Server {
     }
 
     #[tool(
-        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `source` line holds the session id and the time that the memory came from. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex keeps one until the user deletes the conversation. The running session is left out unless `session` names it.",
+        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `turn` line holds the session id and the time of the turn that states it; without one, use its `source` line. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex keeps one until the user deletes the conversation. The running session is left out unless `session` names it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn history(&self, Parameters(p): Parameters<HistoryParams>) -> Result<String, String> {
-        let given = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let (query, session) = (given(&p.query), given(&p.session));
         let identity = match session.is_some() || p.all == Some(true) {
             true => None,
@@ -383,6 +391,52 @@ impl Server {
             true => format!("No turn matches in {} sessions.", sessions.len()),
             false => found.join("\n"),
         })
+    }
+
+    /// `recall` with a type or local days: what it leaves out is said, so a list never looks whole when it is not.
+    fn narrowed(&self, query: &str, kind: Option<String>, from: Option<String>, to: Option<String>, k: Option<usize>) -> Result<String, String> {
+        let kinds = [&index::KINDS[..], &index::BUILTIN_KINDS].concat();
+        if kind.as_deref().is_some_and(|k| !kinds.contains(&k)) {
+            return Err(format!("type must be one of {}", kinds.join(", ")));
+        }
+        let day = |name: &str, v: &Option<String>, open: &str| {
+            v.as_deref().map_or(Ok(open.into()), stats::day).map_err(|e| format!("{name}: {e}"))
+        };
+        let (first, last) = (day("from", &from, "")?, day("to", &to, "9999-12-31")?);
+        if first > last {
+            return Err(format!("from {first} is after to {last}"));
+        }
+        let repo = self.repo();
+        let (ix, scopes) =
+            index::open_for(&self.home, &self.user_home, repo.as_ref()).map_err(|e| e.to_string())?;
+        let terms = (!query.is_empty()).then(|| index::terms(query));
+        let k = k.unwrap_or(if terms.is_none() { MAX_K } else { DEFAULT_K }).clamp(1, MAX_K);
+        let (mut found, others): (Vec<_>, Vec<_>) = ix
+            .in_days(terms.as_deref(), &scopes, &first, &last)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .partition(|c| kind.as_ref().is_none_or(|k| *k == c.kind));
+        let more = found.len().saturating_sub(k);
+        found.truncate(k);
+        let addresses: Vec<&str> = found.iter().map(|c| c.address.as_str()).collect();
+        self.log(
+            "recall",
+            json!({"query_hash": crate::fnv(query), "addresses": addresses, "type": kind, "from": from, "to": to, "more": more}),
+        );
+        let mut out: Vec<String> = found.iter().map(|c| index::line(c, 0)).collect();
+        if out.is_empty() {
+            out.push("No memory matches.".into());
+        }
+        if more > 0 {
+            out.push(format!("{more} more match. To see them, narrow the days or the type, add words, or raise `k` (at most {MAX_K})."));
+        }
+        let own: Vec<&str> = others.iter().filter(|c| c.address.starts_with("builtin/")).map(|c| c.kind.as_str()).collect();
+        if !own.is_empty() && kind.is_some_and(|k| index::KINDS.contains(&k.as_str())) {
+            let verb = if own.len() == 1 { "matches" } else { "match" };
+            let kinds: Vec<&str> = own.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+            out.push(format!("{} of Claude Code's own memories {verb} too (type {}).", own.len(), kinds.join(", ")));
+        }
+        Ok(out.join("\n"))
     }
 
     /// Claude Code writes a tool call to the transcript before it runs the call, so the running session is the newest
@@ -496,7 +550,17 @@ pub fn serve() -> crate::Result<()> {
         })
 }
 
+/// A tool's text parameter, None when it is left out or blank.
+fn given(s: &Option<String>) -> Option<String> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 pub(crate) fn last_cwd(transcript: &Path) -> Option<String> {
+    last_place(transcript)?["cwd"].as_str().map(str::to_string)
+}
+
+/// The transcript's last line that names its folder.
+pub(crate) fn last_place(transcript: &Path) -> Option<Value> {
     let mut f = fs::File::open(transcript).ok()?;
     let from = f.metadata().ok()?.len().saturating_sub(TAIL_BYTES);
     f.seek(SeekFrom::Start(from)).ok()?;
@@ -505,7 +569,8 @@ pub(crate) fn last_cwd(transcript: &Path) -> Option<String> {
     let tail = String::from_utf8_lossy(&tail);
     tail.lines()
         .rev()
-        .find_map(|l| serde_json::from_str::<Value>(l).ok()?.get("cwd")?.as_str().map(str::to_string))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|l| l["cwd"].is_string())
 }
 
 /// Ticket 19: an address is a path under its root, so the file is found by joining strings. `None` for anything
@@ -561,6 +626,13 @@ pub(crate) fn replaced_copies(path: &Path, stem: &str) -> Vec<PathBuf> {
                 .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
         })
         .collect()
+}
+
+/// Deletes a fact's file and its replaced copies, and returns how many copies went.
+pub(crate) fn delete_fact(path: &Path) -> std::io::Result<usize> {
+    fs::remove_file(path)?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    Ok(replaced_copies(path, &stem).into_iter().filter(|c| fs::remove_file(c).is_ok()).count())
 }
 
 /// The file name of a copy in `replaced/`: the stem and the UTC second, without colons.

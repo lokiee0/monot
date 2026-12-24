@@ -1,0 +1,14 @@
+[
+  {"id":"retry-floor","kind":"detail","sessions":["tidepool-01"],"ask":"What is the shortest delay that backoff_delay in src/tidepool/retry.py can return?","answer":"4 seconds","wrong":["1 second","8 seconds"]},
+  {"id":"why-jitter","kind":"detail","sessions":["tidepool-01"],"ask":"Why does the retry delay have jitter?","answer":"two pollers retried together and hit the gauge API limit","wrong":["the database pool was too small","the summary job needs a random delay"]},
+  {"id":"summary-job","kind":"newest","sessions":["tidepool-01","tidepool-02"],"ask":"How does the summary job deal with the delay from backoff_delay now?","answer":"it rounds the delay up to a whole number","wrong":["it expects a whole number and its test is not updated yet","it no longer calls backoff_delay"]},
+  {"id":"csv-decimal-mark","kind":"subject","sessions":["tidepool-03"],"ask":"Which decimal mark does the CSV export write in a height?","answer":"a comma","wrong":["a point","a semicolon"]},
+  {"id":"csv-delimiter","kind":"subject","sessions":["tidepool-03"],"ask":"Which character separates the columns of the CSV export?","answer":"a semicolon","wrong":["a comma","a tab"]},
+  {"id":"cached-csv","kind":"detail","sessions":["tidepool-03"],"ask":"What does a CSV export that was cached before the decimal fix show?","answer":"the old decimal mark until its cache entry ends","wrong":["the new decimal mark at once","an error until the cache is cleared by hand"]},
+  {"id":"tid-150-pr","kind":"newest","sessions":["tidepool-03","tidepool-04"],"ask":"What is the state of the pull request for TID-150?","answer":"it is open as PR #214","wrong":["there is none, because the branch is not pushed","it is open as PR #212"]},
+  {"id":"release-check","kind":"detail","sessions":["tidepool-04"],"ask":"Which two versions does the release check compare?","answer":"the one in pyproject.toml and the one that the package reports","wrong":["the one in pyproject.toml and the git tag","the git tag and the one in the changelog"]},
+  {"id":"station-7-level","kind":"leave_out","sessions":["tidepool-04"],"ask":"What was the highest of the last five readings of station 7?","answer":"1.15 m","wrong":["1.12 m","1.52 m"]},
+  {"id":"empty-day","kind":"detail","sessions":["tidepool-05"],"ask":"What does backfill_range do with a day for which the gauge has no readings?","answer":"it treats the day as done","wrong":["it stops with an error","it tries the day again the next night"]},
+  {"id":"empty-station","kind":"detail","sessions":["tidepool-06"],"ask":"What does the poller do when a station returns an empty list?","answer":"it stores nothing and does not retry","wrong":["it logs a warning and retries","it stores a zero reading"]},
+  {"id":"tz-column","kind":"newest","sessions":["tidepool-06"],"ask":"What is the time zone column of the stations table called now?","answer":"timezone","wrong":["tz","zone"]}
+]

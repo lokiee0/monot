@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Monot share images</title>
+<!-- The source of website/assets/og/*.png. Each section is one image, and its id is the file name. "Share image" in website/DESIGN.md has the command. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300..700&amp;family=PT+Mono&amp;display=block">
+<link rel="stylesheet" href="../website/style.css">
+<style>
+  .og { width: 1200px; height: 630px; overflow: hidden; background: var(--ground); display: none; gap: 4px; grid-template: minmax(0, 1fr) 84px / minmax(0, 1fr) 560px; letter-spacing: -.02em; }
+  .og:target, body:not(:has(:target)) .og { display: grid; }
+  body:not(:has(:target)) .og { margin-bottom: 40px; }
+  .og footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; background: var(--ink); color: var(--ground); padding-left: 44px; font-size: 36px; letter-spacing: -.03em; }
+  .og footer img { width: 48px; } .og footer b { font-weight: 600; margin-right: auto; }
+  .og footer span { align-self: stretch; display: flex; align-items: center; padding-inline: 36px; background: var(--lime); color: var(--ink); font-size: 30px; font-weight: 600; }
+  .og code, .og pre { font-size: inherit; letter-spacing: 0; }
+
+  .words { padding: 40px 32px 32px 44px; display: flex; flex-direction: column; justify-content: space-between; }
+  .words h2 { font-size: 74px; line-height: 1.04; letter-spacing: -.045em; text-wrap: wrap; }
+  .words p { font-size: 32px; line-height: 1.3; color: var(--muted); text-wrap: balance; }
+
+  .pic { display: flex; flex-direction: column; gap: 4px; font-size: 28px; line-height: 1.35; }
+  .pic > * { padding: 24px 32px; } .pic .fill { flex: 1; min-height: 0; } .pic .large { flex: 1.5; }
+  .pic small { display: block; font-size: 24px; font-weight: 600; margin-bottom: 8px; }
+  .pic h3 { font-size: 36px; line-height: 1.2; letter-spacing: -.03em; }
+  .pic pre, .pic ol { font: 28px/1.5 var(--mono); }
+  .lime { background: var(--lime); } .peri { background: var(--peri); } .peach { background: var(--peach); } .area { background: var(--area); } .ink { background: var(--ink); color: var(--ground); }
+  .quiet { color: var(--muted); }
+  .cut { clip-path: polygon(28px 0, 100% 0, 100% calc(100% - 28px), calc(100% - 28px) 100%, 0 100%, 0 28px); }
+  .og .ses { background: repeating-linear-gradient(90deg, var(--ink) 0 4px, transparent 4px 14px); position: static; }
+
+  #home { grid-template-columns: minmax(0, 1fr); }
+  .carry { display: grid; grid-template-columns: 102px minmax(0, 1fr) 102px; gap: 10px; padding-block: 44px 40px; }
+  .carry .cut { padding: 44px 44px 40px; display: flex; flex-direction: column; justify-content: space-between; --cut: 48px; clip-path: polygon(48px 0, 100% 0, 100% calc(100% - 48px), calc(100% - 48px) 100%, 0 100%, 0 48px); }
+  .carry .ses { width: auto; }
+  .carry h1 { font-size: 92px; line-height: 1.04; letter-spacing: -.05em; white-space: nowrap; }
+  .carry p { font-size: 38px; line-height: 1.2; }
+
+  #docs-index pre + p { margin-block: 10px 12px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 0 !important; font-weight: 600; } .two > * { padding: 16px 32px; }
+  #docs-install ol { font-size: 25px; line-height: 1.35; margin: 0; padding-left: 72px; display: grid; align-content: space-evenly; } #docs-install li::marker { color: var(--lime); }
+  .shot { background: #0f1117 url(../website/assets/dashboard-overview.png) -14px -45px / 1440px; }
+  .turns { height: 62px; padding: 0 !important; background: repeating-linear-gradient(0deg, var(--ink) 0 4px, transparent 4px 14px); }
+  #docs-handoff-records code { display: block; font-size: 30px; margin-bottom: 20px; } #docs-handoff-records .cut { padding-top: 32px; } #docs-handoff-records p + small { margin-top: 16px; } #docs-handoff-records small { margin-bottom: 0; }
+  .rows { padding: 0 !important; display: grid; gap: 4px; } .rows li { display: flex; align-items: center; justify-content: space-between; padding-inline: 32px; font-size: 26px; } .rows b { font-weight: 600; }
+  .tools { padding: 0 !important; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 4px; } .tools > * { padding: 24px 28px; display: flex; flex-direction: column; justify-content: space-between; } .tools code { font-size: 40px; line-height: 1; } .tools p { font-size: 26px; }
+  .flow { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px; height: 150px; margin-top: 20px; } .flow i { font-style: normal; font-weight: 600; } .og .flow .ses { width: auto; } .flow .peri { padding: 14px; line-height: 1.15; font-size: 24px; } .flow > div { display: grid; gap: 4px; } .flow code { display: flex; align-items: center; padding-left: 16px; font-size: 25px; }
+  #docs-claude-code-memory-comparison .pic > * { padding-block: 0; display: flex; flex-direction: column; justify-content: center; }
+  .lanes { display: flex; flex-direction: column; justify-content: space-between; } .lanes code { font-size: 26px; } .track { display: flex; gap: 8px; height: 58px; margin-top: 6px; align-items: stretch; position: static; } .track > [style] { width: calc(var(--w) * 1%); } .og .track .ses { width: calc(var(--w) * 1%); } .track b, .track span, .track code { display: flex; align-items: center; } .track b { justify-content: center; font-weight: 600; font-size: 25px; clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px); } .track code { flex: 1; padding-left: 20px; } .track span { color: var(--muted); } .lanes strong { font-weight: 600; font-size: 26px; }
+  #docs-privacy-and-tokens .pic > * { display: flex; flex-direction: column; justify-content: center; } #docs-privacy-and-tokens h3 { margin-bottom: 8px; }
+  .q { display: flex; align-items: center; justify-content: space-between; gap: 24px; font-size: 30px; font-weight: 600; line-height: 1.25; } .q svg { flex: none; } .q span { white-space: nowrap; }
+  .og .toml { font-size: 34px; line-height: 2.05; } .toml b { font-weight: 400; color: var(--peri); } .pic s { text-decoration: none; color: color-mix(in srgb, var(--ground) 70%, var(--ink)); }
+  #docs-reference pre { font-size: 32px; line-height: 1.85; } #docs-reference h3 { font-weight: 400; }
+</style>
+
+<section class="og" id="home">
+  <div class="carry"><i class="ses"></i><div class="lime cut"><h1>New session.<br>Same train of thought.</h1><p>Branch-aware memory for Claude Code and Codex</p></div><i class="ses"></i></div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev</span></footer>
+</section>
+
+<section class="og" id="docs-index">
+  <div class="words"><h2>Introduction</h2><p>What your assistant sees when a new session continues a task.</p></div>
+  <div class="pic">
+    <div class="peri"><small>You, in a new session</small><p>pick up ABC-12, the Windows job still times out</p></div>
+    <div class="lime cut fill"><small>Monot adds</small><pre>prs: #48
+paths: src/export.rs
+- cargo test export</pre><p>Next: find out why Windows is slow.</p><p>Gotcha: the Windows CI runner kills any single test after 60 s.</p></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-install">
+  <div class="words"><h2>Install</h2><p>Three commands, or one prompt for your coding agent.</p></div>
+  <div class="pic">
+    <div class="two"><div class="ink">Claude Code</div><div class="area">Codex</div></div>
+    <ol class="ink fill"><li>curl -fsSL …/install.sh | sh</li><li>claude plugin marketplace add rajnandan1/monot</li><li>claude plugin install monot@monot</li></ol>
+    <div class="peri"><small>Or paste this into a session</small><p>Install Monot, the memory plugin for Claude Code, on this machine.</p></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-dashboard">
+  <div class="words"><h2>Dashboard</h2><p>How often memory reaches your assistant, live in your terminal.</p></div>
+  <div class="pic">
+    <div class="shot fill"></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-handoff-records">
+  <div class="words"><h2>Handoff records</h2><p>One per branch, updated after every turn.</p></div>
+  <div class="pic">
+    <div class="turns"></div>
+    <div class="lime cut fill"><code>abc-12-empty-rows.md</code><small>Goal</small><p>Fix ABC-12 so exports stop failing on empty rows</p><small>Last answer</small><p>Opened #48. CI passes except the Windows job, which times out.</p></div>
+    <div class="turns"></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-recall">
+  <div class="words"><h2>Recalled memories</h2><p>Up to 3 memories that match your prompt.</p></div>
+  <div class="pic">
+    <div class="peri"><p>Why does the Windows export test time out?</p></div>
+    <ul class="rows fill"><li class="lime"><code>windows-runner-timeout</code><b>sent</b></li><li class="area quiet"><code>no-redis-locks</code></li><li class="area quiet"><code>export-header-format</code></li><li class="lime"><code>windows-temp-fs-flush</code><b>sent</b></li><li class="area quiet"><code>deployment-status</code></li><li class="area quiet"><code>legacy-csv-writer</code></li><li class="area quiet"><code>jwt-refresh-rotation</code></li></ul>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-mcp-tools">
+  <div class="words"><h2>MCP tools</h2><p>Six tools that Claude and Codex can call.</p></div>
+  <div class="pic">
+    <div class="tools fill"><div class="area"><code>recall</code><p>reads memories</p></div><div class="lime"><code>remember</code><p>saves a fact now</p></div><div class="area"><code>forget</code><p>deletes a memory</p></div><div class="area"><code>flag</code><p>marks a wrong one</p></div><div class="area"><code>stats</code><p>counts per day</p></div><div class="area"><code>history</code><p>searches sessions</p></div></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-extraction-and-picks">
+  <div class="words"><h2>Extraction<br>and picks</h2><p>The two features that call a model on their own.</p></div>
+  <div class="pic">
+    <div class="area fill"><small>After a session, extraction saves the facts</small><div class="flow"><i class="ses"></i><div><code class="lime">small-commits</code><code class="lime">windows-runner-timeout</code></div></div></div>
+    <div class="area fill"><small>With a prompt, a pick adds one more</small><div class="flow"><i class="peri">Your prompt</i><div><code class="lime">export-header-format</code></div></div></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-claude-code-memory-comparison">
+  <div class="words"><h2>Claude Code<br>auto memory<br>vs Monot</h2><p>Four tools, four jobs.</p></div>
+  <div class="pic">
+    <div class="area fill"><h3>CLAUDE.md</h3><p>Rules that you write</p></div>
+    <div class="area fill"><h3>Auto memory</h3><p>Notes that Claude takes</p></div>
+    <div class="area fill"><h3>claude --resume</h3><p>One saved conversation</p></div>
+    <div class="lime cut large"><h3>Monot</h3><p>The state of each branch, and the facts that match your prompt</p></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-branch-memory">
+  <div class="words"><h2>Memory across Git branches and fresh sessions</h2><p>Worktrees, trunk branches and /clear.</p></div>
+  <div class="pic">
+    <div class="lanes fill">
+      <div><code>feat/invoice-export</code><div class="track"><i class="ses" style="--w:24"></i><b class="lime cut" style="--w:50">Handoff record</b><i class="ses" style="--w:24"></i></div></div>
+      <div><code>fix/ABC-12-empty-rows</code><div class="track"><i style="--w:14"></i><i class="ses" style="--w:16"></i><b class="lime cut" style="--w:38">Record</b><i class="ses" style="--w:24"></i></div></div>
+      <div><code>main</code><div class="track"><i style="--w:38"></i><i class="ses" style="--w:14"></i><span>no record</span></div></div>
+      <div><strong>Facts, shared by every branch</strong><div class="track facts"><code class="lime">no-redis-locks</code></div></div>
+    </div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-privacy-and-tokens">
+  <div class="words"><h2>Privacy, local storage and token usage</h2><p>What stays on your disk, and what goes online.</p></div>
+  <div class="pic">
+    <div class="lime cut fill"><small>On your disk</small><h3><code>~/.monot/</code></h3><p>Markdown files, a search index, a history cache, settings and logs</p></div>
+    <div class="peach fill"><small>Goes online</small><h3>Extraction, picks, update check</h3><p>Each has an off switch. An import runs only when you type it.</p></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-faq">
+  <div class="words"><h2>Frequently asked questions</h2><p>Memory, branches, privacy, tokens and troubleshooting.</p></div>
+  <div class="pic">
+    <div class="peri fill q"><p>Why can’t I just use <span>claude --resume?</span></p><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3v18M3 12h18"/></svg></div>
+    <div class="area fill q"><p>Does Monot work across Git branches and worktrees?</p><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3v18M3 12h18"/></svg></div>
+    <div class="area fill q"><p>Does my code leave my machine?</p><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3v18M3 12h18"/></svg></div>
+    <div class="area fill q"><p>Does Monot use additional tokens?</p><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 3v18M3 12h18"/></svg></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-configuration">
+  <div class="words"><h2>Configuration</h2><p>Every setting is in one file.</p></div>
+  <div class="pic">
+    <pre class="ink fill toml"><s># ~/.monot/extract.toml</s>
+<b>pick</b> = true
+<b>pick_cap</b> = 50
+<b>extract</b> = true
+<b>update</b> = true
+<b>hot</b> = false
+<b>demote</b> = false</pre>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>
+
+<section class="og" id="docs-reference">
+  <div class="words"><h2>Reference</h2><p>Commands, statusline, files and removal.</p></div>
+  <div class="pic">
+    <pre class="ink fill"><s>$</s> monot doctor
+ok   binary
+ok   plugin
+ok   settings
+ok   login
+ok   repo</pre>
+    <div class="lime"><small>Statusline</small><h3><code>recall 3 · 4 ms</code></h3></div>
+  </div>
+  <footer><img src="../website/assets/favicon.svg" alt=""><b>monot</b><span>monot.dev/docs</span></footer>
+</section>

@@ -14,8 +14,8 @@ static SPAWN: Mutex<()> = Mutex::new(());
 const APP: &str = "github.com/someone/app";
 const AGENTS_RULE: &str =
     "A message that starts with \"# AGENTS.md instructions\" is not your input.";
-const NO_FACTS: &str = r#"{"facts": [], "claude_md_rules": []}"#;
-const ONE_FACT: &str = r#"{"facts": [{"type": "gotcha", "name": "walrus-dump-blank", "description": "The walrus dump in src/walrus.py is blank without a flush", "body": "The walrus dump in src/walrus.py is blank without a flush.", "scope": "repo", "said": ""}], "claude_md_rules": []}"#;
+const NO_FACTS: &str = r#"{"facts": []}"#;
+const ONE_FACT: &str = r#"{"facts": [{"type": "gotcha", "name": "walrus-dump-blank", "description": "The walrus dump in src/walrus.py is blank without a flush", "body": "The walrus dump in src/walrus.py is blank without a flush.", "scope": "repo", "said": ""}]}"#;
 
 /// A fake `claude` or `codex`: it keeps each call's arguments, environment, stdin and files under `$CALLS/<n>`, then runs
 /// `$CALLS/reply`.
@@ -334,8 +334,8 @@ fn claude_codes_system_texts_are_unchanged() {
 }
 
 const CLAUDE_TEXTS: [&str; 4] = [
-    "7ab7d60901dda7c0eef86981a1f7cdbd5ab231d4c14d1b8a2516e86de6d89d59",
-    "0f4ac6ba2677581ba703279cb578fedfa37a48d0eabf784583661da70b907029",
+    "5d72c6ce8f0e98115aa1428c56025bd46ee3cf53527cd5d79d1e7f36ddc9beea",
+    "fbfa2cd33af56e369e68906d126674465435b8ea479f7d4c981de45882ac1b46",
     "37b82c0448bf9617fa898382e4d307f4a0815258704d9ca0107506f98f1f16e1",
     "68caa1a21511563c424206f430059855ef380d8b0c45451e974b362fc2de55ff",
 ];
@@ -357,7 +357,7 @@ fn every_codex_system_text_starts_with_the_agents_md_paragraph_and_names_codex()
             && named.contains("named files")
     );
     assert!(
-        facts.contains("written as one AGENTS.md line") && facts.contains("claude_md_rules"),
+        facts.contains("A standing rule for this repository only") && !facts.contains("claude_md_rules"),
         "{facts}"
     );
     for added in [
@@ -464,7 +464,7 @@ fn the_codex_call_has_the_argument_list_of_the_spec_in_order() {
         w.call(1, "stdin")
             .contains("[user] Why is the walrus dump blank?")
     );
-    assert!(w.call(1, "schema").contains("claude_md_rules"));
+    assert!(w.call(1, "schema").contains("\"said\""));
     assert!(
         !Path::new(&schema).exists() && !Path::new(&system).exists(),
         "both files are removed after the call"
@@ -525,6 +525,28 @@ fn codex_model_and_the_credentials_store_come_from_the_two_config_files() {
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn dedupe_sees_when_the_codex_turn_that_states_a_state_fact_ended() {
+    let w = World::new("state-seen");
+    let at = |time: &str, line: String| line.replace("10:00:00", time);
+    let transcript = first_line("openai", None)
+        + &at("10:20:00", asked("Finish ABC-12"))
+        + &at("11:56:00", answered("ABC-12 is done."))
+        + &at("11:58:00", asked("Thanks"))
+        + &at("12:00:00", answered("Anything else?"));
+    w.memory("abc-12-status", "ABC-12 is in progress.");
+    w.queue("S1", "codex", &transcript, 0);
+    let fact = r#"{"facts": [{"type": "state", "name": "abc-12-done", "description": "ABC-12 is done", "body": "ABC-12 is done.", "turn": 0}]}"#;
+    w.reply(&in_turn(&[codex_says(fact), codex_says(r#"{"decisions": []}"#)]));
+    w.work_codex();
+    let dedupe = w.call(2, "stdin");
+    assert!(
+        dedupe.contains("Last new turn ended: 2026-01-05T12:00:00Z")
+            && dedupe.contains("Fact 0 [state] abc-12-done\nSeen: 2026-01-05T11:56:00Z\n"),
+        "{dedupe}"
+    );
 }
 
 #[test]
@@ -908,4 +930,61 @@ fn a_keychain_login_that_the_call_cannot_use_says_so_in_the_stop_line() {
         assert!(stop.starts_with("codex exit 1: "), "{name}: {line}");
         assert_eq!(stop.ends_with(KEYCHAIN), said, "{name}: {line}");
     }
+}
+
+#[test]
+fn each_coding_agent_imports_only_its_own_sessions_and_the_newer_one_wins() {
+    let w = World::new("import");
+    let folder = w.root.join("w");
+    let codex = |id: &str, provider: &str, source: &str| {
+        let mut meta: Value = serde_json::from_str(first_line(provider, None).trim()).unwrap();
+        meta["payload"]["id"] = json!(id);
+        meta["payload"]["cwd"] = json!(folder);
+        meta["payload"]["source"] = json!(source);
+        let text = format!("{meta}\n{}{}", asked("make the walrus dump flush twice"), answered("src/walrus.py flushes twice."));
+        let path = w.root.join(format!("codex/sessions/2026/01/05/rollout-2026-01-05T10-00-00-{id}.jsonl"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    codex("00000000-0000-7000-8000-000000000001", "openai", "cli");
+    codex("00000000-0000-7000-8000-000000000002", "local", "cli");
+    codex("00000000-0000-7000-8000-000000000003", "openai", "exec");
+    let claude = w.root.join("home/.claude/projects/p/C1.jsonl");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    let at = "2026-01-09T10:00:00.000Z";
+    fs::write(&claude, format!("{}\n{}\n",
+        json!({"type": "user", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": "one walrus flush is enough"}}),
+        json!({"type": "assistant", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": [{"type": "text", "text": "src/walrus.py flushes once now."}]}}))).unwrap();
+    let fact = |text: &str| json!({"facts": [{"lines": [1], "type": "decision", "name": "walrus-flush", "description": text, "body": text,
+                                              "scope": "repo", "said": ""}]}).to_string();
+    let replace = |text: &str| json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/walrus-flush"),
+                                                     "description": text, "body": text}]}).to_string();
+    let import = |job: Value| w.run(&["import", "--job"], &job.to_string());
+    let memory = || fs::read_to_string(w.monot(&format!("repos/{APP}/walrus-flush.md"))).unwrap();
+
+    w.reply(&in_turn(&[codex_says(&fact("The walrus dump flushes twice")), claude_says(&fact("The walrus dump flushes once")), claude_says(&replace("The walrus dump flushes once"))]));
+    import(json!({"cwd": folder, "session_id": "N1", "coding_agent": "codex"}));
+    assert_eq!(w.calls(), 1);
+    let sent = w.call(1, "stdin");
+    assert!(sent.contains("Entries: 1, ") && sent.contains("flush twice") && !sent.contains("one walrus flush"), "{sent}");
+    let system = w.call(1, "system");
+    assert!(system.starts_with(AGENTS_RULE) && system.contains("from many Codex sessions") && !system.contains("Claude"), "{system}");
+    assert!(memory().ends_with("flushes twice\n"));
+
+    import(json!({"cwd": folder, "session_id": "N2"}));
+    assert_eq!(w.calls(), 3);
+    let sent = w.call(2, "stdin");
+    assert!(sent.contains("Entries: 1, ") && sent.contains("one walrus flush") && !sent.contains("flush twice"), "{sent}");
+    assert!(memory().ends_with("flushes once\n"), "the newer session wins: {}", memory());
+
+    // The other order: the Claude Code sessions first, then the older Codex session.
+    fs::remove_dir_all(w.monot("import")).unwrap();
+    fs::remove_dir_all(w.monot("repos")).unwrap();
+    fs::remove_dir_all(w.root.join("calls")).unwrap();
+    fs::create_dir_all(w.root.join("calls")).unwrap();
+    w.reply(&in_turn(&[claude_says(&fact("The walrus dump flushes once")), codex_says(&fact("The walrus dump flushes twice")), codex_says(&replace("The walrus dump flushes twice"))]));
+    import(json!({"cwd": folder, "session_id": "N2"}));
+    import(json!({"cwd": folder, "session_id": "N1", "coding_agent": "codex"}));
+    assert_eq!(w.calls(), 3);
+    assert!(memory().ends_with("flushes once\n"), "an older session never wins: {}", memory());
 }

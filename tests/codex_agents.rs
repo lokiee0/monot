@@ -545,6 +545,7 @@ fn apply(
         "- Run the linter. (s1, 2026-12-01)\n",
     )
     .unwrap();
+    w.command(&["suggestions"]).output().unwrap();
     let out = w
         .command(&["suggestions", "--apply", "1"])
         .output()
@@ -594,8 +595,8 @@ fn a_suggested_line_goes_into_the_file_that_each_program_with_monot_reads() {
     ];
     // Monot in Claude Code, in Codex; then the files for each folder above.
     let table: [(bool, bool, [&[&str]; 6]); 4] = [
-        (false, false, [&[C], &[G], &[C], &[C], &[C], &[G]]),
-        (true, false, [&[C], &[G], &[C], &[C], &[C], &[G]]),
+        (false, false, [&[G], &[G], &[C], &[C], &[C], &[G]]),
+        (true, false, [&[G], &[G], &[C], &[C], &[C], &[G]]),
         (false, true, [&[G], &[G], &[G], &[G], &[G], &[G]]),
         (true, true, [&[G], &[G], &[C, G], &[C, G], &[G], &[G]]),
     ];
@@ -670,6 +671,7 @@ fn apply_never_replaces_an_agents_md_that_it_cannot_read() {
         "- Run the linter. (s1, 2026-12-01)\n",
     )
     .unwrap();
+    w.command(&["suggestions"]).output().unwrap();
     let out = w
         .command(&["suggestions", "--apply", "1"])
         .output()
@@ -681,6 +683,69 @@ fn apply_never_replaces_an_agents_md_that_it_cannot_read() {
         "# c\n",
         "nothing is half applied"
     );
+}
+
+#[test]
+fn codex_gets_the_typed_rules_of_a_repo_first() {
+    let w = World::new("rule-order");
+    let repo = w.home.join(".monot/repos").join(APP);
+    fs::create_dir_all(&repo).unwrap();
+    for (name, day, by) in [("from-a-brief", 9, "by: brief\n"), ("typed", 1, "by: you\n"), ("old", 5, "")] {
+        fs::write(
+            repo.join(format!("{name}.md")),
+            format!("---\nname: {name}\ndescription: Rule {name}\nmetadata:\n  type: preference\nsource: s 2026-01-0{day}T00:00:00.000Z\n{by}---\n\nRule {name}.\n"),
+        )
+        .unwrap();
+    }
+    let s = w.session(C, true);
+    let out = w.run(&["habits", "--codex"], &s.input(&w, json!({"source": "startup"})));
+    let out: Value = serde_json::from_str(&out).unwrap();
+    let list = out["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    let at = |name: &str| list.find(&format!("- {APP}/{name}: ")).unwrap_or_else(|| panic!("{name}: {list}"));
+    assert!(at("typed") < at("old") && at("old") < at("from-a-brief"), "{list}");
+    assert!(list.contains("When two lines of this repo disagree, follow the earlier one."), "{list}");
+    assert!(list.contains("mcp__monot__recall") && !list.contains("Claude"), "{list}");
+}
+
+/// Codex names a file only inside a shell command or an apply_patch.
+#[test]
+fn codex_gets_a_left_out_rule_from_a_shell_command_and_from_a_patch() {
+    let w = World::new("rule-midwork");
+    let repo = w.home.join(".monot/repos").join(APP);
+    fs::create_dir_all(&repo).unwrap();
+    let rule = |name: &str, month: u32, day: u32, when: &str, description: &str| {
+        let head = format!("---\nname: {name}\ndescription: {description}\nmetadata:\n  type: preference\nsource: s 2026-{month:02}-{day:02}T00:00:00.000Z\nby: you\n{when}---\n\n{description}\n");
+        fs::write(repo.join(format!("{name}.md")), head).unwrap();
+    };
+    for i in 0..80 {
+        rule(&format!("filler-{i:02}"), 5, 1 + i % 28, "", &format!("Habit filler {i:02} for this repo, written out in full so that the list grows past the hook cap"));
+    }
+    for (name, when) in [("shell", "when: file:web/**\n"), ("patched", "when: file:db/**\n"), ("moved", "when: file:api/**\n")] {
+        rule(name, 1, 1, when, &format!("Rule {name}"));
+    }
+    let s = w.session(C, true);
+    w.run(&["habits", "--codex"], &s.input(&w, json!({"source": "startup"})));
+    let call = |tool: &str, command: &str| {
+        let extra = json!({"hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": tool, "tool_input": {"command": command}});
+        w.run(&["deliver", "--codex"], &s.input(&w, extra))
+    };
+    let text = |out: String| {
+        let out: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+        out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
+    };
+    assert!(text(call("Bash", "sed -n 1,5p ../web/a.js")).contains(&format!("({APP}/shell)")));
+    let patch = "*** Begin Patch\n*** Update File: db/schema.sql\n*** Move to: api/schema.sql\n@@\n-a\n+b\n*** End Patch";
+    let both = text(call("apply_patch", patch));
+    assert!(both.contains(&format!("({APP}/patched)")) && both.contains(&format!("({APP}/moved)")), "{both}");
+
+    // A fork starts without its own start list, so it takes the rule file of its parent.
+    let fork = w.session(D, true);
+    assert!(!w.home.join(".monot/sessions").join(format!("{D}.rules")).exists());
+    let meta = fs::read_to_string(&fork.path).unwrap();
+    fs::write(&fork.path, meta.replace("\"source\":\"cli\"", &format!("\"forked_from_id\":\"{C}\",\"source\":\"cli\""))).unwrap();
+    w.run(&["habits", "--codex"], &fork.input(&w, json!({"hook_event_name": "SessionStart", "source": "fork"})));
+    let extra = json!({"hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": "Bash", "tool_input": {"command": "cat ../web/a.js"}});
+    assert!(text(w.run(&["deliver", "--codex"], &fork.input(&w, extra))).contains(&format!("({APP}/shell)")));
 }
 
 #[test]
@@ -705,6 +770,7 @@ fn a_home_without_claude_runs_every_hook_and_creates_nothing_there() {
         "- Run the linter. (s, 2026-12-01)\n",
     )
     .unwrap();
+    w.command(&["suggestions"]).output().unwrap();
     assert!(
         w.command(&["suggestions", "--apply", "1"])
             .output()

@@ -294,44 +294,59 @@ fn message(
     Some((frame(&files, &turns), sent))
 }
 
-/// `monot deliver`, the tool hook: the rename to `.taken` lets one of parallel tool calls take the pick (spec 3.7).
+/// `monot deliver`, the tool hook: the rules that the call brings and the turn's pick, in one answer. A pick waits for a
+/// call that succeeds.
 pub fn deliver(started: u128) -> crate::Result<()> {
     let input = crate::read_input()?;
-    let Some(id) = prompt_id(&input) else {
-        return Ok(());
+    let sid = crate::session_id(&input)?;
+    let event = input["hook_event_name"].as_str().unwrap_or("PostToolUse");
+    let rules = crate::rules::due(&input, &sid);
+    let pick = if event == "PostToolUseFailure" { Ok(None) } else { take_pick(&input, &sid) };
+    let given = [rules.as_ref(), pick.as_ref().ok().and_then(Option::as_ref)];
+    let texts: Vec<&str> = given.iter().flatten().map(|(text, _)| text.as_str()).collect();
+    if !texts.is_empty() {
+        println!("{}", json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": texts.join("\n")}}));
+    }
+    for (_, line) in given.into_iter().flatten() {
+        let mut line = line.clone();
+        line["ms"] = json!(crate::now_ms() - started);
+        crate::log(line);
+    }
+    pick.map(drop)
+}
+
+/// The rename to `.taken` lets one of parallel tool calls take the pick (spec 3.7).
+fn take_pick(input: &Value, sid: &str) -> crate::Result<Option<(String, Value)>> {
+    let Some(id) = prompt_id(input) else {
+        return Ok(None);
     };
     if !input["agent_id"].is_null() || !extract::picks_on(&crate::home()) {
-        return Ok(());
+        return Ok(None);
     }
-    let sid = crate::session_id(&input)?;
-    let dir = dir(&sid);
+    let dir = dir(sid);
     let taken = dir.join(format!("{id}.taken"));
     if fs::rename(dir.join(format!("{id}.json")), &taken).is_err() {
-        return Ok(());
+        return Ok(None);
     }
-    let delivered = take(&taken, &sid, id, started);
+    let pick = take(&taken, sid, id);
     let _ = fs::remove_file(&taken);
-    delivered
+    pick
 }
 
 /// The taken pick goes to the session, unless the session ledger already holds its memory.
-fn take(taken: &Path, sid: &str, id: &str, started: u128) -> crate::Result<()> {
+fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Value)>> {
     let result: Value = serde_json::from_str(&fs::read_to_string(taken)?)?;
     let address = result["address"].as_str().ok_or("no address in the pick")?;
     let (_lock, mut s) = crate::load_session(sid)?;
     if crate::seen(&s, address) {
         crate::log(json!({"event": "pick_drop", "session": sid, "prompt_id": id, "memory": address, "reason": "ledger"}));
-        return Ok(());
+        return Ok(None);
     }
     crate::see(&mut s, address);
     crate::save_session(sid, &s)?;
-    println!(
-        "{}",
-        json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": result["text"]}})
-    );
-    crate::log(json!({"event": "deliver", "session": sid, "prompt_id": id, "ms": crate::now_ms() - started,
-                      "memory": address, "chars": result["text"].as_str().map_or(0, |t| t.chars().count())}));
-    Ok(())
+    let text = result["text"].as_str().unwrap_or("").to_string();
+    let line = json!({"event": "deliver", "session": sid, "prompt_id": id, "memory": address, "chars": text.chars().count()});
+    Ok(Some((text, line)))
 }
 
 /// The Stop hook drops what the turn left (spec 3.8). `.running` goes first: a job that publishes meanwhile leaves a
@@ -392,7 +407,7 @@ fn claim(running: &Path, sid: &str) -> crate::Result<bool> {
 }
 
 /// Codex hook input has no `prompt_id`; its `turn_id` names the prompt's turn.
-fn prompt_id(input: &Value) -> Option<&str> {
+pub(crate) fn prompt_id(input: &Value) -> Option<&str> {
     let key = if crate::codex() {
         "turn_id"
     } else {

@@ -23,13 +23,19 @@ pub struct Session {
     pub id: String,
     pub path: PathBuf,
     /// The first line of a Codex transcript; None for a Claude Code one.
-    codex: Option<codex::Meta>,
+    pub codex: Option<codex::Meta>,
     branches: Vec<(i64, String)>,
     mtime: i64,
     size: i64,
 }
 
 impl Session {
+    #[cfg(test)]
+    pub fn at(id: &str, path: PathBuf) -> Session {
+        let file = fs::metadata(&path).unwrap();
+        Session::new(id.into(), path, &file, None)
+    }
+
     fn new(id: String, path: PathBuf, file: &fs::Metadata, codex: Option<codex::Meta>) -> Session {
         let changed = file.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
         Session { id, path, codex, branches: vec![], mtime: changed.map_or(0, |d| d.as_nanos() as i64), size: file.len() as i64 }
@@ -92,7 +98,7 @@ fn codex_transcripts(codex_home: &Path, out: &mut Vec<Session>) {
 
 /// The queue entry names a session's repo even after its worktree is deleted. The fallback is the transcript's folder,
 /// the last one of Claude Code and the first one of Codex, and then the remote that Codex wrote down.
-fn identity_of(home: &Path, s: &Session, folders: &mut HashMap<String, Option<String>>) -> Option<String> {
+pub fn identity_of(home: &Path, s: &Session, folders: &mut HashMap<String, Option<String>>) -> Option<String> {
     extract::identity_of(home, &s.id)
         .or_else(|| {
             let cwd = match &s.codex {
