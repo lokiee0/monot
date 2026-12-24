@@ -82,9 +82,14 @@ impl Repo {
                         .is_some_and(|(_, r)| r == format!("refs/heads/{name}"))
                 })
             })
-            // A reftable repo keeps its refs in binary tables: only Git can read them.
+            // A reftable repo keeps its refs in binary tables: only Git can read them. rev-parse never reads the tip
+            // object, so a partial clone fetches nothing; only its exit 1 means no such branch, and any other failure
+            // keeps the branch, so a lookup error never moves a handoff.
             || self.common.join("reftable").is_dir()
-                && self.git(&["show-ref", "--verify", "-q", &format!("refs/heads/{name}")]).is_some()
+                && self
+                    .command(&["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")])
+                    .output()
+                    .map_or(true, |o| o.status.code() != Some(1))
     }
 
     pub fn head(&self, branch: &str) -> Option<String> {
@@ -123,17 +128,22 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Option<String> {
-        std::process::Command::new("git")
-            .args(args)
-            .current_dir(&self.folder)
-            // The repo is the one found from cwd, never one that the caller's environment points at.
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_COMMON_DIR")
-            .env_remove("GIT_WORK_TREE")
+        self.command(args)
             .output()
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    }
+
+    fn command(&self, args: &[&str]) -> std::process::Command {
+        let mut git = std::process::Command::new("git");
+        git.args(args)
+            .current_dir(&self.folder)
+            // The repo is the one found from cwd, never one that the caller's environment points at.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_WORK_TREE");
+        git
     }
 
     /// A task branch whose work is already on local or origin trunk.
@@ -278,6 +288,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reftable_repo_asks_git_whether_a_branch_is_gone() {
+        let tmp = merged_fixture("reftable");
+        fs::create_dir_all(tmp.join(".git/reftable")).unwrap();
+        let repo = Repo::find(tmp.to_str().unwrap()).unwrap();
+        assert!(!repo.has_branch("gone"), "only Git's exit 1 means no such branch");
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn identity_forms() {
         for url in [
             "git@github.com:someone/app.git",
@@ -352,7 +371,7 @@ mod tests {
         assert_eq!(repo.branch(), None, "a reftable stub is never sent as the branch .invalid");
         assert!(!is_task(".invalid"), "a stub saved by an older version never renames a handoff");
         fs::create_dir_all(main.join(".git/reftable")).unwrap();
-        assert!(!repo.has_branch("gone"), "Git's answer counts in a reftable repo, and Git finds no such repo here");
+        assert!(repo.has_branch("gone"), "in a reftable repo a failed lookup keeps the branch: Git finds no repo here");
 
         fs::write(main.join(".git/config"), "[core]\n").unwrap();
         let local = Repo::find(main.to_str().unwrap()).unwrap();
