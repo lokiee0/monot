@@ -4211,6 +4211,10 @@ fn a_grep_match_comes_for_every_form_of_the_search() {
         format!("ls -t {PAST} | head -3 | xargs grep walrus.write"),
         format!("f=$(ls -t {PAST} | head -1); grep walrus.write \"$f\""),
         format!("rg --color never --encoding utf-8 walrus.write {folder}"),
+        format!("ls -t {PAST} | head -1 | xargs cat | grep walrus.write"),
+        format!("f=$(ls -t {PAST} | head -1); cat \"$f\" | grep walrus.write"),
+        format!("grep -E '\\bwalrus[._]?\\s+role\\[?\\w{{2,}}\\s*every' {PAST}"),
+        format!("grep 'walrus.write.\\{{0,9\\}}permission\\b' {PAST}"),
     ]
     .iter()
     .enumerate()

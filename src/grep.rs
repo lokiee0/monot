@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde_json::{Value, json};
 
 use crate::{codex, extract, git, index, pick, rules};
@@ -37,10 +37,13 @@ const VALUED: [&str; 16] = [
     "sort",
 ];
 
-static CLASS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\(\?[a-zA-Z]+\)|\\[bBsSwWdDn<>]").unwrap());
-static WILD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[[^\]]*\]|\.[*+?]\??|\{[\d,]+\}").unwrap());
+/// The regex signs that stand for text a memory cannot hold as it is, or one escaped character.
+static SIGNS: LazyLock<Regex> = LazyLock::new(|| {
+    let count = r"(?:\\?[*+?]|\\?\{[\d,]+\\?\})";
+    let class = r"\\[bBsSwWdDn<>]|\[[^\]]+\]";
+    let signs = format!(r"\(\?[a-zA-Z]+\)|(?:{class}){count}*|\.{count}+|\\(.)");
+    Regex::new(&signs).unwrap()
+});
 
 /// The memories for this tool call and its log line. A grep that finds none is logged here.
 pub fn due(input: &Value, sid: &str, started: u128) -> crate::Result<Option<(String, Value)>> {
@@ -104,12 +107,12 @@ pub fn due(input: &Value, sid: &str, started: u128) -> crate::Result<Option<(Str
 /// The plain words that the call looks for in transcripts other than the session's own, each once.
 fn words(input: &Value, sid: &str) -> Vec<String> {
     let text = |key: &str| input["tool_input"][key].as_str().unwrap_or("");
-    let codex_home = codex::home(&crate::user_home())
-        .to_string_lossy()
-        .into_owned();
+    let home = crate::user_home();
+    let codex_home = codex::home(&home).to_string_lossy().into_owned();
+    let short_home = codex_home.replacen(&*home.to_string_lossy(), "~", 1);
     // Claude Code's built-in memory lies beside its transcripts.
     let past = |path: &str| {
-        let path = ["${CODEX_HOME}", "$CODEX_HOME", &codex_home]
+        let path = ["${CODEX_HOME}", "$CODEX_HOME", &codex_home, &short_home]
             .iter()
             .fold(path.to_string(), |p, home| p.replace(home, ".codex"));
         STORES.iter().any(|s| path.contains(s)) && !path.contains(sid) && !path.contains("/memory")
@@ -128,6 +131,8 @@ fn words(input: &Value, sid: &str) -> Vec<String> {
             let first = program(&command[0]);
             if command.iter().any(|w| past(w)) {
                 listed = ["ls", "find"].contains(&first);
+            } else if first == "xargs" || command.iter().any(|w| w.contains('$')) {
+                listed = false;
             }
             if first == "cd" {
                 inside = command.get(1).is_some_and(|to| past(to));
@@ -256,8 +261,9 @@ fn search(command: &[String], sid: &str) -> Option<Search> {
 
 /// A pattern cut at its regex signs, without the pieces that only match a transcript's JSON.
 fn plain(pattern: &str, literal: bool) -> Vec<String> {
-    let text = CLASS.replace_all(pattern, "|").replace('\\', "");
-    let text = WILD.replace_all(&text, "|");
+    let text = SIGNS.replace_all(pattern, |c: &Captures| {
+        c.get(1).map_or("|", |escaped| escaped.as_str()).to_string()
+    });
     let pieces: Vec<&str> = if literal {
         vec![pattern]
     } else {
