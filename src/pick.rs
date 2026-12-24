@@ -119,10 +119,13 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     let memories = ix.all(&scopes)?;
     line["memories"] = json!(memories.len());
     let memories: Vec<_> = memories.into_iter().filter(unseen).collect();
+    let branch = repo.as_ref().and_then(git::Repo::branch);
     let memories = if memories.len() <= MAX_LISTED {
         memories
     } else {
-        let newest = turns.last().map(extract::short_form).unwrap_or_default();
+        // Later in a session the branch's words would push out memories that match the newest turn.
+        let words = || branch.as_deref().filter(|b| git::is_task(b)).map(branch_words).unwrap_or_default();
+        let newest = turns.last().map_or_else(words, extract::short_form);
         let held = s["ledger"].as_array().map_or(0, Vec::len);
         let terms = index::terms(&format!("{prompt}\n{newest}"));
         let mut best: Vec<_> = ix
@@ -135,7 +138,6 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         best
     };
     line["listed"] = json!(memories.len());
-    let branch = repo.as_ref().and_then(git::Repo::branch);
     let Some((user, sent)) = message(&memories, &turns, prompt, &named, branch.as_deref(), &scanner) else {
         line["skip"] = json!("too_big");
         return Ok(None);
@@ -240,6 +242,14 @@ fn named_text(prompt: &str, folder: &Path, scanner: &scan::Scanner, line: &mut V
     line["named_docs"] = json!(blocks.len());
     line["named_chars"] = json!(text.chars().count());
     text
+}
+
+/// A branch name's last part as search words. It stays whole too, for a ticket such as `ABC-12`, and so does an
+/// identifier in it, such as `lamp_id`.
+fn branch_words(branch: &str) -> String {
+    let name = branch.rsplit('/').next().unwrap_or("");
+    let words = name.replace(['-', '.'], " ");
+    format!("{name} {words} {}", words.replace('_', " "))
 }
 
 /// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
