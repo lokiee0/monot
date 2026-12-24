@@ -1243,6 +1243,8 @@ class HarnessTest(unittest.TestCase):
         commit("branch terms", "2026-01-06T10:00:00Z")
         commit("later terms", "2026-01-08T10:00:00Z")
         subprocess.run(["git", "-C", main, "checkout", "-q", "main"], check=True)
+        merged = dict(env, GIT_AUTHOR_DATE="2026-01-09T10:00:00Z", GIT_COMMITTER_DATE="2026-01-09T10:00:00Z")
+        subprocess.run(["git", "-C", main, "merge", "-q", "--no-ff", "-m", "merge feat/x", "feat/x"], env=merged, check=True)
         glossary = lambda folder: harness.read_text(os.path.join(folder, "GLOSSARY.md"))
         at = datetime(2026, 1, 7, tzinfo=timezone.utc)
 
@@ -1253,7 +1255,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(glossary(harness.xr_folder(run, main, "feat/x", at)), "branch terms",
                          "a checkout deleted after its session is made again for the next one")
         self.assertEqual(glossary(harness.xr_folder(run, main, "gone/branch", at)), "old terms",
-                         "a deleted branch falls back to the main checkout's HEAD")
+                         "a deleted branch falls back to the main checkout's HEAD, not to a commit that a later merge brought in")
         self.assertEqual(harness.xr_folder(run, main, "feat/x", datetime(2026, 1, 1, tzinfo=timezone.utc)), "",
                          "no commit before the session's time")
         self.assertEqual(harness.xr_folder(run, "/nonexistent/app", "feat/x", at), "", "the main checkout is gone")

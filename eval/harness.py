@@ -2416,7 +2416,7 @@ def xr_folder(run, main, branch, at):
         return ""
     git = lambda *args: subprocess.run(("git",) + args, capture_output=True, text=True)
     refs = (["refs/heads/" + branch] if branch else []) + ["HEAD"]
-    commit = next((r.stdout.strip() for r in (git("-C", main, "rev-list", "-1", "--before=" + at.isoformat(), ref, "--")
+    commit = next((r.stdout.strip() for r in (git("-C", main, "rev-list", "-1", "--first-parent", "--before=" + at.isoformat(), ref, "--")
                                              for ref in refs) if r.returncode == 0 and r.stdout.strip()), "")
     if not commit:
         return ""
