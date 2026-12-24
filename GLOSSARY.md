@@ -276,7 +276,7 @@ The step in extraction that compares each proposed fact with the existing memori
 _Avoid_: merge, consolidation, cleanup
 
 **Reconcile**:
-The part of dedupe that rewrites each other memory of the repo that a new fact makes out of date. It can reach the memories the session received, even when no fact looks like them. A memory whose last change is later than the end of the session's last turn is newer than the fact and wins where they disagree. Reconcile also gets each flagged memory of the repo with its flag's note, and can rewrite it from the note whatever its last change.
+The part of dedupe that rewrites each other memory of the repo that a new fact makes out of date. It can reach the memories the session received, even when no fact looks like them. A memory whose last change is later than the fact's time is newer than the fact and wins where they disagree. A state fact's time is when the session last saw its status, and its memory is saved with that time; any other fact's time is the end of the session's last turn. Reconcile also gets each flagged memory of the repo with its flag's note, and can rewrite it from the note whatever its last change.
 _Avoid_: strike (that is a failed extraction run), update, sync
 
 **Replaced copy**:
