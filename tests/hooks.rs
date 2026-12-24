@@ -3770,12 +3770,12 @@ fn past_50_memories_a_pick_lists_the_50_that_best_match_the_prompt_and_the_newes
 fn past_50_memories_the_branch_words_count_only_while_the_session_has_no_earlier_turn() {
     let w = World::new("pick-branch-words");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
-    w.memory(&repo, "zebra-lamp", "project", "", "Zebra lamps glow green", "Zebra lamps glow green.");
+    w.memory(&repo, "zebra-lamp", "project", "", "Zebra lamps glow green", "Zebra lamps glow green. Each one has a `kiwi_id`.");
     for i in 0..60 {
         let text = format!("Export job {i} writes rows nightly.");
         w.memory(&repo, &format!("note-{i:02}"), "project", "", &text, &text);
     }
-    let p = Provider::start((0..3).map(|_| answer(json!({"ids": []}))).collect());
+    let p = Provider::start((0..4).map(|_| answer(json!({"ids": []}))).collect());
     picks_on(&w, &p);
     let ask = "why does the export write no rows";
     let lists_the_lamp = |n: usize, branch: &str, earlier: &[Value]| {
@@ -3788,9 +3788,10 @@ fn past_50_memories_the_branch_words_count_only_while_the_session_has_no_earlier
         sent.contains(": zebra-lamp: ")
     };
     assert!(lists_the_lamp(0, "someone/fix-zebra-lamps", &[]), "the branch is the only clue to the task");
-    assert!(!lists_the_lamp(1, "main", &[]), "a trunk names no task");
+    assert!(lists_the_lamp(1, "someone/fix-kiwi_id", &[]), "an identifier in the branch name stays whole");
+    assert!(!lists_the_lamp(2, "main", &[]), "a trunk names no task");
     let earlier = [user("set up the export"), said("Set it up.", None)];
-    assert!(!lists_the_lamp(2, "someone/fix-zebra-lamps", &earlier), "the newest turn's words count instead");
+    assert!(!lists_the_lamp(3, "someone/fix-zebra-lamps", &earlier), "the newest turn's words count instead");
 }
 
 #[test]

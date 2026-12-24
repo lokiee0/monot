@@ -244,9 +244,12 @@ fn named_text(prompt: &str, folder: &Path, scanner: &scan::Scanner, line: &mut V
     text
 }
 
-/// The words of a branch name's last part: `fix lamp colour` for `someone/fix-lamp-colour`.
+/// A branch name's last part as search words. It stays whole too, for a ticket such as `ABC-12`, and so does an
+/// identifier in it, such as `lamp_id`.
 fn branch_words(branch: &str) -> String {
-    branch.rsplit('/').next().unwrap_or("").replace(['-', '_', '.'], " ")
+    let name = branch.rsplit('/').next().unwrap_or("");
+    let words = name.replace(['-', '.'], " ");
+    format!("{name} {words} {}", words.replace('_', " "))
 }
 
 /// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
