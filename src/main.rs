@@ -933,9 +933,6 @@ fn level2(
     let (echoes, mut passing): (Vec<_>, Vec<_>) = index::gate(&kept, &scores, size, query, demote)
         .into_iter()
         .partition(|(c, _)| index::echo(c, query));
-    if let Some(only) = only {
-        passing.retain(|(c, _)| only(c));
-    }
     if !echoes.is_empty() {
         gone.insert("echo", echoes.iter().map(|(c, _)| c.address.clone()).collect());
     }
@@ -949,6 +946,9 @@ fn level2(
         if !demoted.is_empty() {
             gone.insert("demoted", demoted);
         }
+    }
+    if let Some(only) = only {
+        passing.retain(|(c, _)| only(c));
     }
     let dropped: HashMap<&str, usize> = gone.iter().map(|(reason, addresses)| (*reason, addresses.len())).collect();
     let lines = index::fit(passing.iter().map(|(c, _)| *c), index::FRAME.chars().count(), index::MAX_CHARS);

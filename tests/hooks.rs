@@ -4127,6 +4127,7 @@ fn a_grep_of_past_transcripts_brings_the_memories_that_hold_its_words() {
 #[test]
 fn a_grep_brings_nothing_when_it_reads_no_past_transcript_or_no_memory_holds_its_words() {
     let w = walrus_world("grep-none");
+    fs::write(w.home.join(".monot/extract.toml"), "demote = true\n").unwrap();
     for (sid, command) in [
         ("A", "grep -rn walrus.write src".to_string()),
         ("B", "grep walrus.write ~/.claude/projects/-Users-me-app/B.jsonl".into()),
@@ -4155,6 +4156,7 @@ fn a_grep_brings_nothing_when_it_reads_no_past_transcript_or_no_memory_holds_its
     let line = &log_of(&w, "grep_match")[0];
     assert!(line["memories"] == json!([]) && line["words"] == 2 && line["ms"].is_u64(), "{line}");
     assert!(line["candidates"][0]["score"].as_f64() >= Some(1.5), "the score alone would pass: {line}");
+    assert!(line["dropped"]["demoted"].is_null(), "no memory was demoted: {line}");
     assert!(ran(&w, "I", &format!("grep -E 'walrus.write|penguin' {PAST}")).contains("/walrus-write:"), "1 of 2 is half");
     assert_eq!(ran(&w, "R", &format!("rg -F 'penguin|walrus.write' {PAST}")), "", "one text, not two words");
 }
@@ -4166,6 +4168,10 @@ fn a_grep_match_comes_once_for_the_same_words_and_again_after_a_compaction() {
     assert!(ran(&w, "S", &grep).contains("/walrus-write:"));
     assert_eq!(ran(&w, "S", &format!("{grep} | sort | uniq -c")), "", "the same words bring nothing more");
     assert_eq!(log_of(&w, "grep_match").len(), 1);
+    for order in ["penguin|walrus.write", "walrus.write|penguin"] {
+        assert_eq!(ran(&w, "S", &format!("rg '{order}' {PAST}")), "");
+    }
+    assert_eq!(log_of(&w, "grep_match").len(), 2, "the same words in another order are the same search");
     let prompt = json!({"prompt_id": "p1", "prompt": "which roles hold the walrus.write permission today"});
     let ctx = w.hook(&["recall"], "S", prompt);
     assert!(!ctx.contains("/walrus-write:"), "the session has it already: {ctx}");

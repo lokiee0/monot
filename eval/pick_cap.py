@@ -107,7 +107,7 @@ def counts(events, now_ms, days):
 
 def ledger_at(events, sid, at_ms):
     """The session ledger at a prompt: what the log shows pushed, injected, delivered or hot-listed in the session up to
-    the prompt's pick line and its recall line, after the last reset before it."""
+    the start of the prompt's pick and its recall line, after the last reset before it."""
     ledger = []
     cut = lambda e: e.get("at", 0) <= at_ms or (e.get("event") == "recall" and e.get("at", 0) <= at_ms + RECALL_MS)
     for e in sorted((e for e in events if e.get("session") == sid and cut(e)), key=lambda e: e["at"]):
@@ -166,7 +166,7 @@ def case_of(e, group):
         return None
     path, n, o = found
     folder = o.get("cwd") or ""
-    return dict(id=e["prompt_id"], group=group, session=e["session"], pick_at=e["at"], at=o["timestamp"],
+    return dict(id=e["prompt_id"], group=group, session=e["session"], pick_at=e["at"] - e.get("ms", 0), at=o["timestamp"],
                 prompt=harness.prompt_of(o), folder=folder, repo=harness.identity(folder)[1] if folder else None,
                 branch=o.get("gitBranch") or "", transcript=path, line=n, live_memory=e.get("memory"))
 

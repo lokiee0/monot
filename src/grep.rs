@@ -55,7 +55,9 @@ pub fn due(input: &Value, sid: &str, started: u128) -> crate::Result<Option<(Str
         .collect::<Vec<_>>()
         .join(" ");
     let (_lock, mut s) = crate::load_session(sid)?;
-    let asked = json!(crate::fnv(&query));
+    let mut sorted = words.clone();
+    sorted.sort();
+    let asked = json!(crate::fnv(&sorted.join("\n")));
     let mut earlier = s["grepped"].as_array().cloned().unwrap_or_default();
     if earlier.contains(&asked) {
         return Ok(None);
