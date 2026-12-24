@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::{extract, git, index, pick, rules};
+use crate::{codex, extract, git, index, pick, rules};
 
 /// Where the coding agents keep their transcripts.
 const STORES: [&str; 3] = [
@@ -14,8 +14,26 @@ const STORES: [&str; 3] = [
     ".codex/archived_sessions",
 ];
 const MAX_WORDS: usize = 8;
-/// Options of grep and rg whose value is not a pattern and is no number.
-const VALUED: [&str; 6] = ["-g", "--glob", "-t", "--type", "--include", "-f"];
+const PROGRAMS: [&str; 6] = ["grep", "egrep", "fgrep", "zgrep", "zstdgrep", "rg"];
+/// Long options of grep and rg that take the next word as their value.
+const VALUED: [&str; 16] = [
+    "after-context",
+    "before-context",
+    "context",
+    "max-count",
+    "max-columns",
+    "max-depth",
+    "threads",
+    "glob",
+    "iglob",
+    "type",
+    "type-not",
+    "include",
+    "exclude",
+    "exclude-dir",
+    "replace",
+    "sort",
+];
 
 static CLASS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\(\?[a-zA-Z]+\)|\\[bBsSwWdDn<>]").unwrap());
@@ -24,13 +42,10 @@ static WILD: LazyLock<Regex> =
 
 /// The memories for this tool call and its log line. A grep that finds none is logged here.
 pub fn due(input: &Value, sid: &str, started: u128) -> crate::Result<Option<(String, Value)>> {
-    if !input["agent_id"].is_null()
-        || input["tool_name"] == "apply_patch"
-        || !names_past(input, sid)
-    {
+    if !input["agent_id"].is_null() || input["tool_name"] == "apply_patch" {
         return Ok(None);
     }
-    let words = words(input);
+    let words = words(input, sid);
     if words.is_empty() {
         return Ok(None);
     }
@@ -79,31 +94,48 @@ pub fn due(input: &Value, sid: &str, started: u128) -> crate::Result<Option<(Str
     Ok(Some((text, line)))
 }
 
-/// Whether the call names a transcript other than the session's own. Claude Code's built-in memory lies beside them.
-fn names_past(input: &Value, sid: &str) -> bool {
-    let args = &input["tool_input"];
-    ["command", "path", "glob"]
-        .iter()
-        .filter_map(|k| args[*k].as_str())
-        .flat_map(|text| text.split(|c: char| c.is_whitespace() || "|;&()<>".contains(c)))
-        .any(|w| STORES.iter().any(|s| w.contains(s)) && !w.contains(sid) && !w.contains("/memory"))
-}
-
-/// The plain words that the call's grep commands look for, each once.
-fn words(input: &Value) -> Vec<String> {
-    let args = &input["tool_input"];
-    let patterns: Vec<String> = match args["pattern"]
-        .as_str()
-        .filter(|_| input["tool_name"] == "Grep")
-    {
-        Some(pattern) => vec![pattern.to_string()],
-        None => rules::commands(args["command"].as_str().unwrap_or(""))
+/// The plain words that the call looks for in transcripts other than the session's own, each once.
+fn words(input: &Value, sid: &str) -> Vec<String> {
+    let text = |key: &str| input["tool_input"][key].as_str().unwrap_or("");
+    let codex_home = codex::home(&crate::user_home())
+        .to_string_lossy()
+        .into_owned();
+    // Claude Code's built-in memory lies beside its transcripts.
+    let past = |path: &str| {
+        let path = ["${CODEX_HOME}", "$CODEX_HOME", &codex_home]
             .iter()
-            .flat_map(|c| patterns(c))
-            .collect(),
+            .fold(path.to_string(), |p, home| p.replace(home, ".codex"));
+        STORES.iter().any(|s| path.contains(s)) && !path.contains(sid) && !path.contains("/memory")
     };
+    let mut found = vec![];
+    if input["tool_name"] == "Grep" {
+        if past(text("path")) && !only(text("glob"), sid) {
+            found = plain(text("pattern"), false);
+        }
+    } else if text("command")
+        .split(|c: char| c.is_whitespace() || "|;&()<>".contains(c))
+        .any(past)
+    {
+        let mut inside = false;
+        for command in rules::commands(text("command")) {
+            if command[0] == "cd" {
+                inside = command.get(1).is_some_and(|to| past(to));
+            } else if let Some(search) = search(&command, sid) {
+                // The line names a past transcript, so a search of a pipe or a variable reads that.
+                let reads = |f: &String| {
+                    past(f)
+                        || f.contains(['$', '{'])
+                        || inside && !f.starts_with(['/', '~']) && !f.contains(sid)
+                };
+                if search.files.is_empty() || search.files.iter().any(reads) {
+                    let literal = search.literal;
+                    found.extend(search.patterns.iter().flat_map(|p| plain(p, literal)));
+                }
+            }
+        }
+    }
     let mut out: Vec<String> = vec![];
-    for word in patterns.iter().flat_map(|p| plain(p)) {
+    for word in found {
         if !out.contains(&word) {
             out.push(word);
         }
@@ -112,46 +144,109 @@ fn words(input: &Value) -> Vec<String> {
     out
 }
 
-/// The patterns of one shell command that runs grep or rg, none for one that leaves lines out (`-v`).
-fn patterns(command: &[String]) -> Vec<String> {
-    let is_grep = |w: &String| {
-        let program = w.rsplit('/').next().unwrap_or(w);
-        !w.starts_with('-') && (program == "rg" || program.ends_with("grep"))
-    };
-    let Some(at) = command.iter().position(is_grep) else {
-        return vec![];
-    };
-    let (mut named, mut first) = (vec![], None);
-    let mut args = command[at + 1..].iter();
+/// Whether a file filter lets only the session's own transcript through.
+fn only(glob: &str, sid: &str) -> bool {
+    glob.contains(sid) && !glob.starts_with('!')
+}
+
+/// What one grep or rg command looks for, and the files it names.
+struct Search {
+    patterns: Vec<String>,
+    literal: bool,
+    files: Vec<String>,
+}
+
+/// None for a command that runs neither, leaves out the lines with its pattern, or reads only the session's own transcript.
+fn search(command: &[String], sid: &str) -> Option<Search> {
+    let program = |w: &String| w.rsplit('/').next().unwrap_or_default().to_string();
+    let at = command
+        .iter()
+        .position(|w| PROGRAMS.contains(&program(w).as_str()))?;
+    if ["echo", "printf"].contains(&command[0].as_str()) {
+        return None;
+    }
+    let name = program(&command[at]);
+    let valued = if name == "rg" { "ABCmgtTjMr" } else { "ABCm" };
+    let (mut patterns, mut rest, mut given) = (vec![], vec![], false);
+    let mut literal = name == "fgrep";
+    let mut args = command[at + 1..].iter().cloned();
     while let Some(arg) = args.next() {
-        let short = arg.starts_with('-') && !arg.starts_with("--");
         if arg == "--" {
-            first = first.or(args.next());
-        } else if VALUED.contains(&arg.as_str()) {
-            args.next();
-        } else if short && arg.contains('v') {
-            return vec![];
-        } else if short && arg.ends_with('e') || arg == "--regexp" {
-            named.extend(args.next().cloned());
-        } else if first.is_none()
-            && !arg.starts_with('-')
-            && !arg.chars().all(|c| c.is_ascii_digit())
-        {
-            first = Some(arg);
+            rest.extend(args.by_ref());
+        } else if let Some(long) = arg.strip_prefix("--") {
+            let (option, value) = match long.split_once('=') {
+                Some((option, value)) => (option, Some(value.to_string())),
+                None => (long, None),
+            };
+            match option {
+                "invert-match" | "files" => return None,
+                "fixed-strings" => literal = true,
+                "regexp" => {
+                    given = true;
+                    patterns.extend(value.or_else(|| args.next()));
+                }
+                "file" => {
+                    given = true;
+                    value.or_else(|| args.next());
+                }
+                _ if VALUED.contains(&option) => {
+                    let value = value.or_else(|| args.next()).unwrap_or_default();
+                    if ["glob", "iglob", "include"].contains(&option) && only(&value, sid) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(flags) = arg.strip_prefix('-') {
+            for (i, flag) in flags.char_indices() {
+                match flag {
+                    'v' => return None,
+                    'F' => literal = true,
+                    _ if flag == 'e' || flag == 'f' || valued.contains(flag) => {
+                        let after = &flags[i + 1..];
+                        let value = if after.is_empty() {
+                            args.next()
+                        } else {
+                            Some(after.to_string())
+                        };
+                        given |= flag == 'e' || flag == 'f';
+                        if flag == 'e' {
+                            patterns.extend(value);
+                        } else if flag == 'g' && value.is_some_and(|v| only(&v, sid)) {
+                            return None;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            rest.push(arg);
         }
     }
-    if named.is_empty() {
-        first.cloned().into_iter().collect()
-    } else {
-        named
+    if !given && !rest.is_empty() {
+        patterns.push(rest.remove(0));
     }
+    // `2>/dev/null` leaves these two words.
+    rest.retain(|f| f != "/dev/null" && !f.chars().all(|c| c.is_ascii_digit()));
+    Some(Search {
+        patterns,
+        literal,
+        files: rest,
+    })
 }
 
 /// A pattern cut at its regex signs, without the pieces that only match a transcript's JSON.
-fn plain(pattern: &str) -> Vec<String> {
+fn plain(pattern: &str, literal: bool) -> Vec<String> {
     let text = CLASS.replace_all(pattern, "|").replace('\\', "");
-    WILD.replace_all(&text, "|")
-        .split(['|', '(', ')', '^', '$', '*'])
+    let text = WILD.replace_all(&text, "|");
+    let pieces: Vec<&str> = if literal {
+        vec![pattern]
+    } else {
+        text.split(['|', '(', ')', '^', '$', '*']).collect()
+    };
+    pieces
+        .iter()
         .map(|piece| {
             piece
                 .trim()

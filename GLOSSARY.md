@@ -219,7 +219,7 @@ The one memory, or none, that an LLM chooses for a prompt in a background job th
 _Avoid_: prefetch, rerank, suggestion (that is a numbered line of `monot suggestions`)
 
 **Grep match**:
-A memory that Monot adds when Claude searches past transcripts with `grep`, `rg` or the `Grep` tool. It passes the gate for the searched words, and it holds at least half of them exactly as searched. At most 3 come for one search. It comes with the result of that tool call, with no model call, and never inside a subagent. The same words bring nothing a second time until the context is cleared.
+A memory that Monot adds when Claude searches past transcripts with `grep`, `rg` or the `Grep` tool. It passes the gate for the searched words, and it holds at least half of them as searched, upper or lower case. At most 3 come for one search. It comes with the result of that tool call, with no model call, and never inside a subagent. The same words bring nothing a second time until the context is cleared.
 _Avoid_: pick (a model chooses that), search result, hint
 
 **History**:

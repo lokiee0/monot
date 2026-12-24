@@ -300,9 +300,10 @@ pub fn deliver(started: u128) -> crate::Result<()> {
     let input = crate::read_input()?;
     let sid = crate::session_id(&input)?;
     let event = input["hook_event_name"].as_str().unwrap_or("PostToolUse");
+    // The search comes first: a hook that runs out of time in it has not yet used up the rule or the pick.
+    let grep = crate::grep::due(&input, &sid, started);
     let rules = crate::rules::due(&input, &sid);
     let pick = if event == "PostToolUseFailure" { Ok(None) } else { take_pick(&input, &sid) };
-    let grep = crate::grep::due(&input, &sid, started);
     let given = [rules.as_ref(), pick.as_ref().ok().and_then(Option::as_ref), grep.as_ref().ok().and_then(Option::as_ref)];
     let texts: Vec<&str> = given.iter().flatten().map(|(text, _)| text.as_str()).collect();
     if !texts.is_empty() {

@@ -770,7 +770,7 @@ fn codex_gets_a_grep_match_from_a_search_of_past_sessions() {
     assert_eq!(call("Bash", &own), "", "the session's own transcript");
     let patch = "*** Begin Patch\n*** Update File: find.sh\n@@\n rg walrus.write ~/.codex/sessions\n+exit 0\n*** End Patch";
     assert_eq!(call("apply_patch", patch), "", "a patch runs no search");
-    let out = call("Bash", "rg walrus.write ~/.codex/sessions");
+    let out = call("Bash", &format!("rg walrus.write {}", w.home.with_file_name("codex").join("sessions").display()));
     assert!(out.contains(&format!("{APP}/walrus-write: ")) && out.contains("mcp__monot__recall"), "{out}");
 }
 

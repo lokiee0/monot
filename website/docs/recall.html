@@ -79,7 +79,7 @@ grep -l "report.export" ~/.claude/projects/*/*.jsonl
 <span class="c"># with the result, it sees</span>
 Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - decision 2026-09-28 github.com/acme/exporter/report-export-admins: Only admins get the report.export permission.</code></pre></div>
-<details class="more"><summary>Details</summary><p>A memory must pass the gate and hold at least half of the searched words exactly as searched. Monot sees <code>grep</code>, <code>rg</code> and Claude Code's <code>Grep</code> tool, not a search inside a Python or <code>jq</code> script. A search of the session's own transcript, or one inside a subagent, brings nothing.</p></details>
+<details class="more"><summary>Details</summary><p>A memory must pass the gate and hold at least half of the searched words as searched, upper or lower case. Monot sees <code>grep</code>, <code>rg</code> and Claude Code's <code>Grep</code> tool, not a search inside a Python or <code>jq</code> script. A search of the session's own transcript, or one inside a subagent, brings nothing.</p></details>
 <h2 id="the-hot-cache">The hot cache</h2>
 <p>Experimental and off by default. When on, Monot adds up to 3 memories that the assistant used in 3 or more sessions, before your first prompt.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>

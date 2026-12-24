@@ -4070,11 +4070,20 @@ fn a_grep_brings_nothing_when_it_reads_no_past_transcript_or_no_memory_holds_its
         ("D", format!("cat {PAST} | grep -v walrus.write")),
         ("E", format!("python3 - <<'EOF'\nfor p in glob('{PAST}'): find(p, 'walrus.write')\nEOF")),
         ("F", format!("ls {PAST}")),
+        ("J", format!("ls {PAST}; rg walrus.write src")),
+        ("K", format!("echo grep walrus.write {PAST}")),
+        ("L", format!("ls {PAST} | xargs pgrep walrus.write")),
+        ("M", format!("rg --invert-match walrus.write {PAST}")),
+        ("N", "cd ~/.claude/projects/-Users-me-app && grep walrus.write N.jsonl".into()),
+        ("O", "rg -g O.jsonl walrus.write ~/.claude/projects/-Users-me-app".into()),
+        ("P", format!("grep 404 {PAST}")),
     ] {
         assert_eq!(ran(&w, sid, &command), "", "{command}");
     }
     let subagent = json!({"agent_id": "a1", "tool_name": "Bash", "tool_input": {"command": format!("grep walrus.write {PAST}")}});
     assert_eq!(w.hook(&["deliver"], "G", subagent), "");
+    let own = json!({"pattern": "walrus.write", "path": "~/.claude/projects/-Users-me-app", "glob": "Q.jsonl"});
+    assert_eq!(w.hook(&["deliver"], "Q", json!({"tool_name": "Grep", "tool_input": own})), "");
     assert!(log_of(&w, "grep_match").is_empty(), "no search ran");
 
     let apart = format!("grep -E 'walrus role stays off|penguin' {PAST}");
@@ -4083,6 +4092,7 @@ fn a_grep_brings_nothing_when_it_reads_no_past_transcript_or_no_memory_holds_its
     assert!(line["memories"] == json!([]) && line["words"] == 2 && line["ms"].is_u64(), "{line}");
     assert!(line["candidates"][0]["score"].as_f64() >= Some(1.5), "the score alone would pass: {line}");
     assert!(ran(&w, "I", &format!("grep -E 'walrus.write|penguin' {PAST}")).contains("/walrus-write:"), "1 of 2 is half");
+    assert_eq!(ran(&w, "R", &format!("rg -F 'penguin|walrus.write' {PAST}")), "", "one text, not two words");
 }
 
 #[test]
@@ -4113,6 +4123,14 @@ fn a_grep_match_comes_for_every_form_of_the_search() {
         format!("for f in {PAST}; do grep -c -- walrus.write $f; done"),
         "/usr/bin/grep -r walrus.write ~/.codex/sessions/2026".to_string(),
         format!("grep '\"type\":\"user\"' {PAST} | grep -i 'walrus.write'"),
+        format!("cat {PAST} | grep walrus.write 2>/dev/null"),
+        format!("find {folder} -name '*.jsonl' -exec grep -l walrus.write {{}} +"),
+        format!("d={folder}; grep -rm1 walrus.write \"$d\""),
+        format!("rg --regexp=walrus.write {folder}"),
+        format!("rg -ewalrus.write {folder}"),
+        format!("grep -e walrus.write -- {folder}/old.jsonl -verbose.jsonl"),
+        format!("rg --max-count 2 walrus.write {folder} -g '!S12.jsonl'"),
+        "rg walrus.write \"$CODEX_HOME/sessions\"".to_string(),
     ]
     .iter()
     .enumerate()
