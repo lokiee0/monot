@@ -1,0 +1,10 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/qc-102-xi-counts-as-eu",
+        "quillcart/vat-follows-delivery-country"
+      ]
+    }
+  }
+}

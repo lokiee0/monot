@@ -1,0 +1,10 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/booking-cancel-window",
+        "lanternfish/email-templates-plain-text"
+      ]
+    }
+  }
+}

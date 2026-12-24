@@ -135,7 +135,8 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         best
     };
     line["listed"] = json!(memories.len());
-    let Some((user, sent)) = message(&memories, &turns, prompt, &named, &scanner) else {
+    let branch = repo.as_ref().and_then(git::Repo::branch);
+    let Some((user, sent)) = message(&memories, &turns, prompt, &named, branch.as_deref(), &scanner) else {
         line["skip"] = json!("too_big");
         return Ok(None);
     };
@@ -241,14 +242,15 @@ fn named_text(prompt: &str, folder: &Path, scanner: &scan::Scanner, line: &mut V
     text
 }
 
-/// The memory list, the named text, the session's turns newest first while they fit, and the prompt (notes call 6),
-/// with the characters of named text sent. None when the list, the system prompt and the prompt alone pass `MAX_INPUT`
-/// characters. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of `NO_TURN`.
+/// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
+/// prompt (notes call 6), with the characters of named text sent. None when the list, the system prompt, the branch and
+/// the prompt alone pass `MAX_INPUT` characters. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of `NO_TURN`.
 fn message(
     memories: &[index::Candidate],
     turns: &[turn::Turn],
     prompt: &str,
     named: &str,
+    branch: Option<&str>,
     scanner: &scan::Scanner,
 ) -> Option<(String, usize)> {
     let list: Vec<String> = memories
@@ -258,10 +260,11 @@ fn message(
         .collect();
     let list = list.join("\n");
     let asked = scanner.redact(prompt).0;
+    let branch = branch.map_or(String::new(), |b| format!("## Git branch\n{}\n\n", scanner.redact(b).0));
     let frame = |files: &str, turns: &str| {
         let files = if files.is_empty() { String::new() } else { format!("## Named files\n{files}\n\n") };
         format!(
-            "## Memories\n{list}\n\n{files}## Session so far, newest turn first\n{turns}\n\n## Prompt\n{asked}"
+            "## Memories\n{list}\n\n{files}{branch}## Session so far, newest turn first\n{turns}\n\n## Prompt\n{asked}"
         )
     };
     let room_with = |system: &str, files: &str| {
@@ -429,6 +432,14 @@ fn publish(running: &Path, result: &Value) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_names_the_branch_only_when_there_is_one() {
+        let scanner = scan::Scanner::new();
+        let ask = |branch| message(&[], &[], "add the retry", "", branch, &scanner).unwrap().0;
+        assert!(ask(Some("tid-142-retry-jitter")).contains("## Git branch\ntid-142-retry-jitter\n\n## Session so far"));
+        assert!(!ask(None).contains("## Git branch"), "a detached HEAD sends no branch");
+    }
 
     #[test]
     fn a_codex_prompt_that_the_transcript_holds_marked_is_not_an_earlier_turn() {

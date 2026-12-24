@@ -1,31 +1,31 @@
 {
-  "version": "0.25.0",
-  "date": "2026-12-19",
+  "version": "0.33.0 (source build)",
+  "date": "2026-12-24",
   "platform": "Darwin arm64",
   "set": {
     "repos": 3,
-    "sessions": 18,
+    "sessions": 24,
     "memories": 55,
-    "cases": 59,
-    "nothing_cases": 16,
-    "near_miss_cases": 14,
+    "cases": 65,
+    "nothing_cases": 17,
+    "near_miss_cases": 15,
     "handoff_pairs": 9,
     "other_task_pairs": 3
   },
   "picks": {
-    "jobs": 59,
-    "model_calls": 59,
+    "jobs": 65,
+    "model_calls": 65,
     "model": "claude-sonnet-5-5",
-    "tokens_in": 128136,
-    "tokens_out": 9627,
-    "delivered": 34,
-    "chose_none": 22,
+    "tokens_in": 141084,
+    "tokens_out": 9095,
+    "delivered": 41,
+    "chose_none": 21,
     "dropped": {
       "no_tool_call": 3
     },
     "errors": {},
     "ran": true,
-    "seconds": 171
+    "seconds": 199
   },
   "gate_alone": {
     "precision": {
@@ -48,17 +48,17 @@
     },
     "nothing_cases_injected": {
       "numerator": 1,
-      "denominator": 16
+      "denominator": 17
     },
     "near_miss_injections": {
       "numerator": 0,
-      "denominator": 17,
+      "denominator": 18,
       "gate": 0,
       "pick": 0
     },
     "useful_not_delivered": {
-      "numerator": 48,
-      "denominator": 56
+      "numerator": 55,
+      "denominator": 63
     },
     "deliveries": {
       "gate": 9,
@@ -74,49 +74,49 @@
       "denominator": 3
     },
     "latency": {
-      "p50_ms": 9.8,
-      "p95_ms": 15.5,
-      "prompts": 59
+      "p50_ms": 21.9,
+      "p95_ms": 28.7,
+      "prompts": 65
     },
     "binary_errors": 0
   },
   "default_install": {
     "precision": {
-      "numerator": 35,
-      "denominator": 42,
+      "numerator": 41,
+      "denominator": 49,
       "gate": {
         "numerator": 7,
         "denominator": 8
       },
       "pick": {
-        "numerator": 28,
-        "denominator": 34
+        "numerator": 34,
+        "denominator": 41
       }
     },
     "false_injections": {
-      "numerator": 4,
-      "denominator": 42,
+      "numerator": 5,
+      "denominator": 49,
       "gate": 0,
-      "pick": 4
+      "pick": 5
     },
     "nothing_cases_injected": {
-      "numerator": 4,
-      "denominator": 16
+      "numerator": 5,
+      "denominator": 17
     },
     "near_miss_injections": {
       "numerator": 0,
-      "denominator": 17,
+      "denominator": 18,
       "gate": 0,
       "pick": 0
     },
     "useful_not_delivered": {
-      "numerator": 13,
-      "denominator": 56
+      "numerator": 14,
+      "denominator": 63
     },
     "deliveries": {
       "gate": 8,
-      "pick": 34,
-      "habit_list": 36
+      "pick": 41,
+      "habit_list": 48
     },
     "carry_over": {
       "numerator": 25,
@@ -127,9 +127,9 @@
       "denominator": 3
     },
     "latency": {
-      "p50_ms": 10.3,
-      "p95_ms": 20.4,
-      "prompts": 59
+      "p50_ms": 19.2,
+      "p95_ms": 24.4,
+      "prompts": 65
     },
     "binary_errors": 0
   }
