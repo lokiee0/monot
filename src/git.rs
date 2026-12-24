@@ -58,10 +58,13 @@ impl Repo {
         let head = fs::read_to_string(self.gitdir.join("HEAD")).ok()?;
         match head.trim().strip_prefix("ref: refs/heads/")? {
             // A reftable repo keeps this stub in HEAD on a branch and on a detached HEAD alike: only Git can tell.
+            // Not --short: it can answer `heads/x` when a tag is also named x.
             ".invalid" => self
-                .git(&["symbolic-ref", "--short", "-q", "HEAD"])
-                .map(|b| b.trim().to_string())
-                .filter(|b| !b.is_empty()),
+                .git(&["symbolic-ref", "-q", "HEAD"])?
+                .trim_end_matches('\n')
+                .strip_prefix("refs/heads/")
+                .filter(|b| !b.is_empty())
+                .map(str::to_string),
             name => Some(name.to_string()),
         }
     }
@@ -79,6 +82,9 @@ impl Repo {
                         .is_some_and(|(_, r)| r == format!("refs/heads/{name}"))
                 })
             })
+            // A reftable repo keeps its refs in binary tables: only Git can read them.
+            || self.common.join("reftable").is_dir()
+                && self.git(&["show-ref", "--verify", "-q", &format!("refs/heads/{name}")]).is_some()
     }
 
     pub fn head(&self, branch: &str) -> Option<String> {
@@ -120,6 +126,10 @@ impl Repo {
         std::process::Command::new("git")
             .args(args)
             .current_dir(&self.folder)
+            // The repo is the one found from cwd, never one that the caller's environment points at.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_WORK_TREE")
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -162,7 +172,8 @@ impl Repo {
 }
 
 pub fn is_task(branch: &str) -> bool {
-    !branch.is_empty() && !TRUNK.contains(&branch)
+    // `.invalid` is the reftable stub that older versions saved as a branch; Git allows no branch of that name.
+    !branch.is_empty() && !TRUNK.contains(&branch) && branch != ".invalid"
 }
 
 /// The repo owner (issue 14): the repo identity without its last part, such as `github.com/acme`. A repo with no
@@ -339,6 +350,9 @@ mod tests {
         assert!(repo.has_branch("feat/one") && repo.has_branch("old") && !repo.has_branch("gone"));
         fs::write(main.join(".git/worktrees/wt/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
         assert_eq!(repo.branch(), None, "a reftable stub is never sent as the branch .invalid");
+        assert!(!is_task(".invalid"), "a stub saved by an older version never renames a handoff");
+        fs::create_dir_all(main.join(".git/reftable")).unwrap();
+        assert!(!repo.has_branch("gone"), "Git's answer counts in a reftable repo, and Git finds no such repo here");
 
         fs::write(main.join(".git/config"), "[core]\n").unwrap();
         let local = Repo::find(main.to_str().unwrap()).unwrap();
