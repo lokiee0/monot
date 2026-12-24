@@ -129,7 +129,7 @@ pub fn pasted(ask: &str) -> Vec<(bool, &str)> {
 }
 
 /// Standards whose names have a ticket's shape, such as `SHA-256` and `ISO-8601`.
-const NOT_TICKETS: [&str; 8] = ["SHA", "AES", "ISO", "RSA", "UTF", "RFC", "CVE", "HMAC"];
+const NOT_TICKETS: [&str; 7] = ["SHA", "AES", "ISO", "RSA", "UTF", "CVE", "HMAC"];
 
 pub fn tickets(text: &str) -> Vec<String> {
     TICKET
@@ -800,6 +800,7 @@ mod tests {
             tickets("hash with SHA-256 or AES-256, dates in ISO-8601, UTF-16 text, then DEF-34"),
             ["DEF-34"]
         );
+        assert_eq!(tickets("HTTP caching per RFC-9110"), ["RFC-9110"], "an RFC number names one document");
 
         // Issue 10: a said path that is not on disk goes when a longer path of the turn ends with it, a tool's file input
         // stays, and a cut command is dropped.

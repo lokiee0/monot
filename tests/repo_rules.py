@@ -30,7 +30,7 @@ MCP_TOOLS = {"recall", "remember", "forget", "flag", "stats", "history"}
 
 # Prefixes of made-up ticket IDs, and words that only look like one. Add a prefix only when it is made up.
 MADE_UP_TICKETS = set("ABC DEF DOC GHI JKL KEY KLM LAN MNO PAY PQR PRJ QC QQ QRS TID TUV WAL XYZ ZZZ".split())
-# The standards that `NOT_TICKETS` in src/turn.rs keeps out of a record's tickets.
+# The standards that `NOT_TICKETS` in src/turn.rs keeps out of a record's tickets, and RFC.
 NOT_TICKETS = {"SHA", "AES", "ISO", "RSA", "UTF", "RFC", "CVE", "HMAC"}
 MADE_UP_USERS = {"a", "code", "dev", "me", "u", "worktrees", "x", "you"}
 
