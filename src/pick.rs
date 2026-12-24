@@ -124,7 +124,8 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         memories
     } else {
         let task = branch.as_deref().filter(|b| git::is_task(b));
-        let fresh = s["turns"].as_u64().unwrap_or(0) == 0;
+        // A turn count would lag a branch switch until the next Stop, and Codex counts a wake-up it could not parse.
+        let fresh = s["picks"].as_u64().unwrap_or(0) == 0 || s["branch"].as_str() != task;
         let held = s["ledger"].as_array().map_or(0, Vec::len);
         let terms = search_terms(prompt, &turns, task.filter(|_| fresh));
         let mut best: Vec<_> = ix
@@ -207,8 +208,7 @@ fn earlier(turns: Vec<(turn::Turn, usize)>, ask: &str) -> Vec<turn::Turn> {
         .map(|(t, _)| t)
         .filter(|t| !turn::is_notification(&t.ask))
         .collect();
-    // Only an unanswered one: a repeated prompt that the transcript does not hold yet leaves the first, answered turn.
-    if turns.last().is_some_and(|t| t.ask == ask && !t.answered) {
+    if turns.last().is_some_and(|t| t.ask == ask) {
         turns.pop();
     }
     turns
@@ -244,12 +244,12 @@ fn named_text(prompt: &str, folder: &Path, scanner: &scan::Scanner, line: &mut V
     text
 }
 
-/// The shortlist's search terms: the prompt's, then the newest real turn's, or the branch's when the session has no
-/// turn on it yet. Codex in legacy mode gives no turns, so `branch` is None later in a session, and a wake-up turn
-/// holds no words of the task. Each part keeps its own cap: a long prompt never hides the branch, nor a branch ticket
+/// The shortlist's search terms: the prompt's, then the newest turn's, or the branch's when the session has no pick on
+/// it yet. Codex in legacy mode gives no turns, so `branch` is None later in a session, and a wake-up turn with no
+/// answer holds no words of the task. Each part keeps its own cap: a long prompt never hides the branch, nor a branch ticket
 /// a word of the prompt.
 fn search_terms(prompt: &str, turns: &[turn::Turn], branch: Option<&str>) -> Vec<String> {
-    let newest = match turns.iter().rev().find(|t| t.real) {
+    let newest = match turns.iter().rev().find(|t| t.real || !t.events.is_empty()) {
         Some(t) => extract::short_form(t),
         None => branch.map(branch_words).unwrap_or_default(),
     };
@@ -466,13 +466,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shortlist_searches_the_branch_until_a_real_turn() {
+    fn the_shortlist_searches_the_branch_until_a_turn_with_words() {
         let real = |ask: &str| turn::Turn { ask: ask.into(), real: true, answered: true, ..Default::default() };
         let wake = turn::Turn { ask: "wake".into(), ..Default::default() };
         let has = |t: &[String], w: &str| t.iter().any(|x| x.eq_ignore_ascii_case(w));
         let b = Some("someone/fix-zebra-lamps");
         assert!(has(&search_terms("add the retry", &[], b), "zebra"));
         assert!(has(&search_terms("add the retry", &[wake], b), "zebra"), "a wake-up turn holds no task words");
+        let checked = turn::Turn { events: vec![turn::Event::Text("TID-142 still fails".into())], ..Default::default() };
+        let t = search_terms("what now", &[checked], b);
+        assert!(has(&t, "TID-142") && !has(&t, "zebra"), "a wake-up turn's answer is the newest turn: {t:?}");
         let later = search_terms("add the retry", &[real("move the export")], b);
         assert!(has(&later, "export") && !has(&later, "zebra"));
         assert!(!has(&search_terms("add the retry", &[], None), "zebra"), "later in a session with no turns");
@@ -481,13 +484,6 @@ mod tests {
         assert!(has(&t, "zebra") && has(&t, "word39"), "neither part crowds out the other");
         let t = search_terms("x", &[], Some("abc-12-empty-rows"));
         assert!(has(&t, "ABC-12"), "a lowercase ticket is searched as a ticket: {t:?}");
-    }
-
-    #[test]
-    fn a_repeated_prompt_keeps_the_answered_turn() {
-        let t = |answered| (turn::Turn { ask: "run it".into(), real: true, answered, ..Default::default() }, 0);
-        assert_eq!(earlier(vec![t(true)], "run it").len(), 1);
-        assert_eq!(earlier(vec![t(false)], "run it").len(), 0);
     }
 
     #[test]
