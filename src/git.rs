@@ -56,9 +56,14 @@ impl Repo {
     /// The checked-out branch, or None on a detached HEAD.
     pub fn branch(&self) -> Option<String> {
         let head = fs::read_to_string(self.gitdir.join("HEAD")).ok()?;
-        head.trim()
-            .strip_prefix("ref: refs/heads/")
-            .map(str::to_string)
+        match head.trim().strip_prefix("ref: refs/heads/")? {
+            // A reftable repo keeps this stub in HEAD on a branch and on a detached HEAD alike: only Git can tell.
+            ".invalid" => self
+                .git(&["symbolic-ref", "--short", "-q", "HEAD"])
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty()),
+            name => Some(name.to_string()),
+        }
     }
 
     /// The main checkout, the directory that holds the common `.git`: Claude Code keys its memory on it (ticket 11).
@@ -332,6 +337,8 @@ mod tests {
         assert_eq!(repo.branch().as_deref(), Some("feat/one"));
         assert_eq!(repo.main_checkout().as_deref(), Some(main.as_path()));
         assert!(repo.has_branch("feat/one") && repo.has_branch("old") && !repo.has_branch("gone"));
+        fs::write(main.join(".git/worktrees/wt/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+        assert_eq!(repo.branch(), None, "a reftable stub is never sent as the branch .invalid");
 
         fs::write(main.join(".git/config"), "[core]\n").unwrap();
         let local = Repo::find(main.to_str().unwrap()).unwrap();
