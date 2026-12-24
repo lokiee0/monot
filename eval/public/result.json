@@ -1,7 +1,7 @@
 {
-  "version": "0.29.3 (source build)",
-  "date": "2026-12-23",
-  "platform": "Linux x86_64",
+  "version": "0.33.0 (source build)",
+  "date": "2026-12-24",
+  "platform": "Darwin arm64",
   "set": {
     "repos": 3,
     "sessions": 24,
@@ -16,8 +16,8 @@
     "jobs": 65,
     "model_calls": 65,
     "model": "claude-sonnet-5-5",
-    "tokens_in": 136739,
-    "tokens_out": 8343,
+    "tokens_in": 141084,
+    "tokens_out": 9095,
     "delivered": 41,
     "chose_none": 21,
     "dropped": {
@@ -25,7 +25,7 @@
     },
     "errors": {},
     "ran": true,
-    "seconds": 214
+    "seconds": 199
   },
   "gate_alone": {
     "precision": {
@@ -74,22 +74,22 @@
       "denominator": 3
     },
     "latency": {
-      "p50_ms": 13.0,
-      "p95_ms": 15.5,
+      "p50_ms": 21.9,
+      "p95_ms": 28.7,
       "prompts": 65
     },
     "binary_errors": 0
   },
   "default_install": {
     "precision": {
-      "numerator": 40,
+      "numerator": 41,
       "denominator": 49,
       "gate": {
         "numerator": 7,
         "denominator": 8
       },
       "pick": {
-        "numerator": 33,
+        "numerator": 34,
         "denominator": 41
       }
     },
@@ -110,7 +110,7 @@
       "pick": 0
     },
     "useful_not_delivered": {
-      "numerator": 16,
+      "numerator": 14,
       "denominator": 63
     },
     "deliveries": {
@@ -127,8 +127,8 @@
       "denominator": 3
     },
     "latency": {
-      "p50_ms": 13.8,
-      "p95_ms": 15.7,
+      "p50_ms": 19.2,
+      "p95_ms": 24.4,
       "prompts": 65
     },
     "binary_errors": 0

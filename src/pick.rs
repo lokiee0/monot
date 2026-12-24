@@ -242,9 +242,9 @@ fn named_text(prompt: &str, folder: &Path, scanner: &scan::Scanner, line: &mut V
     text
 }
 
-/// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the prompt (notes call 6),
-/// with the characters of named text sent. None when the list, the system prompt and the prompt alone pass `MAX_INPUT`
-/// characters. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of `NO_TURN`.
+/// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
+/// prompt (notes call 6), with the characters of named text sent. None when the list, the system prompt, the branch and
+/// the prompt alone pass `MAX_INPUT` characters. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of `NO_TURN`.
 fn message(
     memories: &[index::Candidate],
     turns: &[turn::Turn],
