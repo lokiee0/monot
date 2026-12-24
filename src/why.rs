@@ -129,7 +129,10 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
         );
     }
     for line in picks {
-        if line["session"] != prompt["session"] || line["prompt_id"] != prompt["prompt_id"] {
+        if line["session"] != prompt["session"]
+            || line["prompt_id"] != prompt["prompt_id"]
+            || line["prompt_id"].is_null()
+        {
             continue;
         }
         let grepped = strings(&line["memories"]).into_iter();

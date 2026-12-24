@@ -13,6 +13,8 @@ const STORES: [&str; 3] = [
     ".codex/sessions",
     ".codex/archived_sessions",
 ];
+/// Long options that do so in rg only.
+const RG_VALUED: [&str; 5] = ["color", "colors", "encoding", "ignore-file", "max-filesize"];
 const MAX_WORDS: usize = 8;
 const PROGRAMS: [&str; 6] = ["grep", "egrep", "fgrep", "zgrep", "zstdgrep", "rg"];
 /// Long options of grep and rg that take the next word as their value.
@@ -121,9 +123,13 @@ fn words(input: &Value, sid: &str) -> Vec<String> {
         .split(|c: char| c.is_whitespace() || "|;&()<>".contains(c))
         .any(past)
     {
-        let mut inside = false;
+        let (mut inside, mut listed) = (false, false);
         for command in rules::commands(text("command")) {
-            if command[0] == "cd" {
+            let first = program(&command[0]);
+            if command.iter().any(|w| past(w)) {
+                listed = ["ls", "find"].contains(&first);
+            }
+            if first == "cd" {
                 inside = command.get(1).is_some_and(|to| past(to));
             } else if let Some(search) = search(&command, sid) {
                 // The line names a past transcript, so a search of a pipe or a variable reads that.
@@ -132,7 +138,9 @@ fn words(input: &Value, sid: &str) -> Vec<String> {
                         || f.contains(['$', '{'])
                         || inside && !f.starts_with(['/', '~']) && !f.contains(sid)
                 };
-                if search.files.is_empty() || search.files.iter().any(reads) {
+                // A list of files piped into grep itself is a search of their names.
+                let names = listed && PROGRAMS.contains(&first);
+                if search.files.is_empty() && !names || search.files.iter().any(reads) {
                     let literal = search.literal;
                     found.extend(search.patterns.iter().flat_map(|p| plain(p, literal)));
                 }
@@ -154,6 +162,11 @@ fn only(glob: &str, sid: &str) -> bool {
     glob.contains(sid) && !glob.starts_with('!')
 }
 
+/// The name of a program that may come with its path.
+fn program(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
 /// What one grep or rg command looks for, and the files it names.
 struct Search {
     patterns: Vec<String>,
@@ -163,15 +176,15 @@ struct Search {
 
 /// None for a command that runs neither, leaves out the lines with its pattern, or reads only the session's own transcript.
 fn search(command: &[String], sid: &str) -> Option<Search> {
-    let program = |w: &String| w.rsplit('/').next().unwrap_or_default().to_string();
     let at = command
         .iter()
-        .position(|w| PROGRAMS.contains(&program(w).as_str()))?;
+        .position(|w| PROGRAMS.contains(&program(w)))?;
     if ["echo", "printf"].contains(&command[0].as_str()) {
         return None;
     }
     let name = program(&command[at]);
-    let valued = if name == "rg" { "ABCmgtTjMr" } else { "ABCm" };
+    let rg = name == "rg";
+    let valued = if rg { "ABCmgtTjMr" } else { "ABCm" };
     let (mut patterns, mut rest, mut given) = (vec![], vec![], false);
     let mut literal = name == "fgrep";
     let mut args = command[at + 1..].iter().cloned();
@@ -194,7 +207,7 @@ fn search(command: &[String], sid: &str) -> Option<Search> {
                     given = true;
                     value.or_else(|| args.next());
                 }
-                _ if VALUED.contains(&option) => {
+                _ if VALUED.contains(&option) || rg && RG_VALUED.contains(&option) => {
                     let value = value.or_else(|| args.next()).unwrap_or_default();
                     if ["glob", "iglob", "include"].contains(&option) && only(&value, sid) {
                         return None;

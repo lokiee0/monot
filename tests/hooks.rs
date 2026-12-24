@@ -4142,6 +4142,7 @@ fn a_grep_brings_nothing_when_it_reads_no_past_transcript_or_no_memory_holds_its
         ("N", "cd ~/.claude/projects/-Users-me-app && grep walrus.write N.jsonl".into()),
         ("O", "rg -g O.jsonl walrus.write ~/.claude/projects/-Users-me-app".into()),
         ("P", format!("grep 404 {PAST}")),
+        ("T", "ls ~/.claude/projects/ | grep walrus.write".into()),
     ] {
         assert_eq!(ran(&w, sid, &command), "", "{command}");
     }
@@ -4180,6 +4181,12 @@ fn a_grep_match_comes_once_for_the_same_words_and_again_after_a_compaction() {
 
     w.hook(&["handoff"], "S", json!({"source": "compact"}));
     assert!(ran(&w, "S", &grep).contains("/walrus-write:"), "the compaction removed it from the context");
+
+    w.hook(&["recall"], "W", json!({"prompt": "what does the kiwi importer do on empty rows"}));
+    let tool = json!({"tool_name": "Bash", "tool_input": {"command": grep}});
+    assert!(w.hook(&["deliver"], "W", tool).contains("/walrus-write:"));
+    let (out, _) = why(&w, &["1"]);
+    assert!(out.contains("session W") && !squeezed(&out).contains("grep walrus-write"), "no prompt id, no prompt to show it under: {out}");
 }
 
 #[test]
@@ -4201,6 +4208,9 @@ fn a_grep_match_comes_for_every_form_of_the_search() {
         format!("grep -e walrus.write -- {folder}/old.jsonl -verbose.jsonl"),
         format!("rg --max-count 2 walrus.write {folder} -g '!S12.jsonl'"),
         "rg walrus.write \"$CODEX_HOME/sessions\"".to_string(),
+        format!("ls -t {PAST} | head -3 | xargs grep walrus.write"),
+        format!("f=$(ls -t {PAST} | head -1); grep walrus.write \"$f\""),
+        format!("rg --color never --encoding utf-8 walrus.write {folder}"),
     ]
     .iter()
     .enumerate()
