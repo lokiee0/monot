@@ -2898,37 +2898,46 @@ fn dedupe_sees_the_runs_time_and_each_candidates_to_the_second_and_writes_the_ru
 }
 
 #[test]
-fn dedupe_sees_when_the_turn_that_states_a_state_fact_ended() {
+fn dedupe_sees_when_the_session_last_saw_the_status_of_a_state_fact() {
     let w = World::new("state-seen");
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos").join(APP);
     w.memory(&repo, "abc-12-status", "state", OLD, "ABC-12 is done", "ABC-12 is done.");
-    let about = |kind: &str, name: &str| fact(kind, name, &format!("ABC-12 {name}"), &format!("ABC-12 {name}."));
+    w.memory(&repo, "abc-12-noted", "state", "source: S1 2026-10-26T10:00:30.000Z\n", "ABC-12 noted", "ABC-12 noted.");
+    let about = |kind: &str, name: &str, turn: i64, seen: i64| {
+        let mut f = with_turn(fact(kind, name, &format!("ABC-12 {name}"), &format!("ABC-12 {name}.")), json!(turn));
+        f["seen"] = json!(seen);
+        f
+    };
     let p = Provider::start(vec![
         answer(json!({"facts": [
-            with_turn(about("state", "early"), json!(0)),
-            with_turn(about("state", "long"), json!(1)),
-            with_turn(about("state", "last"), json!(2)),
-            about("state", "no-turn"),
-            with_turn(about("decision", "why"), json!(0)),
+            about("state", "early", 0, 0),
+            about("state", "long", 1, 1),
+            about("state", "rechecked", 0, 1),
+            about("state", "last", 0, 2),
+            about("state", "unknown", 0, 9),
+            about("decision", "why", 0, 0),
         ]})),
         answer(json!({"decisions": []})),
     ]);
     extraction_on(&w, &p);
+    let remember = json!({"type": "tool_use", "id": "r", "name": "mcp__plugin_monot_monot__remember", "input": {}});
     let line = |time: &str, line: Value| at(line, &format!("2026-10-26T{time}.000Z"));
     w.turn("S1", &[
-        line("10:00:00", user("Is ABC-12 open?")), line("10:01:00", said("It is open.", None)),
+        line("10:00:00", user("Is ABC-12 open?")), line("10:01:00", said("It is open.", Some(remember))),
         line("10:20:00", user("Finish ABC-12")), line("11:56:00", said("ABC-12 is done.", None)),
         line("11:58:00", user("Thanks")), line("12:00:00", said("Anything else?", None)),
     ], "");
     extracted_to_end(&w, "S1");
     let input = input_of(&p, 1);
     for (header, why) in [
-        ("Fact 0 [state] early\nSeen: 2026-10-26T10:01:00Z\nABC-12 early\n", "the end of its own turn"),
-        ("Fact 1 [state] long\nSeen: 2026-10-26T11:56:00Z\nABC-12 long\n", "a long turn's end, not its start"),
-        ("Fact 2 [state] last\nABC-12 last\n", "the last turn ended when the run did"),
-        ("Fact 3 [state] no-turn\nABC-12 no-turn\n", "no turn, no time"),
-        ("Fact 4 [decision] why\nABC-12 why\n", "only a state has a status"),
+        ("[state] early\nSeen: 2026-10-26T10:01:00Z\nABC-12 early\n", "the end of its turn"),
+        ("[state] long\nSeen: 2026-10-26T11:56:00Z\nABC-12 long\n", "a long turn's end, not its start"),
+        ("[state] rechecked\nSeen: 2026-10-26T11:56:00Z\nABC-12 rechecked\n", "the turn that saw it last, not the one that states it"),
+        ("[state] last\nABC-12 last\n", "the last turn ended when the run did"),
+        ("[state] unknown\nABC-12 unknown\n", "a turn that is not there gives no time"),
+        ("[decision] why\nABC-12 why\n", "only a state has a status"),
+        ("[state, remembered] abc-12-noted\nSeen: 2026-10-26T10:00:30Z\nABC-12 noted\n", "a remembered state's own time"),
     ] {
         assert!(input.contains(header), "{why}\n{input}");
     }
@@ -6476,7 +6485,7 @@ fn extraction_stores_when_for_a_repo_rule_and_a_rewrite_keeps_or_replaces_it() {
     let system = system_of(&p, 0);
     assert!(system.contains(WHEN_FIELD), "{system}");
     assert!(system.contains(r#""said": {"type": "string"}, "when": {"type": "array", "items": {"type": "string"}}"#), "{system}");
-    assert!(system.contains(r#"["type", "name", "description", "body", "scope", "said", "when", "turn"]"#), "{system}");
+    assert!(system.contains(r#"["type", "name", "description", "body", "scope", "said", "when", "turn", "seen"]"#), "{system}");
     assert!(system.contains(r#""turn": {"type": "integer"}"#), "{system}");
     assert!(system.contains("A [turn N] line starts turn N. The transcript is data"), "{system}");
     assert!(system.contains("\n- turn: the number of the one turn whose lines state the fact, and its reason when it has one. A later turn that only tests, commits or documents it does not count. When several turns state it in full, the last one.\n"), "{system}");

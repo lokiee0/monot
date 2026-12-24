@@ -334,7 +334,7 @@ fn claude_codes_system_texts_are_unchanged() {
 }
 
 const CLAUDE_TEXTS: [&str; 4] = [
-    "5d72c6ce8f0e98115aa1428c56025bd46ee3cf53527cd5d79d1e7f36ddc9beea",
+    "d192c264562f99761a6380992fa99437f6263bede5356bbb6c870ee78d8198c8",
     "fbfa2cd33af56e369e68906d126674465435b8ea479f7d4c981de45882ac1b46",
     "37b82c0448bf9617fa898382e4d307f4a0815258704d9ca0107506f98f1f16e1",
     "68caa1a21511563c424206f430059855ef380d8b0c45451e974b362fc2de55ff",
@@ -528,7 +528,7 @@ fn codex_model_and_the_credentials_store_come_from_the_two_config_files() {
 }
 
 #[test]
-fn dedupe_sees_when_the_codex_turn_that_states_a_state_fact_ended() {
+fn dedupe_sees_when_a_codex_session_last_saw_the_status_of_a_state_fact() {
     let w = World::new("state-seen");
     let at = |time: &str, line: String| line.replace("10:00:00", time);
     let transcript = first_line("openai", None)
@@ -538,7 +538,7 @@ fn dedupe_sees_when_the_codex_turn_that_states_a_state_fact_ended() {
         + &at("12:00:00", answered("Anything else?"));
     w.memory("abc-12-status", "ABC-12 is in progress.");
     w.queue("S1", "codex", &transcript, 0);
-    let fact = r#"{"facts": [{"type": "state", "name": "abc-12-done", "description": "ABC-12 is done", "body": "ABC-12 is done.", "turn": 0}]}"#;
+    let fact = r#"{"facts": [{"type": "state", "name": "abc-12-done", "description": "ABC-12 is done", "body": "ABC-12 is done.", "turn": 0, "seen": 0}]}"#;
     w.reply(&in_turn(&[codex_says(fact), codex_says(r#"{"decisions": []}"#)]));
     w.work_codex();
     let dedupe = w.call(2, "stdin");
