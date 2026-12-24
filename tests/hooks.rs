@@ -2906,6 +2906,7 @@ fn dedupe_sees_when_the_session_last_saw_the_status_of_a_state_fact() {
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos").join(APP);
     w.memory(&repo, "abc-12-status", "state", OLD, "ABC-12 is done", "ABC-12 is done.");
+    w.memory(&repo, "abc-12-old", "state", OLD, "ABC-12 old", "ABC-12 old.");
     w.memory(&repo, "abc-12-noted", "state", "source: S1 2026-10-26T10:00:30.000Z\n", "ABC-12 noted", "ABC-12 noted.");
     let about = |kind: &str, name: &str, turn: i64, seen: i64| {
         let mut f = with_turn(fact(kind, name, &format!("ABC-12 {name}"), &format!("ABC-12 {name}.")), json!(turn));
@@ -2921,7 +2922,12 @@ fn dedupe_sees_when_the_session_last_saw_the_status_of_a_state_fact() {
             about("state", "unknown", 0, 9),
             about("decision", "why", 0, 0),
         ]})),
-        answer(json!({"decisions": []})),
+        answer(json!({"decisions": [
+            {"fact": 0, "action": "new", "address": "", "description": "", "body": ""},
+            {"fact": 1, "action": "replace", "address": format!("{APP}/abc-12-old"), "description": "ABC-12 long", "body": "ABC-12 long."},
+            {"fact": 3, "action": "new", "address": "", "description": "", "body": ""},
+            {"fact": 5, "action": "new", "address": "", "description": "", "body": ""},
+        ]})),
     ]);
     extraction_on(&w, &p);
     let remember = json!({"type": "tool_use", "id": "r", "name": "mcp__plugin_monot_monot__remember", "input": {}});
@@ -2943,6 +2949,15 @@ fn dedupe_sees_when_the_session_last_saw_the_status_of_a_state_fact() {
         ("[state, remembered] abc-12-noted\nSeen: 2026-10-26T10:00:30Z\nABC-12 noted\n", "a remembered state's own time"),
     ] {
         assert!(input.contains(header), "{why}\n{input}");
+    }
+    for (name, stamp, why) in [
+        ("early", "source: S1 2026-10-26T10:01:00.000Z\n", "a stored status keeps the time it was seen"),
+        ("abc-12-old", "updated: S1 2026-10-26T11:56:00.000Z\n", "a rewritten one too"),
+        ("last", "source: S1 2026-10-26T12:00:00.000Z\n", "the last turn's own end"),
+        ("why", "source: S1 2026-10-26T12:00:00.000Z\n", "any other fact has the end of the run"),
+    ] {
+        let text = fs::read_to_string(repo.join(format!("{name}.md"))).unwrap();
+        assert!(text.contains(stamp), "{why}\n{text}");
     }
 }
 

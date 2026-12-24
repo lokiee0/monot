@@ -583,8 +583,8 @@ struct Fact {
     when: Vec<String>,
     /// The `turn` line, empty when the fact names no usable turn.
     turn: String,
-    /// For a state fact, when the session last saw its status, as `record::iso` writes it; empty when unknown (issue 39).
-    seen: String,
+    /// For a state fact, when the session last saw its status, in ms; None when unknown (issue 39).
+    seen: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -689,7 +689,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
             let seen = turn_of("seen").filter(|_| f.kind == "state").and_then(|(_, end)| last_time(&data[..*end]));
             Some(Fact {
                 turn: turn_of("turn").map_or_else(String::new, |(t, _)| format!("{sid} {}", record::iso_ms(t.at as u128))),
-                seen: seen.map_or_else(String::new, |ms| record::iso((ms / 1000) as u64)),
+                seen,
                 ..f
             })
         })
@@ -832,7 +832,7 @@ fn store(run: Run) -> Result<Value, Fail> {
         .collect();
     let stamp = |f: Option<&Fact>| match f.and_then(|f| f.from.as_ref()) {
         Some((sid, ms)) => format!("{sid} {}", record::iso_ms(*ms as u128)),
-        None => format!("{sid} {}", record::iso_ms(ended)),
+        None => format!("{sid} {}", record::iso_ms(f.and_then(|f| f.seen).map_or(ended, |ms| ended.min(ms as u128)))),
     };
     // A state expires 14 days after this run, or after the session that an imported one comes from.
     let since = |f: Option<&Fact>| f.and_then(|f| f.from.as_ref()).map_or(secs, |(_, ms)| (ms / 1000) as u64);
@@ -1131,7 +1131,7 @@ fn remembered(
         let live = c.expires.is_empty() || c.expires.as_str() > today;
         if let Some(at) = at && live && c.address.starts_with(own) {
             out.push(Fact {
-                seen: if c.kind == "state" { record::iso((at / 1000) as u64) } else { String::new() },
+                seen: (c.kind == "state").then_some(at),
                 kind: c.kind,
                 name: c.name,
                 description: c.description,
@@ -1404,10 +1404,8 @@ fn merge_input(
                 (None, false) => "",
             };
             let time = f.from.as_ref().map_or(String::new(), |(_, ms)| format!(" {}", record::iso((ms / 1000) as u64)));
-            let seen = match !f.seen.is_empty() && f.seen.as_str() < ended {
-                true => format!("\nSeen: {}", f.seen),
-                false => String::new(),
-            };
+            let seen = f.seen.map(|ms| record::iso((ms / 1000) as u64)).filter(|at| at.as_str() < ended);
+            let seen = seen.map_or(String::new(), |at| format!("\nSeen: {at}"));
             format!(
                 "Fact {i} [{}{mark}] {}{time}{seen}\n{}\n{}\nLooks like: {}",
                 f.kind,
@@ -1694,7 +1692,7 @@ fn fact_of(v: &Value) -> Result<Fact, &'static str> {
         remembered: None,
         from: None,
         turn: String::new(),
-        seen: String::new(),
+        seen: None,
         rank: Rank::Brief,
         // An entry that does not parse is dropped, not the fact.
         when: o.get("when").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter_map(crate::rules::entry).collect(),
