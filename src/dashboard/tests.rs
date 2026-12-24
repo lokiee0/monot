@@ -1538,6 +1538,10 @@ fn every_other_feed_detail_reads_as_decided() {
             "pick    dropped a: already in context",
         ),
         (
+            json!({"event": "grep_match", "memories": [a, app("b")], "chars": 240}),
+            "grep    delivered a, b · 240 chars",
+        ),
+        (
             json!({"event": "extract", "strike": "invalid json", "strikes": 1, "failed": false}),
             "extract strike 1 of 3: invalid json",
         ),

@@ -749,6 +749,32 @@ fn codex_gets_a_left_out_rule_from_a_shell_command_and_from_a_patch() {
 }
 
 #[test]
+fn codex_gets_a_grep_match_from_a_search_of_past_sessions() {
+    let w = World::new("grep-match");
+    let repo = w.home.join(".monot/repos").join(APP);
+    fs::create_dir_all(&repo).unwrap();
+    let memory = |name: &str, text: &str| {
+        let head = format!("---\nname: {name}\ndescription: {text}\nmetadata:\n  type: decision\nsource: s 2026-01-02T00:00:00.000Z\n---\n\n{text}\n");
+        fs::write(repo.join(format!("{name}.md")), head).unwrap();
+    };
+    for i in 0..40 {
+        memory(&format!("filler-{i}"), &format!("Module {i} keeps its own queue and cache."));
+    }
+    memory("walrus-write", "The walrus.write permission stays off for every role.");
+    let s = w.session(C, true);
+    let call = |tool: &str, command: &str| {
+        let extra = json!({"hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": tool, "tool_input": {"command": command}});
+        w.run(&["deliver", "--codex"], &s.input(&w, extra))
+    };
+    let own = format!("rg walrus.write ~/.codex/sessions/2026/01/05/rollout-2026-01-05T10-00-00-{C}.jsonl");
+    assert_eq!(call("Bash", &own), "", "the session's own transcript");
+    let patch = "*** Begin Patch\n*** Update File: find.sh\n@@\n rg walrus.write ~/.codex/sessions\n+exit 0\n*** End Patch";
+    assert_eq!(call("apply_patch", patch), "", "a patch runs no search");
+    let out = call("Bash", &format!("rg walrus.write {}", w.home.with_file_name("codex").join("sessions").display()));
+    assert!(out.contains(&format!("{APP}/walrus-write: ")) && out.contains("mcp__monot__recall"), "{out}");
+}
+
+#[test]
 fn a_home_without_claude_runs_every_hook_and_creates_nothing_there() {
     let w = World::new("solo");
     install(&w, false, true);

@@ -54,7 +54,7 @@ pub fn cli(n: &str) -> Result<String, String> {
     let picks: Vec<&Value> = lines
         .iter()
         .filter(|l| {
-            ["pick", "pick_drop", "deliver"]
+            ["pick", "pick_drop", "deliver", "grep_match"]
                 .iter()
                 .any(|e| l["event"] == *e)
         })
@@ -129,9 +129,14 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
         );
     }
     for line in picks {
-        if line["session"] != prompt["session"] || line["prompt_id"] != prompt["prompt_id"] {
+        if line["session"] != prompt["session"]
+            || line["prompt_id"] != prompt["prompt_id"]
+            || line["prompt_id"].is_null()
+        {
             continue;
         }
+        let grepped = strings(&line["memories"]).into_iter();
+        rows.extend(grepped.map(|a| ("grep", a, "delivered with a grep of past sessions".into())));
         let text = match (
             line["event"].as_str(),
             line["reason"].as_str(),

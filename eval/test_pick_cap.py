@@ -39,10 +39,12 @@ class Ledger(unittest.TestCase):
                   dict(event="recall", at=4, session="s1", injected=["repo/a", "repo/b"]),
                   dict(event="hot", at=5, session="s1", memory="repo/a"),
                   dict(event="deliver", at=6, session="s2", memory="repo/other"),
+                  dict(event="grep_match", at=7, session="s1", memories=["repo/grep"]),
+                  dict(event="grep_match", at=7, session="s1", memories=[]),
                   dict(event="deliver", at=9, session="s1", memory="repo/later"),
                   dict(event="recall", at=10, session="s1", injected=["repo/same-prompt"]),
                   dict(event="recall", at=9000, session="s1", injected=["repo/next-prompt"])]
-        self.assertEqual(pick_cap.ledger_at(events, "s1", 8), ["repo/record", "repo/a", "repo/b", "repo/same-prompt"])
+        self.assertEqual(pick_cap.ledger_at(events, "s1", 8), ["repo/record", "repo/a", "repo/b", "repo/grep", "repo/same-prompt"])
 
 
 class Draw(unittest.TestCase):

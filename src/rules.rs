@@ -120,7 +120,7 @@ fn assignment(word: &str) -> bool {
 
 /// Each command of a shell line as its words: cut at `&&`, `||`, `;`, `|`, `&`, brackets and new lines, without quotes,
 /// redirect signs, leading `NAME=value` words and here-document bodies.
-fn commands(line: &str) -> Vec<Vec<String>> {
+pub(crate) fn commands(line: &str) -> Vec<Vec<String>> {
     let mut all: Vec<Vec<String>> = vec![];
     let (mut words, mut word) = (vec![], String::new());
     let (mut quote, mut wants_end, mut ends, mut before) = (None, false, Vec::<String>::new(), ' ');
@@ -130,7 +130,10 @@ fn commands(line: &str) -> Vec<Vec<String>> {
         if let Some(q) = quote {
             match c {
                 _ if c == q => quote = None,
-                '\\' if q == '"' => word.extend(chars.next()),
+                '\\' if q == '"' => {
+                    word.extend(chars.peek().filter(|n| !matches!(n, '$' | '`' | '"' | '\\' | '\n')).map(|_| '\\'));
+                    word.extend(chars.next());
+                }
                 _ => word.push(c),
             }
             continue;
@@ -426,6 +429,7 @@ mod tests {
         assert_eq!(cut("cd web && A=1 B='x y' npm test || echo no; ls|wc -l &\nmake"), ["cd web", "npm test", "echo no", "ls", "wc -l", "make"]);
         assert_eq!(cut("cat >web/a.js <<-'EOF' 2>&1\ncargo fmt\n\tEOF\necho \"a; b\" (c)"), ["cat web/a.js 2 1", "echo a; b", "(", "c", ")"]);
         assert_eq!(cut("grep x <<< web/a.js"), ["grep x web/a.js"]);
+        assert_eq!(cut(r#"grep "a\.b \"c\" \$d""#), [r#"grep a\.b "c" $d"#], "in double quotes a backslash stays before a plain character");
     }
 
     #[test]

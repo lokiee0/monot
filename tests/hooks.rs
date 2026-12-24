@@ -4088,6 +4088,158 @@ fn why_shows_a_delivered_pick_under_its_own_prompt() {
     assert!(blocks[1].contains("pick walrus-header delivered"), "{out}");
 }
 
+const PAST: &str = "~/.claude/projects/-Users-me-app/*.jsonl";
+
+/// What the tool hook adds after the assistant ran `command`.
+fn ran(w: &World, sid: &str, command: &str) -> String {
+    w.hook(&["deliver"], sid, json!({"prompt_id": "p1", "tool_name": "Bash", "tool_input": {"command": command}}))
+}
+
+fn walrus_world(name: &str) -> World {
+    let w = World::new(name);
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let source = "source: E 2026-01-02T03:04:05Z\n";
+    w.fillers(&repo);
+    w.memory(&repo, "walrus-write", "decision", source, "The walrus.write permission stays off", "The walrus.write permission stays off for every role.");
+    w.memory(&repo, "walrus-write-tests", "pointer", source, "Tests of walrus.write", "The walrus.write tests need a role with no other permission.");
+    w
+}
+
+#[test]
+fn a_grep_of_past_transcripts_brings_the_memories_that_hold_its_words() {
+    let w = walrus_world("grep-match");
+
+    let out = ran(&w, "S", &format!("grep -l \"walrus.write\" {PAST} | head"));
+    assert_eq!(
+        serde_json::from_str::<Value>(out.trim()).unwrap(),
+        json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
+            "Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: \
+             mcp__plugin_monot_monot__recall with `query` set to the address.\n- decision 2026-01-02 \
+             github.com/someone/app/walrus-write: The walrus.write permission stays off for every role.\n- pointer 2026-01-02 \
+             github.com/someone/app/walrus-write-tests: The walrus.write tests need a role with no other permission."}})
+    );
+    let both = json!(["github.com/someone/app/walrus-write", "github.com/someone/app/walrus-write-tests"]);
+    assert_eq!(session_of(&w, "S")["ledger"], both);
+    let lines = log_of(&w, "grep_match");
+    assert_eq!(lines.len(), 1);
+    assert_eq!((&lines[0]["session"], &lines[0]["prompt_id"], &lines[0]["memories"]), (&json!("S"), &json!("p1"), &both));
+    assert!(lines[0]["ms"].is_u64() && lines[0]["chars"].as_u64() > Some(200), "{}", lines[0]);
+    assert!(!lines[0].to_string().contains("walrus.write"), "the log holds no searched word: {}", lines[0]);
+}
+
+#[test]
+fn a_grep_brings_nothing_when_it_reads_no_past_transcript_or_no_memory_holds_its_words() {
+    let w = walrus_world("grep-none");
+    fs::write(w.home.join(".monot/extract.toml"), "demote = true\n").unwrap();
+    for (sid, command) in [
+        ("A", "grep -rn walrus.write src".to_string()),
+        ("B", "grep walrus.write ~/.claude/projects/-Users-me-app/B.jsonl".into()),
+        ("C", "grep -r walrus.write ~/.claude/projects/-Users-me-app/memory/".into()),
+        ("D", format!("cat {PAST} | grep -v walrus.write")),
+        ("E", format!("python3 - <<'EOF'\nfor p in glob('{PAST}'): find(p, 'walrus.write')\nEOF")),
+        ("F", format!("ls {PAST}")),
+        ("J", format!("ls {PAST}; rg walrus.write src")),
+        ("K", format!("echo grep walrus.write {PAST}")),
+        ("L", format!("ls {PAST} | xargs pgrep walrus.write")),
+        ("M", format!("rg --invert-match walrus.write {PAST}")),
+        ("N", "cd ~/.claude/projects/-Users-me-app && grep walrus.write N.jsonl".into()),
+        ("O", "rg -g O.jsonl walrus.write ~/.claude/projects/-Users-me-app".into()),
+        ("P", format!("grep 404 {PAST}")),
+        ("T", "ls ~/.claude/projects/ | grep walrus.write".into()),
+        ("X", format!("ls {PAST} | grep -E 'walrus.write$'")),
+    ] {
+        assert_eq!(ran(&w, sid, &command), "", "{command}");
+    }
+    let subagent = json!({"agent_id": "a1", "tool_name": "Bash", "tool_input": {"command": format!("grep walrus.write {PAST}")}});
+    assert_eq!(w.hook(&["deliver"], "G", subagent), "");
+    let own = json!({"pattern": "walrus.write", "path": "~/.claude/projects/-Users-me-app", "glob": "Q.jsonl"});
+    assert_eq!(w.hook(&["deliver"], "Q", json!({"tool_name": "Grep", "tool_input": own})), "");
+    assert!(log_of(&w, "grep_match").is_empty(), "no search ran");
+
+    let apart = format!("grep -E 'walrus role stays off|penguin' {PAST}");
+    assert_eq!(ran(&w, "H", &apart), "", "the memory has the words, but not as one text");
+    let line = &log_of(&w, "grep_match")[0];
+    assert!(line["memories"] == json!([]) && line["words"] == 2 && line["ms"].is_u64(), "{line}");
+    assert!(line["candidates"][0]["score"].as_f64() >= Some(1.5), "the score alone would pass: {line}");
+    assert!(line["dropped"]["demoted"].is_null(), "no memory was demoted: {line}");
+    assert!(ran(&w, "I", &format!("grep -E 'walrus.write|penguin' {PAST}")).contains("/walrus-write:"), "1 of 2 is half");
+    assert_eq!(ran(&w, "R", &format!("rg -F 'penguin|walrus.write' {PAST}")), "", "one text, not two words");
+}
+
+#[test]
+fn a_grep_match_comes_once_for_the_same_words_and_again_after_a_compaction() {
+    let w = walrus_world("grep-once");
+    let grep = format!("rg -o \"walrus\\.write\" {PAST}");
+    assert!(ran(&w, "S", &grep).contains("/walrus-write:"));
+    assert_eq!(ran(&w, "S", &format!("{grep} | sort | uniq -c")), "", "the same words bring nothing more");
+    assert_eq!(log_of(&w, "grep_match").len(), 1);
+    for order in ["penguin|walrus.write", "walrus.write|penguin"] {
+        assert_eq!(ran(&w, "S", &format!("rg '{order}' {PAST}")), "");
+    }
+    assert_eq!(log_of(&w, "grep_match").len(), 2, "the same words in another order are the same search");
+    let prompt = json!({"prompt_id": "p1", "prompt": "which roles hold the walrus.write permission today"});
+    let ctx = w.hook(&["recall"], "S", prompt);
+    assert!(!ctx.contains("/walrus-write:"), "the session has it already: {ctx}");
+    let (out, _) = why(&w, &[]);
+    assert!(squeezed(&out).contains("grep walrus-write delivered with a grep of past sessions"), "{out}");
+
+    w.hook(&["handoff"], "S", json!({"source": "compact"}));
+    assert!(ran(&w, "S", &grep).contains("/walrus-write:"), "the compaction removed it from the context");
+
+    w.hook(&["recall"], "W", json!({"prompt": "what does the kiwi importer do on empty rows"}));
+    let tool = json!({"tool_name": "Bash", "tool_input": {"command": grep}});
+    assert!(w.hook(&["deliver"], "W", tool).contains("/walrus-write:"));
+    let (out, _) = why(&w, &["1"]);
+    assert!(out.contains("session W") && !squeezed(&out).contains("grep walrus-write"), "no prompt id, no prompt to show it under: {out}");
+}
+
+#[test]
+fn a_grep_match_comes_for_every_form_of_the_search() {
+    let w = walrus_world("grep-forms");
+    let folder = "~/.claude/projects/-Users-me-app";
+    for (i, command) in [
+        format!("cd {folder} && grep -m 3 -oE \"\\bwalrus\\.write\\b.{{0,80}}\" *.jsonl"),
+        format!("find {folder} -name '*.jsonl' | xargs grep -le 'walrus.write'"),
+        format!("rg -g '*.jsonl' -A 2 walrus.write {folder}"),
+        format!("for f in {PAST}; do grep -c -- walrus.write $f; done"),
+        "/usr/bin/grep -r walrus.write ~/.codex/sessions/2026".to_string(),
+        format!("grep '\"type\":\"user\"' {PAST} | grep -i 'walrus.write'"),
+        format!("cat {PAST} | grep walrus.write 2>/dev/null"),
+        format!("find {folder} -name '*.jsonl' -exec grep -l walrus.write {{}} +"),
+        format!("d={folder}; grep -rm1 walrus.write \"$d\""),
+        format!("rg --regexp=walrus.write {folder}"),
+        format!("rg -ewalrus.write {folder}"),
+        format!("grep -e walrus.write -- {folder}/old.jsonl -verbose.jsonl"),
+        format!("rg --max-count 2 walrus.write {folder} -g '!S12.jsonl'"),
+        "rg walrus.write \"$CODEX_HOME/sessions\"".to_string(),
+        format!("ls -t {PAST} | head -3 | xargs grep walrus.write"),
+        format!("f=$(ls -t {PAST} | head -1); grep walrus.write \"$f\""),
+        format!("rg --color never --encoding utf-8 walrus.write {folder}"),
+        format!("ls -t {PAST} | head -1 | xargs cat | grep walrus.write"),
+        format!("f=$(ls -t {PAST} | head -1); cat \"$f\" | grep walrus.write"),
+        format!("grep -E '\\bwalrus[._]?\\s+role\\[?\\w{{2,}}\\s*every' {PAST}"),
+        format!("rg '(?:walrus.write|penguin)' {folder}"),
+        format!("grep -E 'walrus.write{{1}}|walrus.write +perm?' {PAST}"),
+        format!("grep 'walrus.write.\\{{0,9\\}}permission\\b' {PAST}"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(ran(&w, &format!("S{i}"), command).contains("/walrus-write:"), "{command}");
+    }
+    let tool = json!({"tool_name": "Grep", "tool_input": {"pattern": "walrus.write", "path": "/Users/me/.claude/projects", "glob": "*.jsonl"}});
+    assert!(w.hook(&["deliver"], "T", tool).contains("/walrus-write:"));
+
+    let mut failed = json!({"hook_event_name": "PostToolUseFailure", "tool_name": "Bash"});
+    failed["tool_input"] = json!({"command": format!("grep walrus.write {PAST}")});
+    let mut stopped = failed.clone();
+    stopped["is_interrupt"] = json!(true);
+    assert_eq!(w.hook(&["deliver"], "V", stopped), "", "a stopped search leaves the memories for the next one");
+    let out = w.hook(&["deliver"], "V", failed);
+    assert!(out.contains("PostToolUseFailure") && out.contains("/walrus-write:"), "a grep without a hit fails: {out}");
+}
+
 #[test]
 fn the_stop_hook_drops_what_the_turn_left_and_session_end_deletes_the_folder() {
     let w = World::new("deliver-stop");
