@@ -1378,10 +1378,13 @@ fn write_record(
         }
         out
     };
-    let mut found = turn.mine(
-        &repo.folder.to_string_lossy(),
-        &user_home().to_string_lossy(),
-    );
+    let home_dir = user_home();
+    let mut found = turn.mine(&repo.folder.to_string_lossy(), &home_dir.to_string_lossy(), |p| {
+        turn::resolve(p, &repo.folder, &home_dir).exists()
+    });
+    // A missing hash stays when a `gh pr` command printed it: a merge commit the local repo has not fetched yet.
+    let in_repo = repo.commits(found.commits.clone());
+    found.commits.retain(|c| in_repo.contains(c) || turn.gh_printed(c));
     if turn.real {
         for t in turn::named_tickets(&turn.ask, || known(&repo.identity)) {
             if !found.aliases.contains(&t) {
