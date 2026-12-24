@@ -218,6 +218,10 @@ _Avoid_: digest, push (only when contrasting with pull)
 The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
 _Avoid_: prefetch, rerank, suggestion (that is a numbered line of `monot suggestions`)
 
+**Grep match**:
+A memory that Monot adds when Claude searches past transcripts with `grep`, `rg` or the `Grep` tool. It passes the gate for the searched words, and it holds at least half of them exactly as searched. At most 3 come for one search. It comes with the result of that tool call, with no model call, and never inside a subagent. The same words bring nothing a second time until the context is cleared.
+_Avoid_: pick (a model chooses that), search result, hint
+
 **History**:
 The turns of past sessions that Claude searches and reads with the `history` tool, as far back as the coding agent keeps their transcripts. It covers the sessions of both coding agents when Monot is installed in both, and otherwise only those of the one it is installed in. A turn is shown as its prompt, the assistant's text and one line per tool call, after the secret scan. Monot keeps no transcript of its own.
 _Avoid_: transcript search, session log, archive

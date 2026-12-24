@@ -118,6 +118,8 @@ def ledger_at(events, sid, at_ms):
             ledger += e.get("injected") or []
         elif kind in ("pushed", "deliver", "hot") and (e.get("address") or e.get("memory")):
             ledger.append(e.get("address") or e.get("memory"))
+        elif kind == "grep_match":
+            ledger += e["memories"]
     return list(dict.fromkeys(ledger))
 
 

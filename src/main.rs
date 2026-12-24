@@ -4,6 +4,7 @@ mod dashboard;
 mod doctor;
 mod extract;
 mod git;
+mod grep;
 mod history;
 mod index;
 mod mcp;
@@ -563,6 +564,7 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
         "compact" => {
             s["ledger"] = json!([]);
             s["picks"] = json!(0);
+            s["grepped"] = json!([]);
             log(json!({"event": "ledger_cleared", "session": sid}));
         }
         "resume" => {}
@@ -843,7 +845,7 @@ fn recall(started: u128) -> Result<()> {
         Err(reason) => log(
             json!({"event": "skipped", "session": sid, "reason": reason, "prompt_hash": fnv(prompt)}),
         ),
-        Ok(query) => match level2(query, repo.as_ref(), &sid, &s, extract::demote_on(&toml)) {
+        Ok(query) => match level2(query, repo.as_ref(), &sid, &s, extract::demote_on(&toml), None) {
             Ok((lines, detail)) => {
                 if !lines.is_empty() {
                     let block: Vec<&str> = lines.iter().map(|(_, l)| l.as_str()).collect();
@@ -900,12 +902,14 @@ fn recall(started: u128) -> Result<()> {
 /// Ticket 15's last steps: drop what must not be injected (ticket 09), keep at most 3 lines that pass the gate and are not echoes (issue 19).
 /// The lines are chosen first; then each, best first, takes its whole memory if that fits in the room they leave in the 400-token budget.
 /// With `demote`, the gate passes a never-used memory only through the identifier rule.
+/// With `only`, just the memories that it accepts are left.
 fn level2(
     query: &str,
     repo: Option<&git::Repo>,
     sid: &str,
     s: &Value,
     demote: bool,
+    only: Option<&dyn Fn(&index::Candidate) -> bool>,
 ) -> Result<(Vec<(String, String)>, Value)> {
     let terms = index::terms(query);
     let (ix, scopes) = index::open_for(&home(), &user_home(), repo)?;
@@ -926,9 +930,12 @@ fn level2(
     }
     kept.truncate(5);
     let (size, scores) = ix.scores(&terms, &kept)?;
-    let (echoes, passing): (Vec<_>, Vec<_>) = index::gate(&kept, &scores, size, query, demote)
+    let (echoes, mut passing): (Vec<_>, Vec<_>) = index::gate(&kept, &scores, size, query, demote)
         .into_iter()
         .partition(|(c, _)| index::echo(c, query));
+    if let Some(only) = only {
+        passing.retain(|(c, _)| only(c));
+    }
     if !echoes.is_empty() {
         gone.insert("echo", echoes.iter().map(|(c, _)| c.address.clone()).collect());
     }

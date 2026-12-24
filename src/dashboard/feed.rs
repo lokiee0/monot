@@ -138,7 +138,7 @@ impl Item<'_> {
         let color = match self.kind {
             "memory" => LIME,
             "extract" | "update" => GREEN,
-            "tool" | "pick" => CYAN,
+            "tool" | "pick" | "grep" => CYAN,
             "hot" => VIOLET,
             "secret" => PEACH,
             "error" => RED,
@@ -285,6 +285,11 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
                 }
             }
         }
+        "grep_match" if v["memories"][0].is_string() => Item {
+            addresses: v["memories"].as_array()?.iter().filter_map(Value::as_str).collect(),
+            tail: format!(" · {}", counted(n("chars") as usize, "char", "chars")),
+            ..line("grep", "delivered ".into(), Tone::Plain)
+        },
         "deliver" => about(
             "pick",
             "delivered ",

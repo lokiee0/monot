@@ -294,15 +294,16 @@ fn message(
     Some((frame(&files, &turns), sent))
 }
 
-/// `monot deliver`, the tool hook: the rules that the call brings and the turn's pick, in one answer. A pick waits for a
-/// call that succeeds.
+/// `monot deliver`, the tool hook: the rules that the call brings, the turn's pick and the memories for a grep of past
+/// transcripts, in one answer. A pick waits for a call that succeeds.
 pub fn deliver(started: u128) -> crate::Result<()> {
     let input = crate::read_input()?;
     let sid = crate::session_id(&input)?;
     let event = input["hook_event_name"].as_str().unwrap_or("PostToolUse");
     let rules = crate::rules::due(&input, &sid);
     let pick = if event == "PostToolUseFailure" { Ok(None) } else { take_pick(&input, &sid) };
-    let given = [rules.as_ref(), pick.as_ref().ok().and_then(Option::as_ref)];
+    let grep = crate::grep::due(&input, &sid, started);
+    let given = [rules.as_ref(), pick.as_ref().ok().and_then(Option::as_ref), grep.as_ref().ok().and_then(Option::as_ref)];
     let texts: Vec<&str> = given.iter().flatten().map(|(text, _)| text.as_str()).collect();
     if !texts.is_empty() {
         println!("{}", json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": texts.join("\n")}}));
@@ -312,7 +313,7 @@ pub fn deliver(started: u128) -> crate::Result<()> {
         line["ms"] = json!(crate::now_ms() - started);
         crate::log(line);
     }
-    pick.map(drop)
+    pick.and(grep).map(drop)
 }
 
 /// The rename to `.taken` lets one of parallel tool calls take the pick (spec 3.7).
