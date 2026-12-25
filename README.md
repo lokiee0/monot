@@ -14,7 +14,7 @@ Unlike resume, which continues an old conversation, Monot gives a fresh session 
 
 **Try it:** Install the binary and your agent's plugin, work on a feature branch, then start a fresh session on that branch. Prebuilt binaries support macOS Apple silicon and Linux; Windows via WSL.
 
-**[See a handoff example](#what-your-assistant-sees) · [Quick start](#install) · [Documentation](https://monot.dev/docs/)**
+**[42-second video and transcript](https://monot.dev/) · [Interactive demo](https://monot.dev/#demo) · [See a handoff example](#what-your-assistant-sees) · [Quick start](#install) · [Documentation](https://monot.dev/docs/)**
 
 [![rajnandan1/monot MCP server](https://glama.ai/mcp/servers/rajnandan1/monot/badges/score.svg)](https://glama.ai/mcp/servers/rajnandan1/monot)
 
