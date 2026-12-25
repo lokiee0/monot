@@ -12,7 +12,7 @@ Unlike resume, which continues an old conversation, Monot gives a fresh session 
 
 **Example (made up):** A fresh session on abc-12-empty-rows sees ticket ABC-12, PR #48 and the cargo test export command from an earlier handoff.
 
-**Try it:** Install the binary and your agent's plugin, work on a feature branch, then start a fresh session on that branch. Prebuilt binaries support macOS Apple silicon and Linux; Windows via WSL.
+**Try it:** Install the binary and your agent's plugin, work on a feature branch, then start a fresh session on that branch. Prebuilt binaries support macOS Apple silicon and Linux; Windows via WSL. For Codex, approve the plugin's hooks as described below before working. Finish a turn on the branch; in the fresh session's first prompt, mention a ticket, PR, path or commit from that work (for example, pick up ABC-12).
 
 **[42-second video and transcript](https://monot.dev/) · [Interactive demo](https://monot.dev/#demo) · [See a handoff example](#what-your-assistant-sees) · [Quick start](#install) · [Documentation](https://monot.dev/docs/)**
 
