@@ -6,6 +6,16 @@
 
 **New session. Same train of thought.**
 
+Monot carries the goal, ticket, PR, commands and lessons from a Git branch into a fresh Claude Code or Codex session — without retyping them.
+
+Unlike resume, which continues an old conversation, Monot gives a fresh session branch-specific context.
+
+**Example (made up):** A fresh session on abc-12-empty-rows sees ticket ABC-12, PR #48 and the cargo test export command from an earlier handoff.
+
+**Try it:** Install the binary and your agent's plugin, work on a feature branch, then start a fresh session on that branch. Prebuilt binaries support macOS Apple silicon and Linux; Windows via WSL.
+
+**[See a handoff example](#what-your-assistant-sees) · [Quick start](#install) · [Documentation](https://monot.dev/docs/)**
+
 [![rajnandan1/monot MCP server](https://glama.ai/mcp/servers/rajnandan1/monot/badges/score.svg)](https://glama.ai/mcp/servers/rajnandan1/monot)
 
 About the name: from Assamese *mon* (মন, mind) + locative *-ot* — *monot* (মনত) means "in mind", the root of everyday phrases for remembering (*monot rakha*).
