@@ -280,9 +280,11 @@ fn codex_plugin(asked: &Asked) -> Vec<(&'static str, Check)> {
             return vec![("plugin", installed), ("hooks", skip(why.as_str()))];
         }
     };
+    // The name before the slash can contain spaces, as in "Codex Desktop/0.180.0".
     let version = init["userAgent"]
         .as_str()
-        .and_then(|a| a.split(['/', ' ']).nth(1));
+        .and_then(|agent| agent.split_once('/'))
+        .and_then(|(_, rest)| rest.split_whitespace().next());
     let shown = version.unwrap_or("of an unknown version");
     if version.is_some_and(codex::too_old) {
         return vec![(

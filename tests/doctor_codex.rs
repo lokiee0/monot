@@ -337,6 +337,26 @@ fn the_oldest_codex_is_new_enough() {
 }
 
 #[test]
+fn codex_desktop_reports_its_version_and_checks_hooks() {
+    let _guard = lock();
+    let w = World::codex("desktop");
+    w.answer(
+        0,
+        json!({"userAgent": "Codex Desktop/0.180.0-alpha.5.1 (Mac OS 27.0; arm64)"}),
+    );
+    let (lines, code) = w.run();
+    assert_eq!(
+        line(&lines, "plugin"),
+        "ok   plugin   monot@monot is installed and enabled in Codex 0.180.0-alpha.5.1"
+    );
+    assert_eq!(
+        line(&lines, "hooks"),
+        "ok   hooks    all 6 hooks are approved in Codex"
+    );
+    assert_eq!(code, 0, "{lines:?}");
+}
+
+#[test]
 fn the_login_line_follows_the_account_the_provider_and_the_settings() {
     let _guard = lock();
     let w = World::codex("login");
