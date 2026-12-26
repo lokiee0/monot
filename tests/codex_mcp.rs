@@ -999,6 +999,26 @@ fn codex_recall_matches_a_ticket_in_the_file_name_only() {
 }
 
 #[test]
+fn codex_recall_matches_a_ticket_next_to_an_underscore_in_the_file_name() {
+    for (name, memory) in [("project_abc-123_retry_cap", "weak-underscore-a"), ("abc-123_retry_cap", "weak-underscore-b")] {
+        let w = World::new(memory);
+        let mut m = Mcp::codex(&w);
+        m.tool("remember", remember("retry-cap"));
+        let dir = w.monot().join("repos").join(APP);
+        fs::rename(dir.join("retry-cap.md"), dir.join(format!("{name}.md"))).unwrap();
+        for (query, weak) in [
+            ("ABC-123 heron upload timeout decision", false),
+            ("ABC-999 heron upload timeout decision", true),
+            ("ABC-12 heron upload timeout decision", true),
+        ] {
+            let text = m.tool("recall", json!({"query": query}));
+            assert!(text.contains(&format!("/{name}:")), "{text}");
+            assert_eq!(text.starts_with("Weak match:"), weak, "{name} {query}: {text}");
+        }
+    }
+}
+
+#[test]
 fn codex_recall_matches_a_two_digit_pr_only_when_both_name_it() {
     let w = World::new("weak-pr");
     let mut m = Mcp::codex(&w);

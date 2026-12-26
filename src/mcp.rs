@@ -540,7 +540,7 @@ impl Server {
             let text = format!("{stem} {} {} {}", c.name, c.description, c.body);
             index::holds(c, terms)
                 || index::shares_identifier(query, &text)
-                || turn::tickets(query).iter().any(|id| turn::tickets(&stem.to_ascii_uppercase()).contains(id))
+                || turn::tickets(query).iter().any(|id| turn::tickets(&stem.to_ascii_uppercase().replace('_', " ")).contains(id))
                 || turn::prs_in(query).iter().any(|(_, n)| {
                     n.len() == 2 && turn::prs_in(&text).iter().any(|(_, other)| other == n)
                 })
