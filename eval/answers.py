@@ -74,7 +74,8 @@ def routes(case, injection, pick, calls):
     if "flag" not in case:
         return None
     seen = dict.fromkeys(ROUTES, False)
-    seen.update(injection=ADDRESS in injection, pick=ADDRESS in pick)
+    seen.update(injection=UNKNOWN if injection is None else ADDRESS in injection,
+                pick=UNKNOWN if pick is None else ADDRESS in pick)
     for name, arg, result in calls:
         if name != "recall":
             continue
@@ -354,13 +355,35 @@ def wait_extraction(log_path, sid, client):
     raise RuntimeError("extraction did not finish")
 
 
+def claude_delivery(events, context):
+    """A hook can fail without stopping the answer. Require evidence for the text it supplied."""
+    for e in events:
+        if e.get("subtype") != "hook_response" or e.get("hook_event") != "UserPromptSubmit":
+            continue
+        if e.get("outcome") == "error" or e.get("exit_code", 0) != 0:
+            return False
+        if e.get("outcome") == "success":
+            output = e.get("output", "")
+            if isinstance(output, str) and context in output:
+                return True
+            if isinstance(output, str):
+                try:
+                    output = json.loads(output)
+                except ValueError:
+                    continue
+            if isinstance(output, dict) and output.get("hookSpecificOutput", {}).get("additionalContext") == context:
+                return True
+    return None
+
+
 def live(client, case, on, root, login):
     """As in clbench, drive the hooks outside the headless client. Each arm gets its own home and folder."""
     home, folder, sid = root / "home", root / "garden", str(uuid.uuid4())
     git = folder / ".git"
     (git / "refs/heads").mkdir(parents=True)
+    (git / "objects").mkdir()
     (git / "config").write_text('[remote "origin"]\n\turl = https://github.com/replay/garden\n')
-    harness.checkout(folder, "main")
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
     home.mkdir()
     env = dict(HOME=str(home), PATH=os.environ["PATH"], MONOT_HOME=str(home / ".monot"),
                MONOT_UPDATE="0", MONOT_POLL="0")
@@ -412,14 +435,27 @@ def live(client, case, on, root, login):
             prompt = context + "\n\n" + prompt
     args = command(client, on, context_file)
     run = subprocess.run(args, input=prompt, env=env, cwd=folder, text=True, capture_output=True, timeout=300)
-    # The clients can print plain-text notices alongside their JSON events.
-    events = [json.loads(line) for line in run.stdout.splitlines() if line.lstrip().startswith("{")]
-    if run.returncode:
-        if on:
-            log = None if missing.exists() else harness.read(log_path)
-        return dict(score(client, case, events, log, injection, pick), error="client exited %d" % run.returncode)
+    # Keep valid events and their usage even if another line is malformed.
+    events = []
+    error = "client exited %d" % run.returncode if run.returncode else None
+    for line in run.stdout.splitlines():
+        if line.lstrip().startswith("{"):
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                error = error or "invalid client event"
     if not events:
-        raise RuntimeError("client returned no events")
+        error = error or "client returned no events"
+    if on and client == "claude" and context:
+        delivered = claude_delivery(events, context)
+        if delivered is not True:
+            absent = None if delivered is None else ""
+            injection = absent if injection else ""
+            pick = absent if pick else ""
+    if error:
+        if on:
+            log = None if missing.exists() else [job]
+        return dict(score(client, case, events, log, injection, pick), error=error)
     if on:
         answer = (claude if client == "claude" else codex)(events)[0]
         try:
@@ -432,10 +468,14 @@ def live(client, case, on, root, login):
                 log = None
         except RUN_ERRORS as e:
             return dict(score(client, case, events, None, injection, pick), error=str(e))
+    row = score(client, case, events, log, injection, pick)
     if client == "codex" and login.exists():
         # Keep a refreshed login for the next scratch home, only for this comparison.
-        shutil.copyfile(auth, login)
-    return score(client, case, events, log, injection, pick)
+        try:
+            shutil.copyfile(auth, login)
+        except OSError as e:
+            row["error"] = str(e)
+    return row
 
 
 def scratch_dir():
@@ -467,7 +507,7 @@ def compare(budget, login):
                     with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
                         row.update(live(client, case, on, Path(tmp), login))
                 except RUN_ERRORS as e:
-                    reason = str(e)
+                    row["error"] = str(e)
                     if row["total_tokens"] == UNMEASURED:
                         row.update(answer=UNKNOWN, correct=UNKNOWN, unnecessary_calls=UNKNOWN, client_tokens=UNKNOWN,
                                    old_memory=UNKNOWN, monot_tokens=UNKNOWN if on else 0, total_tokens=UNKNOWN)

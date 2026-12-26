@@ -251,6 +251,7 @@ The useful case counts repeated diagnosis. The irrelevant case counts calls abou
 
 For the outdated case, `old_memory` records `injection`, `pick`, `search`, `exact_warned` and `exact_unmarked`.
 `reached` means at least one route delivered the old memory. A query alone does not count.
+If Claude Code gives no confirmation of hook delivery, the runner reports the affected routes as `unknown`.
 `client_tokens` includes cached input and output. `monot_tokens` counts pick and extraction usage from the log once.
 The runner checks each Monot model reply for missing usage fields before Monot adds the counts.
 It waits for the extraction worker to release its lock before it removes the temporary home.

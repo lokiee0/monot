@@ -85,6 +85,16 @@ class Score(unittest.TestCase):
         self.assertEqual(answers.monot_tokens([dict(event="pick", tokens_in=0, tokens_out=0)]), 0)
         self.assertEqual(answers.monot_tokens([dict(event="pick", skip="cap", tokens_in=0, tokens_out=0)]), 0)
 
+    def test_hook_delivery_needs_confirmation(self):
+        context = "Old memory\n" + answers.ADDRESS
+        output = json.dumps(dict(hookSpecificOutput=dict(additionalContext=context)))
+        event = dict(subtype="hook_response", hook_event="UserPromptSubmit", outcome="success", output=output)
+        self.assertTrue(answers.claude_delivery([event], context))
+        self.assertFalse(answers.claude_delivery([dict(event, outcome="error")], context))
+        self.assertIsNone(answers.claude_delivery([], context))
+        old = answers.routes(answers.CASES["outdated"], None, "", [])
+        self.assertEqual(old["reached"], "unknown")
+
     def test_claude_auxiliary_usage_counts_once(self):
         data = claude("UTF-8", [])
         data[-1]["modelUsage"] = dict(main=dict(inputTokens=10, cacheCreationInputTokens=2,
@@ -173,6 +183,8 @@ elif "--system-prompt" in sys.argv:
     result = json.dumps({"facts" if '"facts"' in system else "decisions": []})
 else:
     print("notice before the answer")
+    if os.path.exists(%r):
+        print("{incomplete")
     result = "TZ=UTC"
     if "codex" in sys.argv[0]:
         auth = os.path.join(os.environ["CODEX_HOME"], "auth.json")
@@ -197,8 +209,8 @@ else:
     print(json.dumps(dict(type="turn.completed", usage=usage)))
 if os.path.exists(%r):
     sys.exit(1)
-""" % (str(self.calls), str(self.root / "refresh"), str(self.root / "missing"), str(self.root / "partial"),
-       str(self.root / "codex-partial"), str(self.root / "failure")))
+""" % (str(self.calls), str(self.root / "malformed"), str(self.root / "refresh"), str(self.root / "missing"),
+       str(self.root / "partial"), str(self.root / "codex-partial"), str(self.root / "failure")))
             program.chmod(0o755)
 
     def invoke(self, *args):
@@ -260,6 +272,20 @@ if os.path.exists(%r):
         self.assertEqual(report["rows"][0]["client_tokens"], 20)
         self.assertEqual(report["rows"][1]["total_tokens"], "unmeasured")
 
+    def test_malformed_event_preserves_valid_usage(self):
+        (self.root / "malformed").touch()
+        run = self.invoke("--budget", "10000")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["stopped"], "invalid client event")
+        self.assertEqual(report["measured_tokens"], 20)
+
+    def test_failed_session_preserves_reason(self):
+        with patch.object(answers, "live", side_effect=RuntimeError("pick failed")):
+            report = answers.compare(10000, self.root / "auth.json")
+        self.assertEqual(report["stopped"], "pick failed")
+        self.assertEqual(report["rows"][0]["error"], "pick failed")
+
     def test_cleanup_failure_keeps_measured_totals(self):
         def cleanup(tmp, *args):
             tmp.cleanup()
@@ -271,6 +297,7 @@ if os.path.exists(%r):
         self.assertEqual(report["measured_tokens"], 20)
         self.assertEqual(report["rows"][0]["total_tokens"], 20)
         self.assertEqual(report["rows"][1]["total_tokens"], "unmeasured")
+        self.assertEqual(report["stopped"], "cleanup")
 
     def test_partial_log_retries_before_reading_the_final_log(self):
         log = self.root / "log/monot.jsonl"
