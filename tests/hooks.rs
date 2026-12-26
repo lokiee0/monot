@@ -6032,8 +6032,10 @@ fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
         hook.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         std::thread::sleep(Duration::from_secs(1));
         holder.execute_batch("ROLLBACK").unwrap();
-        // Opens only once the hook reads it.
-        let pipe = fs::File::create(&state).unwrap();
+        // The open ends only once the hook reads the pipe, so it runs aside: a hook that never does fails the test.
+        let (send, opened) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(fs::File::create(state)));
+        let pipe = opened.recv_timeout(Duration::from_secs(10)).expect("the hook ended before it read the pipe").unwrap();
         holder.execute_batch("BEGIN IMMEDIATE").unwrap();
         std::thread::sleep(Duration::from_millis(3500).saturating_sub(started.elapsed()));
         drop(pipe);
