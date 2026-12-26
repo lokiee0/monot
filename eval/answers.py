@@ -309,7 +309,10 @@ def command(client, on, context):
                 "--allowed-tools", "Read" + ("," + harness.MCP_RECALL if on else "")]
         if on:
             config = dict(mcpServers=dict(plugin_monot_monot=dict(command=harness.BINARY, args=["mcp"])))
-            args += ["--mcp-config", json.dumps(config), "--append-system-prompt", context]
+            # Allowing recall alone does not hide the other MCP tools from the model.
+            hidden = ["mcp__plugin_monot_monot__" + name for name in ("remember", "forget", "flag", "stats", "history")]
+            args += ["--mcp-config", json.dumps(config), "--disallowed-tools", ",".join(hidden),
+                     "--append-system-prompt", context]
     else:
         args = ["codex", "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                 "--skip-git-repo-check", "--sandbox", "read-only", "-m", model, "-c", "model_reasoning_effort=" + effort,
@@ -431,7 +434,7 @@ def compare(budget, login):
                 if reason:
                     continue
                 try:
-                    with tempfile.TemporaryDirectory() as tmp:
+                    with tempfile.TemporaryDirectory(dir=public.scratch_dir()) as tmp:
                         row.update(live(client, case, on, Path(tmp), login))
                 except RUN_ERRORS as e:
                     reason = str(e)

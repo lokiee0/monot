@@ -90,6 +90,9 @@ class Score(unittest.TestCase):
         servers = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]
         self.assertIn("plugin_monot_monot", servers)
         self.assertIn(answers.harness.MCP_RECALL, args[args.index("--allowed-tools") + 1])
+        hidden = args[args.index("--disallowed-tools") + 1].split(",")
+        self.assertEqual({name.split("__")[-1] for name in hidden}, {"remember", "forget", "flag", "stats", "history"})
+        self.assertNotIn(answers.harness.MCP_RECALL, hidden)
 
     def test_extraction_keeps_intermediate_text_and_file_calls_once(self):
         case = answers.CASES["outdated"]
@@ -287,5 +290,8 @@ else:
                 self.assertEqual(off[key], on[key])
             self.assertEqual(off["monot_tokens"], 0)
             self.assertGreater(on["monot_tokens"], 0)
-        self.assertEqual(len(set(self.calls.read_text().splitlines())), 12)
+        homes = set(self.calls.read_text().splitlines())
+        self.assertEqual(len(homes), 12)
+        for home in homes:
+            self.assertIsNotNone(answers.harness.norm_path(str(Path(home).parent / "garden/test.txt"), ""))
         self.assertEqual((self.root / "refresh").read_text().splitlines(), list("012345"))
