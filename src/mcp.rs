@@ -125,6 +125,14 @@ impl Server {
             }))
     }
 
+    /// The address that searches and flags know the file by. The repo's memories are indexed first, so that one that was
+    /// just written has its row.
+    fn indexed(&self, given: &str, path: &Path) -> Result<String, String> {
+        index::open_for(&self.home, &self.user_home, self.repo().as_ref())
+            .and_then(|(ix, _)| ix.address_of(path, given))
+            .map_err(|e| e.to_string())
+    }
+
     /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
     fn reaches_builtin(&self, path: &Path) -> bool {
         if !crate::codex() {
@@ -153,15 +161,17 @@ impl Server {
         {
             // The warning comes first, so a rewrite between the two gives new text with a warning, not old text without
             // one. An index that does not open costs the warning, not the read.
-            let warning = self.flag_warning(query, &path).unwrap_or_else(|_| {
+            let found = self.indexed(query, &path);
+            let warning = found.clone().and_then(|address| self.flag_warning(&address, &path)).unwrap_or_else(|_| {
                 "Warning: Monot could not check whether this memory is flagged as wrong or out of date.\n\n".into()
             });
+            let address = found.as_deref().unwrap_or(query);
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
             // After the text, so a rewrite between the two hides a status instead of showing an older one.
             let changed = changed_ms(&path).unwrap_or(i64::MAX);
-            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(query, &text, changed, usize::MAX);
+            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(address, &text, changed, usize::MAX);
             let status = if status.is_empty() { status } else { status + "\n\n" };
-            self.log("recall", json!({"address": query}));
+            self.log("recall", json!({"address": address}));
             return Ok(format!("{warning}{status}{}\n\n{text}", path.display()));
         }
         let (kind, from, to) = (given(&p.kind), given(&p.from), given(&p.to));
@@ -289,6 +299,10 @@ impl Server {
         if !path.is_file() {
             return Err(format!("no memory at {address}"));
         }
+        // The replaced copies are found by the file's own name, which another spelling need not have.
+        let address = &self.indexed(address, &path).unwrap_or_else(|_| address.into());
+        let (path, _) = file_of(address, &self.home, &self.user_home)
+            .ok_or_else(|| format!("{address} is not a memory address"))?;
         let copies = delete_fact(&path).map_err(|e| e.to_string())?;
         self.log("forget", json!({"address": address, "replaced": copies}));
         Ok(match copies {
@@ -329,6 +343,8 @@ impl Server {
         for rule in &rules {
             crate::log(json!({"event": "redacted", "session": self.session, "rule": rule, "section": "flag"}));
         }
+        // The flag holds the address that searches compare with. A lookup that fails keeps the one given.
+        let address = &self.indexed(address, &path).unwrap_or_else(|_| address.into());
         let at = crate::now_ms() as i64;
         let line = json!({"address": address, "note": note, "session": self.session, "at": at});
         crate::create_private_dir(&self.home)

@@ -585,7 +585,8 @@ struct Fact {
     turn: String,
     /// For a state fact, when the session last saw its status, in ms; None when unknown (issue 39).
     seen: Option<i64>,
-    /// When the turn that states the fact ended, in ms; None when unknown.
+    /// When the turn that states the fact ended, in ms. With no usable turn, when the run's first new turn started;
+    /// None without times.
     stated: Option<i64>,
 }
 
@@ -676,6 +677,8 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     let last_time: fn(&[u8]) -> Option<i64> = if e.codex() { codex::last_time } else { turn::last_time };
     let mut screen = Screen::default();
     let own = own_words(&turns);
+    // The earliest time that a fact with no known turn can have; None in a transcript without times.
+    let first = turns[split..].iter().map(|(t, _)| t.at).find(|&at| at > 0);
     let mut facts: Vec<Fact> = proposed
         .iter()
         .filter_map(|v| {
@@ -691,7 +694,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
             let seen = turn_of("seen").filter(|_| f.kind == "state").and_then(|(_, end)| last_time(&data[..*end]));
             Some(Fact {
                 turn: turn_of("turn").map_or_else(String::new, |(t, _)| format!("{sid} {}", record::iso_ms(t.at as u128))),
-                stated: turn_of("turn").and_then(|(_, end)| last_time(&data[..*end])),
+                stated: turn_of("turn").and_then(|(_, end)| last_time(&data[..*end])).or(first),
                 seen,
                 ..f
             })
@@ -889,12 +892,15 @@ fn store(run: Run) -> Result<Value, Fail> {
             turn_times.insert(address.to_string(), at);
         }
     }
-    // When the session stated a fact: a status when it last saw it, else at the end of the turn that states it.
+    // When the session stated a fact: a status when it last saw it, else at the end of the turn that states it. A fact
+    // with no usable turn counts from the run's first new turn, the earliest that it can be.
     let stated_at = |f: &Fact| match &f.from {
         Some((_, ms)) => *ms,
         None => f.seen.or(f.stated).map_or(ended as i64, |ms| ms.min(ended as i64)),
     };
-    let flagged_after = |f: &Fact, address: &str| flag_times.get(address).is_some_and(|&at| at > stated_at(f));
+    // A fact with no time at all, from a transcript without times, counts as older than every flag.
+    let undated = |f: &Fact| f.from.is_none() && f.stated.is_none() && f.seen.is_none();
+    let flagged_after = |f: &Fact, address: &str| flag_times.get(address).is_some_and(|&at| undated(f) || at > stated_at(f));
     // A memory's stamp is the end of its session, which a session that stated something later can have ended before. A
     // turn line holds its turn's start, so it is compared with the start of the fact's turn.
     let newer_than = |c: &Candidate, f: &Fact| match turn_times.get(c.address.as_str()) {

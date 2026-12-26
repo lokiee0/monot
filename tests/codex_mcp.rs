@@ -835,6 +835,31 @@ fn the_recall_tool_reads_a_builtin_address_in_codex_only_with_monot_in_claude_co
 }
 
 #[test]
+fn every_spelling_of_an_address_reads_and_flags_one_memory_in_codex() {
+    let address = format!("{APP}/heron-limit");
+    // Each opens `heron-limit.md`, the last one on macOS only.
+    let mut others = vec![format!("{APP}//heron-limit"), format!("{APP}/./heron-limit")];
+    if cfg!(target_os = "macos") {
+        others.push(format!("{APP}/Heron-Limit"));
+    }
+    for (i, other) in others.iter().enumerate() {
+        let w = World::new(&format!("spelling-{i}"));
+        let mut m = Mcp::codex(&w);
+        m.tool("remember", remember("heron-limit"));
+        let flagged = m.tool("flag", json!({"address": other, "note": "The limit is 50 now."}));
+        assert!(flagged.starts_with(&format!("Flagged {address}:")), "{other}: {flagged}");
+        for args in [json!({"query": "heron"}), json!({"type": "decision"})] {
+            let found = m.tool("recall", args);
+            assert!(!found.contains("limit is 40"), "{other}: {found}");
+        }
+        for spelled in others.iter().chain([&address]) {
+            let read = m.tool("recall", json!({"query": spelled}));
+            assert!(read.starts_with("Warning: this memory is flagged"), "{other}, {spelled}: {read}");
+        }
+    }
+}
+
+#[test]
 fn a_flag_hides_a_memory_from_codex_recall_and_warns_at_its_address() {
     let w = World::new("flag-recall");
     let mut m = Mcp::codex(&w);

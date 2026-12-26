@@ -3,6 +3,7 @@ use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
@@ -348,6 +349,28 @@ impl Index {
         self.conn
             .query_row("SELECT at, note FROM flags WHERE address = ?1", [address], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()
+    }
+
+    /// The address that searches and flags know a file by: `app//x`, `app/./x` and, on macOS, `app/X` open the file of
+    /// `app/x`. It is `given` when a row of the file has that one, or when none has the file. An origin change can leave
+    /// two rows for one file, and then the newest one is the one that searches print.
+    // ken: reads every row's path; filter in SQL when an address lookup shows in a profile.
+    pub fn address_of(&self, path: &Path, given: &str) -> rusqlite::Result<String> {
+        let file = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        let (wanted, named) = (file(path), name(path));
+        let mut rows = self.conn.prepare("SELECT path, address FROM files ORDER BY id DESC")?;
+        let mut found: Vec<String> = rows
+            .query_map([], |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|(p, _)| name(p) == named && wanted.is_some() && file(p) == wanted)
+            .map(|(_, address)| address)
+            .collect();
+        Ok(match found.iter().any(|a| a == given) || found.is_empty() {
+            true => given.into(),
+            false => found.swap_remove(0),
+        })
     }
 
     /// Ticket 10: the index is a cache. Reindex files whose mtime or size changed, drop rows for files that are gone.
