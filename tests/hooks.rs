@@ -2962,13 +2962,58 @@ fn a_read_by_address_needs_no_index() {
 }
 
 #[test]
-fn an_address_with_an_empty_or_dot_part_is_not_an_address() {
-    let (w, _) = corrected_world("odd-address", "The walrus export writes UTF-8", 60);
-    let mut m = Mcp::start(&w);
-    for address in [format!("{APP}//walrus-encoding"), format!("{APP}/./walrus-encoding")] {
-        let (text, failed) = m.tool("flag", json!({"address": address, "note": "It writes UTF-16 now."}));
-        assert!(failed && text.contains("is not a memory address"), "{address}: {text}");
-    }
+fn an_address_with_an_empty_part_still_names_its_memory() {
+    // `git@host:/srv/git/app.git` gives the repo identity `host//srv/git/app`.
+    let w = World::new("empty-part");
+    w.memory(&w.home.join(".monot/repos/host/srv/git/app"), "heron", "gotcha", OLD, "The heron drops nulls", "The heron drops nulls.");
+    let (text, failed) = Mcp::start(&w).tool("flag", json!({"address": "host//srv/git/app/heron", "note": "It keeps nulls now."}));
+    assert!(!failed, "{text}");
+}
+
+/// Session C, whose fact is about the walrus export, with a flag from an hour ago on `kiwi-rows`, whose note the merge
+/// call writes into `walrus-encoding`, a memory last changed `changed` minutes ago.
+fn note_onto_another_memory(name: &str, changed: u64) -> (World, PathBuf, u64) {
+    let (w, repo) = corrected_world(name, "The walrus export writes UTF-8", changed);
+    w.memory(&repo, "kiwi-rows", "gotcha", OLD, "Kiwi rows drop nulls", "Kiwi rows drop nulls.");
+    fs::File::options().write(true).open(repo.join("kiwi-rows.md")).unwrap().set_modified(SystemTime::now() - Duration::from_secs(86_400)).unwrap();
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 3_600_000;
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{}\n", json!({"address": format!("{APP}/kiwi-rows"), "note": "The walrus export writes Latin-1.", "session": "F", "at": at})));
+    let mut note = utf16(1, "reconcile");
+    note["description"] = json!("The walrus export writes Latin-1");
+    note["body"] = json!("The walrus export writes Latin-1 files.");
+    finish_walrus_session(&w, "C", walrus_fact("gotcha", "walrus-gzip", "gzip"), (5, 4), 1,
+        json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, note]));
+    (w, repo, at)
+}
+
+#[test]
+fn a_flag_note_does_not_overwrite_another_memory_that_is_newer_than_the_flag() {
+    let (_w, repo, _) = note_onto_another_memory("note-newer", 30);
+    let text = read(&repo, "walrus-encoding");
+    assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{text}");
+}
+
+#[test]
+fn a_flag_note_written_into_another_memory_is_as_old_as_the_flag() {
+    let (_w, repo, at) = note_onto_another_memory("note-older", 180);
+    let text = read(&repo, "walrus-encoding");
+    let updated = text.lines().find_map(|l| l.strip_prefix("updated: C ")).unwrap_or_else(|| panic!("{text}"));
+    // The file holds its times as text; the minute is enough to tell the flag from the session's end.
+    let mins = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - at) / 60_000;
+    assert_eq!(&updated[..15], &mins_ago(mins)[..15], "{text}");
+}
+
+#[test]
+fn a_status_checked_later_leaves_no_earlier_turn_line_on_a_newer_text() {
+    let (w, repo) = corrected_world("checked-later", "The walrus export writes UTF-8", 180);
+    // A states it an hour ago and checks it again ten minutes ago.
+    let mut checked = walrus_fact("state", "walrus-utf16", "UTF-16");
+    checked["seen"] = json!(1);
+    finish_walrus_session(&w, "A", checked, (60, 59), 10, json!([utf16(0, "reconcile")]));
+    let stored = read(&repo, "walrus-encoding");
+    assert!(stored.contains("UTF-16 files"), "{stored}");
+    finish_walrus_session(&w, "B", walrus_fact("gotcha", "walrus-again", "UTF-8"), (40, 39), 1, json!([utf16(0, "replace")]));
+    assert_eq!(read(&repo, "walrus-encoding"), stored);
 }
 
 #[test]

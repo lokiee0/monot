@@ -992,11 +992,16 @@ fn store(run: Run) -> Result<Value, Fail> {
         let last = stored(&d.address).and_then(|m| [m.updated, m.source].iter().find_map(|s| turn::ms_of(s.split_whitespace().nth(1)?)));
         // An older status can add a detail to a newer memory, whose time must not go back.
         let dated = f.map(|f| Fact { seen: f.seen.max(f.seen.and(last)), ..f.clone() });
-        // A rewrite from a flag holds what was true at the flag, so it takes that time, not the run's.
-        let flag = d.fact.checked_sub(facts.len()).and_then(|k| flagged.get(k)).filter(|(c, _)| c.address == d.address);
-        let flag_at = flag.and_then(|(c, _)| c.flag.as_ref()).map(|(at, _)| *at);
+        // A turn line says when a memory was stated. Under a later time, of a status checked again or of a newer memory,
+        // it would say too early, so only a state keeps it, which is compared by that time.
+        let told = dated.as_ref().map(|t| {
+            let turn = if kind != "state" && t.seen > t.stated { String::new() } else { t.turn.clone() };
+            Fact { turn, ..t.clone() }
+        });
+        // A rewrite from a flag's note holds what was true at the flag, so it takes that time, not the run's.
+        let flag_at = d.fact.checked_sub(facts.len()).and_then(|k| flagged.get(k)).and_then(|(c, _)| Some(c.flag.as_ref()?.0));
         let changed = flag_at.map_or_else(|| stamp(dated.as_ref()), |at| format!("{sid} {}", record::iso_ms(at as u128)));
-        let copy = replace(path, scope, kind, &Decision { description, body, ..d.clone() }, f, &changed, secs, since(f))?;
+        let copy = replace(path, scope, kind, &Decision { description, body, ..d.clone() }, told.as_ref(), &changed, secs, since(f))?;
         date_file(path, f).map(|()| copy)
     };
     // A repo fact skipped onto a global memory that this run also replaces may sit inside that rewrite.
@@ -1120,12 +1125,17 @@ fn store(run: Run) -> Result<Value, Fail> {
             } else if !found.iter().flatten().any(|c| c.address == d.address) && given.iter().any(|c| c.address == d.address) {
                 line["received"] = json!(true);
             }
-            // A second flag can arrive during the call. This rewrite follows the older note, so it waits for the next run.
-            let reflagged = i.checked_sub(facts.len()).and_then(|k| flagged.get(k)).is_some_and(|(c, _)| {
-                c.flag.as_ref().is_some_and(|(at, _)| flag_times.get(&c.address).is_some_and(|newest| newest > at))
-            });
+            // A flag's note is as old as its flag. It rewrites its own memory whatever that one's last change, and another
+            // memory only when that one is not newer. A newer flag, also one from during the call, waits for the next run.
+            let note = i.checked_sub(facts.len()).and_then(|k| flagged.get(k)).and_then(|(c, _)| Some((&c.address, c.flag.as_ref()?.0)));
+            let outdated = |c: &Candidate| {
+                note.is_some_and(|(own_address, at)| {
+                    flag_times.get(&c.address).is_some_and(|&newest| newest > at)
+                        || *own_address != c.address && turn_times.get(c.address.as_str()).copied().unwrap_or_else(|| stamped(c)) > at
+                })
+            };
             let why = match target {
-                Some(c) if reflagged || older(facts.get(i), d, c) => Some("older"),
+                Some(c) if outdated(c) || older(facts.get(i), d, c) => Some("older"),
                 Some(_) => refused(d, &changed)
                     .or_else(|| facts.get(i).is_some_and(|f| outranks(f, &d.address)).then_some("outranked")),
                 None => Some("not a candidate"),

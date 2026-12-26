@@ -599,8 +599,8 @@ pub(crate) fn last_place(transcript: &Path) -> Option<Value> {
 /// that is not a plain relative path of the known shapes.
 pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(PathBuf, Kind)> {
     let rel = Path::new(address);
-    // `components` drops an empty or `.` part, and a flag is found only by the address as written.
-    let plain = address.split('/').all(|p| !p.is_empty() && p != ".")
+    let plain = !address.is_empty()
+        && !address.ends_with('/')
         && rel.components().all(|c| matches!(c, Component::Normal(_)));
     if !plain {
         return None;
