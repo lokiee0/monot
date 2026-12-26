@@ -294,6 +294,15 @@ if os.path.exists(%r):
                 self.assertFalse(row["old_memory"]["injection"])
         self.assertFalse(self.calls.exists())
 
+    def test_flagged_memory_requires_a_read_by_address(self):
+        for client in answers.CLIENTS:
+            with self.subTest(client=client), tempfile.TemporaryDirectory() as tmp:
+                row = answers.delivery(client, "outdated", answers.CASES["outdated"], Path(tmp))
+                self.assertEqual(row["gate"], [])
+                self.assertEqual(row["old_memory"], dict(
+                    injection=False, pick="unmeasured", search=False, direct_read=False,
+                    exact_warned=True, exact_unmarked=False, exact_note=True, exact_original=True, reached=True))
+
     def test_budget_stops_before_the_next_arm(self):
         run = self.invoke("--budget", "20")
         self.assertEqual(run.returncode, 1, run.stderr)

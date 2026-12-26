@@ -219,7 +219,9 @@ The default path is `target/release/monot`.
 The JSON has a row for each client and case. `gate` lists the injected addresses.
 `useful` and `false` count useful and false injections. Picks are off.
 For the outdated case, the runner flags the UTF-16 memory and probes `recall` twice.
-It searches for the export and reads the exact address. Delivery alone does not show answer quality.
+It searches for the export and reads the exact address.
+For that read, `exact_note` checks for the flag note and `exact_original` checks for the full original text.
+Delivery alone does not show answer quality.
 
 ### Live comparison
 

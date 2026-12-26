@@ -183,6 +183,9 @@ def delivery(client, name, case, root):
     got = r["got"][name, 0]["gate"]
     old = routes(case, [ADDRESS] if "garden/export" in got else [], [], calls)
     if old:
+        exact = calls[1][2]
+        old["exact_note"] = case["flag"] in exact
+        old["exact_original"] = case["memory"] in exact
         old["pick"] = UNMEASURED
         if not old["reached"]:
             old["reached"] = UNMEASURED
