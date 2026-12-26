@@ -917,7 +917,8 @@ fn store(run: Run) -> Result<Value, Fail> {
                     // Only of a rewrite that could happen: a refused one still writes its fact as new.
                     None => {
                         let own_or_global = c.address.starts_with(&own) || f.global && d.action == "replace" && c.address.starts_with("global/");
-                        own_or_global && newer_than(c, f) && !(d.action == "replace" && f.seen.is_some())
+                        let detail = d.action == "replace" && f.seen.is_some() && !flag_times.contains_key(&c.address);
+                        own_or_global && newer_than(c, f) && !detail
                     }
                 }
         })
