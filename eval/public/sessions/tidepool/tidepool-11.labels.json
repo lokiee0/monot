@@ -1,0 +1,27 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/gauge-code-mapping"
+      ],
+      "near_miss": [
+        "tidepool/station-12-sensor-offset",
+        "tidepool/backfill-script-location",
+        "tidepool/readings-upsert-key",
+        "tidepool/first-ingest-loop",
+        "tidepool/summary-rounds-delay-up"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "tidepool/migrations-before-code",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "tidepool/station-timezone-local",
+        "tidepool/readings-upsert-key",
+        "tidepool/station-12-sensor-offset"
+      ]
+    }
+  }
+}

@@ -93,7 +93,7 @@ impl World {
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
-        let guard = SPAWN.lock().unwrap();
+        let guard = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let child = cmd.spawn().unwrap();
         drop(guard);
         child
@@ -1364,7 +1364,7 @@ handoff handoffs/feat--x a pushed handoff record
 injected by-ticket shares a ticket, PR number or path with the prompt
 injected global/short-docs score 1.51
 left out echoed the prompt already names its path
-left out demoted delivered 5 or more times and never used
+left out demoted judged 5 or more times and never used
 left out crowded no room, a prompt gets at most 3 memories in 1040 characters
 left out close score 1.49, below the threshold of 1.5
 dropped mine this session wrote it
@@ -2185,6 +2185,7 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
          90000 in, 11000 out.\n\
          Added tokens, estimated as characters / 4: injections 100, picks 50, pushes 300. Cached input share: 900/1000 tokens (90%).\n\
          Hot cache: 3 memories delivered, 120 added tokens, used signal 1/2.\n\
+         Grep matches: 0 memories delivered, used signal 0/0.\n\
          By model, sessions counted once a day: claude-x: sessions 3, injections 3, used_signal 2/3; claude-y: sessions 1, \
          injections 3, used_signal 0/2.",
         rows.display()
@@ -2247,7 +2248,7 @@ fn the_stats_tool_counts_the_open_days_without_the_lock_or_a_write() {
     assert!(waited < Duration::from_secs(2), "{waited:?}");
     let lines: Vec<&str> = text.lines().collect();
     assert!(!err, "{text}");
-    assert_eq!(lines.len(), 10, "6 days back is in the range, 7 days back is not, then 5 summary lines: {text}");
+    assert_eq!(lines.len(), 11, "6 days back is in the range, 7 days back is not, then 6 summary lines: {text}");
     assert_eq!((prompts(lines[3]), prompts(lines[4])), ("2", "3"), "{text}");
     assert_eq!(fs::read(&rows).unwrap(), before);
     m.close();
@@ -2333,12 +2334,10 @@ impl Provider {
     /// The fake `claude` in the world's bin, pointed at this stand-in.
     fn install(&self, w: &World) {
         let claude = w.root.join("bin/claude");
-        put(&claude, &format!("#!/usr/bin/python3\nimport json, sys, urllib.request\n\
+        program(&claude, &format!("#!/usr/bin/python3\nimport json, sys, urllib.request\n\
             sent = json.dumps({{'args': sys.argv[1:], 'stdin': sys.stdin.read()}}).encode()\n\
             reply = json.load(urllib.request.urlopen('http://127.0.0.1:{}/', sent, timeout=60))\n\
             sys.stdout.write(reply['stdout'])\nsys.exit(reply['exit'])\n", self.port));
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn requests(&self) -> Vec<(String, Value)> {
@@ -3930,13 +3929,13 @@ fn a_worker_whose_binary_was_replaced_hands_its_queue_to_a_worker_of_the_new_bin
     w.branch("feat/x");
     let exe = w.root.join("bin/monot");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_monot"), &exe).unwrap();
+    assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_monot")).arg(&exe).status().unwrap().success());
     let w = World { exe: exe.clone(), ..w };
     let none = || answer(json!({"facts": []}));
     let p = Provider::start_with(vec![none(), none()], move |i| {
         if i == 0 {
             let fresh = exe.with_extension("new");
-            fs::copy(env!("CARGO_BIN_EXE_monot"), &fresh).unwrap();
+            assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_monot")).arg(&fresh).status().unwrap().success());
             fs::rename(&fresh, &exe).unwrap();
         }
     });
@@ -4403,6 +4402,14 @@ fn named_pick(w: &World, p: &Provider, sid: &str, id: &str, text: &str) -> (Valu
             rest[..end.unwrap()].to_string()
         });
     (line, body["messages"][0]["content"].as_str().unwrap().to_string(), named)
+}
+
+/// Writes a program from a child process. A test that forks while this process holds the file open for writing would keep
+/// it open, and Linux then refuses to start the program: "Text file busy".
+fn program(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let script = r#"printf %s "$2" > "$1" && chmod 755 "$1""#;
+    assert!(Command::new("/bin/sh").args(["-c", script, "sh"]).arg(path).arg(text).status().unwrap().success());
 }
 
 fn put(path: &Path, text: &str) {
@@ -5219,9 +5226,7 @@ fn git_repo(w: &World, files: &[&str]) {
 fn counted_git(w: &World) -> (World, PathBuf) {
     let (bin, calls) = (w.root.join("bin"), w.root.join("git-calls"));
     let real = std::env::var("PATH").unwrap();
-    put(&bin.join("git"), &format!("#!/bin/sh\necho \"$@\" >> '{}'\nPATH='{real}' exec git \"$@\"\n", calls.display()));
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    program(&bin.join("git"), &format!("#!/bin/sh\necho \"$@\" >> '{}'\nPATH='{real}' exec git \"$@\"\n", calls.display()));
     (World { path: Some(bin), ..w.clone() }, calls)
 }
 
@@ -5533,7 +5538,7 @@ fn user_commands_print_their_result_even_when_monot_is_off() {
 fn uses(w: &World, lines: &[(&str, u64, u64, u64, Option<&str>)]) {
     let text: String = lines
         .iter()
-        .map(|(a, d, u, s, l)| json!({"address": a, "delivered": d, "used": u, "sessions_used": s, "last_used": l}).to_string() + "\n")
+        .map(|(a, d, u, s, l)| json!({"address": a, "delivered": d, "judged": d, "used": u, "sessions_used": s, "last_used": l}).to_string() + "\n")
         .collect();
     fs::create_dir_all(w.home.join(".monot/stats")).unwrap();
     fs::write(w.home.join(".monot/uses.jsonl"), text).unwrap();
@@ -5674,7 +5679,99 @@ fn demotion_drops_a_never_used_memory_unless_the_identifier_rule_passes_it() {
     assert_eq!((&b["dropped"]["demoted"], &b["via"][app("ledger-cents")]), (&json!(1), &json!("identifier")), "{b}");
     assert_eq!(b["dropped_addresses"]["demoted"], json!([app("ledger-rounding")]), "{b}");
     let (out, _) = why(&w, &["1"]);
-    assert!(squeezed(&out).contains("left out ledger-rounding delivered 5 or more times and never used\n"), "{out}");
+    assert!(squeezed(&out).contains("left out ledger-rounding judged 5 or more times and never used\n"), "{out}");
+}
+
+/// Five deliveries of a memory whose line has no identifier cannot be judged, so demotion does not count them. Five
+/// judged deliveries with no use do count. A path that ends the memory's sentence is used also without the dot.
+#[test]
+fn demotion_counts_only_the_deliveries_that_the_used_signal_judged() {
+    let w = World::new("demote-judged");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    w.fillers(&repo);
+    let src = "source: E 2026-01-02T03:04:05Z\n";
+    w.memory(&repo, "ledger-rounding", "decision", src, "Ledger totals round half-even", "Ledger totals round half-even since the drift.");
+    w.memory(&repo, "ledger-cents", "decision", src, "The ledger cents column stays an integer", "The ledger cents column stays an integer.");
+    w.memory(&repo, "ledger-sums", "decision", src, "Ledger totals are summed in one file", "Ledger totals are summed in src/ledger.rs.");
+    put(&w.folder.join("src/ledger.rs"), "");
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 60_000;
+    let mut log = vec![];
+    // `_/.` has no letter or digit without its dot, so the `__pycache__/` of the answer is no use of it
+    for (stem, ids) in
+        [("ledger-rounding", json!([])), ("ledger-cents", json!(["ABC-77", "_/."])), ("ledger-sums", json!(["src/ledger.rs."]))]
+    {
+        log.push(json!({"event": "pick", "session": "E", "prompt_id": "p1", "memory": app(stem), "identifiers": ids, "at": at}));
+        let deliver = json!({"event": "deliver", "session": "E", "prompt_id": "p1", "memory": app(stem), "at": at});
+        log.extend(std::iter::repeat_n(deliver, 5));
+    }
+    put(&w.home.join(".monot/log/monot.jsonl"), &log.iter().map(|l| format!("{l}\n")).collect::<String>());
+    let turn = [
+        json!({"type": "user", "timestamp": "2026-01-10T08:00:00Z", "promptId": "p1", "message": {"content": "go"}}),
+        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content":
+            [{"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "/w/src/ledger.rs"}},
+             {"type": "text", "text": "Done. __pycache__/ is clean."}]}}),
+    ];
+    put(&w.home.join(".claude/projects/-w/E.jsonl"), &turn.map(|l| format!("{l}\n")).concat());
+    w.run(&["stats", "--job"], "");
+    let uses = fs::read_to_string(w.home.join(".monot/uses.jsonl")).unwrap();
+    for (stem, used) in [("ledger-cents", 0), ("ledger-sums", 5)] {
+        let line = format!("\"address\":\"{}\",\"delivered\":5,\"judged\":5,\"used\":{used},", app(stem));
+        assert!(uses.contains(&line), "{line}: {uses}");
+    }
+
+    fs::write(w.home.join(".monot/extract.toml"), "demote = true\n").unwrap();
+    let ctx = w.pushed("A", "do the ledger totals round half-even and does the cents column stay an integer").expect("an injection");
+    assert!(ctx.contains("ledger-rounding") && !ctx.contains("ledger-cents"), "{ctx}");
+    let ctx = w.pushed("B", "in which one file are the ledger totals summed").expect("an injection");
+    assert!(ctx.contains("ledger-sums"), "{ctx}");
+}
+
+/// The assistant's own search is tool input of the turn, so what it held is no use: an identifier in another letter case,
+/// in backticks or with the dot of its sentence, and the memory's file name.
+#[test]
+fn an_identifier_that_a_grep_searched_for_is_no_use_of_its_match() {
+    let w = walrus_world("grep-used");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let source = "source: E 2026-01-02T03:04:05Z\n";
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    for file in ["src/export.rs", "src/kiwi.rs", "src/rows.rs"] {
+        put(&w.folder.join(file), "");
+    }
+    // a memory, its body, the search that brings it, and the identifiers that the search did not hold
+    let cases: [(&str, &str, &str, &[&str]); 5] = [
+        // the search holds the file name, so nothing can judge the match; three identifiers beside the path, or the match of
+        // a path search is an echo and is left out
+        ("export", "src/export.rs drops empty rows, see ABC-12, ABC-13 and ABC-14.", "rg 'src/export\\.rs'", &[]),
+        ("lower-ticket", "ABC-77 is about the kiwi rows.", "rg -i 'abc-77'", &[]),
+        ("importer-switch", "The `drop_empty` switch of the importer stays off.", "rg 'drop_empty'", &[]),
+        ("path-end", "The kiwi tables live in src/kiwi.rs.", "rg 'src/kiwi\\.rs'", &[]),
+        ("empty-rows", "src/rows.rs drops empty rows, see ABC-21, ABC-22 and ABC-23.", "rg 'src/rows\\.rs'", &["ABC-21", "ABC-22", "ABC-23"]),
+    ];
+    for (stem, body, _, _) in cases {
+        w.memory(&repo, stem, "pointer", source, "A pointer", body);
+    }
+    let mut content = vec![];
+    for (stem, _, search, unsearched) in cases {
+        let command = format!("{search} {PAST}");
+        let out = ran(&w, "S", &command);
+        assert!(out.contains(&format!("/{stem}:")), "{search}: {out}");
+        let line = log_of(&w, "grep_match").pop().unwrap();
+        assert_eq!(line["unsearched"], json!({app(stem): unsearched}), "{search}");
+        content.push(json!({"type": "tool_use", "id": stem, "name": "Bash", "input": {"command": command}}));
+    }
+    content.push(json!({"type": "text", "text": "src/export.rs, ABC-77, `drop_empty` and src/kiwi.rs. say nothing; ABC-22 says why."}));
+
+    let turn = [
+        json!({"type": "user", "timestamp": "2026-01-10T08:00:00Z", "promptId": "p1", "message": {"content": "why are rows gone"}}),
+        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content": content}}),
+    ];
+    put(&w.home.join(".claude/projects/-w/S.jsonl"), &turn.map(|l| format!("{l}\n")).concat());
+    w.run(&["stats", "--job"], "");
+    let rows = fs::read_to_string(w.home.join(".monot/stats/daily.jsonl")).unwrap();
+    let row: Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();
+    assert_eq!((&row["grep_delivered"], &row["grep_used"]), (&json!(5), &json!({"yes": 1, "judged": 1})), "{row}");
 }
 
 fn habit_list(w: &World, sid: &str, source: &str) -> Option<String> {
@@ -6011,7 +6108,7 @@ fn a_session_start_hook_waits_for_a_locked_index_and_gives_up_inside_its_5_secon
 }
 
 #[test]
-fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
+fn the_lock_waits_of_one_hook_share_one_limit_of_4_s() {
     // A new index waits at the switch to WAL and an existing one at the transaction of the open. Both then wait at the sync.
     for existing in [false, true] {
         let w = two_hooks_world(&format!("index-waits-{existing}"));
@@ -6037,12 +6134,15 @@ fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
         std::thread::spawn(move || send.send(fs::File::create(state)));
         let pipe = opened.recv_timeout(Duration::from_secs(10)).expect("the hook ended before it read the pipe").unwrap();
         holder.execute_batch("BEGIN IMMEDIATE").unwrap();
-        std::thread::sleep(Duration::from_millis(3500).saturating_sub(started.elapsed()));
+        // Past the 4 s limit, so the sync gets no wait. A wait of its own would take 2 s or more. The time counts from here,
+        // so a machine that starts the hook late does not add to it.
+        std::thread::sleep(Duration::from_millis(5000).saturating_sub(started.elapsed()));
         drop(pipe);
+        let dropped = Instant::now();
         let out = String::from_utf8(hook.wait_with_output().unwrap().stdout).unwrap();
-        let took = started.elapsed();
+        let took = dropped.elapsed();
         holder.execute_batch("ROLLBACK").unwrap();
-        assert!(took < Duration::from_secs(5), "existing: {existing}, {took:?}");
+        assert!(took < Duration::from_millis(1900), "existing: {existing}, {took:?}");
         assert!(!out.contains("global/small-commits"), "existing: {existing}, {out}");
         let errors: Vec<Value> = log_of(&w, "error").iter().map(|e| e["error"].clone()).collect();
         assert_eq!(errors, [json!("database is locked")], "existing: {existing}");
@@ -7728,10 +7828,8 @@ fn github_world(name: &str) -> (World, PathBuf) {
     put(&w.home.join(".monot/extract.toml"), &format!("provider = \"claude-code\"\nextract = false\ngithub = \"{APP}, {WEB}\"\n"));
     let (gh, log) = (w.root.join("bin/gh"), w.root.join("gh"));
     let log = log.display();
-    put(&gh, &format!("#!/bin/sh\necho \"$*\" >> '{log}/calls'\n{{ env; pwd; cat; }} >> '{log}/context'\n. '{log}'/\"$3/$4\"\n"));
+    program(&gh, &format!("#!/bin/sh\necho \"$*\" >> '{log}/calls'\n{{ env; pwd; cat; }} >> '{log}/context'\n. '{log}'/\"$3/$4\"\n"));
     fs::create_dir_all(w.root.join("gh")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
     let repo = w.home.join(".monot/repos").join(APP);
     (w, repo)
 }

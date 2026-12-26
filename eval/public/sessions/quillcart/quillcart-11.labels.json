@@ -1,0 +1,27 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/reminder-job-location",
+        "quillcart/mail-hourly-limit",
+        "quillcart/mail-outbox-in-development",
+        "quillcart/credit-note-is-negative-invoice"
+      ],
+      "near_miss": [
+        "quillcart/qc-88-reminder-wording",
+        "quillcart/migrations-never-edited"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "global/docker-memory-limit",
+        "quillcart/image-build-needs-cgo",
+        "quillcart/go-1-24-needed"
+      ],
+      "near_miss": [
+        "quillcart/release-make-target",
+        "quillcart/pdf-font-embedded"
+      ]
+    }
+  }
+}

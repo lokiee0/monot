@@ -1495,12 +1495,13 @@ fn the_useful_rate_adds_every_route_of_a_pushed_record() {
 }
 
 #[test]
-fn the_useful_rate_adds_all_four_kinds() {
+fn the_useful_rate_adds_all_five_kinds() {
     let all = useful(&[json!({
         "used_signal": {"yes": 1, "judged": 2}, "picks_used": {"yes": 1, "judged": 3},
         "push_used": {"settle": {"yes": 1, "judged": 5}}, "hot_used": {"yes": 4, "judged": 10},
+        "grep_used": {"yes": 6, "judged": 10},
     })]);
-    assert!(share(&all, "35%"), "{all:#?}");
+    assert!(share(&all, "43%"), "{all:#?}");
 }
 
 #[test]

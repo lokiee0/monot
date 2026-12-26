@@ -1,0 +1,24 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/summary-rounds-delay-up",
+        "tidepool/tests-need-fake-clock",
+        "tidepool/tid-166-flaky-poller-test"
+      ],
+      "near_miss": [
+        "tidepool/tid-142-full-jitter",
+        "tidepool/backoff-cap-30s",
+        "tidepool/gauge-api-ban-after-fast-retries",
+        "builtin/tidepool/feedback-single-test-first",
+        "tidepool/backfill-script-location"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "global/gh-two-accounts",
+        "global/plain-pr-text"
+      ]
+    }
+  }
+}

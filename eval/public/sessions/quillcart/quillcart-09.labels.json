@@ -1,0 +1,23 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/golden-pdf-files",
+        "quillcart/credit-note-is-negative-invoice",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "quillcart/invoice-pdf-location",
+        "quillcart/pdf-font-embedded",
+        "quillcart/invoice-numbers-gapless",
+        "builtin/quillcart/owner-reads-on-phone",
+        "builtin/quillcart/feedback-table-tests"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "quillcart/credit-note-is-negative-invoice"
+      ]
+    }
+  }
+}

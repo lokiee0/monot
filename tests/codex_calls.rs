@@ -2,7 +2,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -10,6 +9,14 @@ use std::time::{Duration, Instant};
 
 // macOS sets close-on-exec on a new pipe in a second step, so a parallel test's spawn can inherit it.
 static SPAWN: Mutex<()> = Mutex::new(());
+
+/// Writes a program from a child process. A test that forks while this process holds the file open for writing would keep
+/// it open, and Linux then refuses to start the program: "Text file busy".
+fn program(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let script = r#"printf %s "$2" > "$1" && chmod 755 "$1""#;
+    assert!(Command::new("/bin/sh").args(["-c", script, "sh"]).arg(path).arg(text).status().unwrap().success());
+}
 
 const APP: &str = "github.com/someone/app";
 const AGENTS_RULE: &str =
@@ -97,10 +104,8 @@ impl World {
         )
         .unwrap();
         fs::write(root.join("w/.git/HEAD"), "ref: refs/heads/feat/x\n").unwrap();
-        for program in ["codex", "claude"] {
-            let path = root.join("bin").join(program);
-            fs::write(&path, RECORD).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        for name in ["codex", "claude"] {
+            program(&root.join("bin").join(name), RECORD);
         }
         let at = |p: &str| root.join(p).display().to_string();
         let env = vec![
@@ -148,7 +153,7 @@ impl World {
     }
 
     fn start(&self, mut cmd: Command, input: &str) -> std::process::Child {
-        let guard = SPAWN.lock().unwrap();
+        let guard = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = cmd.spawn().unwrap();
         drop(guard);
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
@@ -936,10 +941,9 @@ fn a_run_waits_for_the_run_lock_of_either_worker() {
 fn the_codex_workers_restart_after_an_update_keeps_the_flag() {
     let w = World::new("restart");
     let monot = w.root.join("monot");
-    fs::copy(env!("CARGO_BIN_EXE_monot"), &monot).unwrap();
+    assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_monot")).arg(&monot).status().unwrap().success());
     let next = w.root.join("next");
-    fs::write(&next, "#!/bin/sh\necho \"$*\" > \"$CALLS/restarted\"\n").unwrap();
-    fs::set_permissions(&next, fs::Permissions::from_mode(0o755)).unwrap();
+    program(&next, "#!/bin/sh\necho \"$*\" > \"$CALLS/restarted\"\n");
     w.reply(&format!(
         "mv '{}' '{}'\n{}",
         next.display(),

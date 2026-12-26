@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "2026-01-09T05:03:01Z", "promptId": "p-used", "message": {"content": "fix src/held.rs"}}
+{"type": "assistant", "timestamp": "2026-01-09T05:03:05Z", "message": {"id": "m-p-used-1767934981000", "content": [{"type": "text", "text": "KEY-42 it is"}]}}

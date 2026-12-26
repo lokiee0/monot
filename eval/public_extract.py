@@ -48,9 +48,11 @@ class Failed(Exception):
 
 
 def load(root=public.SET):
-    """Per repo of `root` that has a questions file: its questions, its sessions of `public.load` and its sessions with
-    nothing to save."""
+    """Per repo of `root` that has a questions file: its questions, its sessions of `public.load` that no program typed a
+    prompt into, and its sessions with nothing to save."""
     _, sessions = public.load(root)
+    # The sessions with a brief test recall, not extraction, and no question asks about them.
+    sessions = [s for s in sessions if not any(t["relayed"] for t in s["real"])]
     repos, top = {}, os.path.join(root, "questions")
     for path in sorted(glob.glob(os.path.join(top, "*.json"))):
         repo = os.path.basename(path)[:-5]

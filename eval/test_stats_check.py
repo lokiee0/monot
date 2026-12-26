@@ -46,12 +46,12 @@ class StatsCheck(unittest.TestCase):
         with open(path, "w") as fh:
             fh.write("".join(json.dumps(line) + "\n" for line in lines))
 
-    def run_check(self, lines, uses_line):
+    def run_check(self, lines, uses_line, idents=("/pull/345",)):
         self.put(os.path.join(self.projects, "p", "s1.jsonl"), lines)
         self.put(os.path.join(self.home, "log", "monot.jsonl"), [
             dict(event="recall", session="s1", at=at(1), started_at=at(1), prompt_hash=harness.fnv(PROMPT),
                  candidates=[dict(address=ADDRESS)], injected=[ADDRESS, "a/pushed/record"],
-                 identifiers={ADDRESS: ["/pull/345"]})])
+                 identifiers={ADDRESS: list(idents)})])
         row = dict(day="2026-01-05", written_at=at(0, "2026-01-07"), cached_input=dict(read=90, total=100),
                    models={"model-a": dict(sessions=1)})
         self.put(os.path.join(self.home, "stats", "daily.jsonl"), [row])
@@ -63,7 +63,7 @@ class StatsCheck(unittest.TestCase):
                             said(3, "m1", "a"), said(4, "m1", "b"),
                             said(5, "m2", "side", isSidechain=True),
                             user(6, "later", day="2026-01-06"), said(7, "m3", "c", model="model-b", day="2026-01-06")],
-                           dict(delivered=1, used=0, sessions_used=0))
+                           dict(delivered=1, judged=0, used=0, sessions_used=0))
         day = r["per_day"]["2026-01-05"]
         self.assertEqual((day["read"], day["total"], day["models"]), (90, 100, {"model-a": 1}))
         self.assertEqual((r["over"], r["uses_differences"]), ([], []))
@@ -72,23 +72,39 @@ class StatsCheck(unittest.TestCase):
         longer = PROMPT.replace("/pull/345", "/pull/3456")
         with mock.patch(__name__ + ".PROMPT", longer):
             r = self.run_check([user(1, longer), said(2, "m1", "opening /pull/345 now")],
-                               dict(delivered=1, used=1, sessions_used=1))
+                               dict(delivered=1, judged=1, used=1, sessions_used=1))
         self.assertEqual(r["uses_differences"], [])
 
-    def test_an_identifier_the_prompt_holds_is_not_a_use(self):
-        r = self.run_check([user(1, PROMPT), said(2, "m1", "opening /pull/345 now")],
-                           dict(delivered=1, used=0, sessions_used=0))
+    def test_a_line_whose_identifiers_the_prompt_holds_is_not_judged(self):
+        r = self.run_check([user(1, PROMPT), said(2, "m1", "opening /pull/345 now, per export-notes")],
+                           dict(delivered=1, judged=0, used=0, sessions_used=0))
+        self.assertEqual(r["uses_differences"], [])
+
+    def test_the_backticks_of_the_line_are_no_part_of_what_the_prompt_holds(self):
+        with mock.patch(__name__ + ".PROMPT", "why does drop_empty open /pull/345"):
+            r = self.run_check([user(1, "why does drop_empty open /pull/345"), said(2, "m1", "see `drop_empty`")],
+                               dict(delivered=1, judged=0, used=0, sessions_used=0), ["`drop_empty`", "/pull/345."])
+        self.assertEqual(r["uses_differences"], [])
+
+    def test_a_path_that_ends_the_memorys_sentence_is_a_use_without_its_dot(self):
+        r = self.run_check([user(1, PROMPT), said(2, "m1", "opened src/export.rs")],
+                           dict(delivered=1, judged=1, used=1, sessions_used=1), ["src/export.rs.", "_/."])
+        self.assertEqual(r["uses_differences"], [])
+
+    def test_a_uses_file_without_judged_counts_0_judged(self):
+        r = self.run_check([user(1, PROMPT), said(2, "m1", "no")], dict(delivered=1, used=0, sessions_used=0))
         self.assertEqual(r["uses_differences"], [])
 
     def test_a_queued_prompt_does_not_take_a_neighbouring_turn(self):
         queued = dict(type="queue-operation", operation="enqueue", timestamp=stamp(1), content=PROMPT)
         r = self.run_check([user(3, "another prompt"), queued, said(4, "m1", "per export-notes")],
-                           dict(delivered=1, used=1, sessions_used=1))
-        self.assertEqual({d[4] for d in r["uses_differences"]}, {stats_check.CAUSES[1][0]})
+                           dict(delivered=1, judged=1, used=1, sessions_used=1))
+        self.assertEqual({d[4] for d in r["uses_differences"]}, {stats_check.CAUSES[0][0]})
 
     def test_a_quoted_file_name_is_a_use_and_a_wrong_count_is_unexplained(self):
-        r = self.run_check([user(1, PROMPT), said(2, "m1", "per export-notes, done")],
-                           dict(delivered=4, used=1, sessions_used=1))
+        with mock.patch(__name__ + ".PROMPT", "fix the export"):
+            r = self.run_check([user(1, "fix the export"), said(2, "m1", "per export-notes, done")],
+                               dict(delivered=4, judged=1, used=1, sessions_used=1))
         self.assertEqual([d[1:] for d in r["uses_differences"]], [("delivered", 4, 1, "unexplained")])
         self.assertEqual([d[1] for d in r["over"]], ["delivered"])
 

@@ -4,9 +4,9 @@
     python3 eval/demote_replay.py --held-out SET:RUN [--dev SET:RUN ...]
 
 SET and RUN are as in hot_boost.py. Arm A is the reference run's gate, picks left out. Arm D removes from A's
-injections each memory that, on local days strictly before the case's day, the gate and the picks delivered D or more
-times and the used signal never said yes to, unless the identifier rule passes it (src/index.rs `gate`). The report
-goes to ~/.monot/eval/demote/report.md.
+injections each memory that, on local days strictly before the case's day, the used signal judged D or more times
+among the deliveries of the gate and the picks, and never said yes to, unless the identifier rule passes it
+(src/index.rs `gate`). The report goes to ~/.monot/eval/demote/report.md.
 """
 import os
 import re
@@ -24,17 +24,30 @@ SHIPPED = 5
 USEFUL_MAX = 0.20
 
 
-def delivered_days(log):
-    """{local day: {address: deliveries}}, as src/stats.rs `write_uses` counts them: with or without a transcript."""
+def judged_of(log, files, home=h.HOME_DIR):
+    """A recall or deliver line -> the memories it delivered that the used signal can judge."""
+    picks = {(e.get("prompt_id") or "", e.get("memory") or ""): e for e in log if e.get("event") == "pick"}
+    scans = {}
+
+    def of(e):
+        sid = e.get("session")
+        if sid not in scans:
+            scans[sid] = harness.scan(files[sid]) if sid in files else None
+        turns = scans[sid]["turns"] if scans[sid] else []
+        if e["event"] == "recall":
+            got = h.injection_verdicts(turns, e, home)
+            return [a for a, v in got[1] if v is not None] if got else []
+        got = h.pick_verdict(turns, e, picks, home)
+        return [e["memory"]] if got and got[1] is not None else []
+    return of
+
+
+def delivered_days(log, judged):
+    """{local day: {address: judged deliveries}}, as src/stats.rs `write_uses` counts them; `judged` is `judged_of`."""
     days = defaultdict(Counter)
     for e in log:
-        if e.get("event") == "recall":
-            got = h.gate_injections(e)
-        elif e.get("event") == "deliver" and e.get("memory"):
-            got = [e["memory"]]
-        else:
-            continue
-        days[h.local_day(e["at"])].update(got)
+        if e.get("event") in ("recall", "deliver"):
+            days[h.local_day(e["at"])].update(judged(e))
     return days
 
 
@@ -221,7 +234,7 @@ def main(argv):
     dev = [argv[i + 1] for i, x in enumerate(argv) if x == "--dev"]
     threshold = harness.binary_gate()[0]
     log = h.read_log()
-    delivered = delivered_days(log)
+    delivered = delivered_days(log, judged_of(log, h.transcripts()))
     sessions_of = b.counts_before(b.as_uses(b.use_days()))
     body, drops, verdicts, held_drops = [], [], {}, 0
     for title, spec in [("Held-out set", held)] + [("Develop set", x) for x in dev]:
@@ -246,8 +259,8 @@ def main(argv):
                    if passing else " No D passes."))
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     text = "\n".join(["# Demotion replay", "", "Written %s by eval/demote_replay.py. Gate threshold %.2f." % (now, threshold),
-                      "", "A memory is never used at D, for one case, when on local days before the case's day the gate "
-                      "and the picks delivered it D or more times and the used signal never said yes. Arm D=n drops such "
+                      "", "A memory is never used at D, for one case, when on local days before the case's day the used "
+                      "signal judged it D or more times among the gate's and the picks' deliveries and never said yes. Arm D=n drops such "
                       "injections unless the identifier rule passes them. Rerun: python3 eval/demote_replay.py %s" % " ".join(argv),
                       "", "## Verdict", "", verdict + " " + effect, "",
                       "The bar on the held-out set: precision higher, misses not higher, false injections lower, and the "

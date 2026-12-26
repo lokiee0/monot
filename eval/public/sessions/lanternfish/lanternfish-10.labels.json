@@ -1,0 +1,34 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/cron-runs-in-utc",
+        "lanternfish/email-images-absolute-url",
+        "lanternfish/email-templates-plain-text",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "lanternfish/waitlist-offer-30-minutes",
+        "lanternfish/booking-cancel-window"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "lanternfish/cron-runs-in-utc"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "lanternfish/waitlist-offer-30-minutes",
+        "lanternfish/e2e-needs-seeded-db",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "lanternfish/waitlist-flag-staff-only",
+        "lanternfish/email-templates-plain-text",
+        "lanternfish/email-images-absolute-url",
+        "lanternfish/cron-runs-in-utc"
+      ]
+    }
+  }
+}

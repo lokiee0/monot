@@ -1,0 +1,19 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [],
+      "near_miss": [
+        "quillcart/release-make-target",
+        "quillcart/golden-pdf-files",
+        "quillcart/migrations-never-edited",
+        "quillcart/money-is-int-cents",
+        "builtin/quillcart/owner-reads-on-phone"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "quillcart/mail-outbox-in-development"
+      ]
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "quillcart/vat-follows-delivery-country",
+        "quillcart/money-is-int-cents",
+        "builtin/quillcart/feedback-table-tests",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "quillcart/accounting-export-location",
+        "quillcart/nightly-export-0130",
+        "quillcart/qc-102-xi-counts-as-eu",
+        "quillcart/round-lines-half-even",
+        "quillcart/customer-export-without-notes",
+        "quillcart/credit-note-is-negative-invoice"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "quillcart/migrations-never-edited",
+        "global/gh-two-accounts"
+      ],
+      "near_miss": [
+        "quillcart/invoice-list-page-size",
+        "quillcart/invoice-numbers-gapless",
+        "quillcart/sqlite-one-writer",
+        "quillcart/nightly-export-0130"
+      ]
+    }
+  }
+}
