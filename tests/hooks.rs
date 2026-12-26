@@ -4497,6 +4497,13 @@ fn a_waiting_pick_is_dropped_when_its_memory_was_flagged_changed_or_deleted() {
     assert!(log_of(&w, "deliver").is_empty() && log_of(&w, "error").is_empty());
     assert!(session_of(&w, "S")["ledger"].as_array().is_none_or(Vec::is_empty), "a dropped pick is not in the session ledger");
     assert_eq!(p.requests().len(), 4, "the delivery calls no model");
+
+    let (out, _) = why(&w, &[]);
+    let got = squeezed(&out);
+    for (reason, rows) in [("changed", 2), ("flagged", 1), ("deleted", 1)] {
+        let row = format!("pick walrus-header not delivered, the memory was {reason} while the pick waited\n");
+        assert_eq!(got.matches(&row).count(), rows, "{reason}: {out}");
+    }
 }
 
 #[test]
