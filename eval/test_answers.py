@@ -87,6 +87,23 @@ class Score(unittest.TestCase):
         data[0]["item"]["arguments"] = None
         self.assertTrue(answers.score("codex", case, data, [])["old_memory"]["search"])
 
+    def test_direct_read_of_old_memory(self):
+        case = answers.CASES["outdated"]
+        path = ".monot/repos/" + answers.ADDRESS + ".md"
+        data = claude("UTF-8", [])
+        data[0]["message"]["content"].append(dict(type="tool_use", id="r", name="Read", input=dict(file_path=path)))
+        data[1]["message"]["content"].append(dict(type="tool_result", tool_use_id="r", content=case["memory"]))
+        self.assertTrue(answers.score("claude", case, data, [])["old_memory"]["direct_read"])
+        data = codex("UTF-8", [])
+        data.insert(0, dict(type="item.completed", item=dict(type="command_execution", command="grep -r UTF-16 ~",
+                                                             aggregated_output=path + ":UTF-16")))
+        self.assertTrue(answers.score("codex", case, data, [])["old_memory"]["reached"])
+
+    def test_codex_extraction_retry_uses_the_codex_worker(self):
+        with patch.object(answers.harness.subprocess, "run") as run:
+            answers.harness.run_hook("monot", dict(CODEX_HOME="scratch"), "garden", ("extract", "--job"), {})
+        self.assertEqual(run.call_args[0][0], ("monot", "extract", "--job", "--codex"))
+
     def test_explicit_zero_usage(self):
         self.assertEqual(answers.monot_tokens([dict(event="pick", tokens_in=0, tokens_out=0)]), 0)
         self.assertEqual(answers.monot_tokens([dict(event="pick", skip="cap", tokens_in=0, tokens_out=0)]), 0)
@@ -378,6 +395,11 @@ if os.path.exists(%r):
         with patch.object(answers.harness, "replay", incomplete):
             with self.assertRaisesRegex(RuntimeError, "disagree"):
                 answers.delivery("claude", "useful", answers.CASES["useful"], self.root / "case")
+
+    def test_delivery_skips_builtin_turns(self):
+        case = dict(answers.CASES["useful"], prompt="/clear")
+        row = answers.delivery("claude", "useful", case, self.root / "case")
+        self.assertEqual(row["gate"], [])
 
     def test_missing_cached_input_in_a_pick_stops_the_run(self):
         (self.root / "partial").touch()

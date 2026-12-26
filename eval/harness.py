@@ -439,12 +439,12 @@ def rollout(env, s):
 
 def run_hook(binary, env, folder, args, payload, check=False):
     """What one hook prints when its coding agent runs it in `folder`. An `env` with a CODEX_HOME is Codex's: `--codex`,
-    or `coding_agent` in a job's input, and `turn_id` in place of `prompt_id`. Else it is Claude Code's."""
+    or `coding_agent` in a capture job's input, and `turn_id` in place of `prompt_id`. Else it is Claude Code's."""
     if "CODEX_HOME" not in env:
         env = dict(env, CLAUDE_PROJECT_DIR=folder)
     else:
         payload = {"turn_id" if k == "prompt_id" else k: v for k, v in payload.items()}
-        if args[-1] == "--job":
+        if args[-1] == "--job" and args != ("extract", "--job"):
             payload["coding_agent"] = "codex"
         else:
             args += ("--codex",)

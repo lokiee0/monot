@@ -347,12 +347,13 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepa
     finally:
         harness.HOME, tempfile.tempdir = keep
     got, order = {}, sorted(marks.items(), key=lambda mark: mark[1])
+    builtin = {(s["sid"], i) for s in sessions for i, turn in enumerate(s["turns"]) if turn["builtin"]}
     for k, ((sid, i), start) in enumerate(order):
         end = order[k + 1][1] if k + 1 < len(order) else len(events)
         recall = next((e for e in events[start:end] if e.get("event") == "recall" and e.get("session") == sid), {})
         scored = {c["address"] for c in recall.get("candidates", [])}
         injected = [a for a in recall.get("injected", []) if a in scored]
-        if check_delivery:
+        if check_delivery and (sid, i) not in builtin:
             text = contexts[sid, i]
             if not recall or any((a + ":" in text) != (a in injected) for a in back):
                 raise RuntimeError("recall log and hook context disagree")

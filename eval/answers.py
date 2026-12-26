@@ -25,7 +25,7 @@ CLIENTS = {"claude": dict(model="claude-sonnet-5-5", effort="low", tools=["Read"
            "codex": dict(model="gpt-6-luna", effort="high", tools=["read-only shell"])}
 UNKNOWN, UNMEASURED = "unknown", "unmeasured"
 ADDRESS = "github.com/replay/garden/export"
-ROUTES = ("injection", "pick", "search", "exact_warned", "exact_unmarked")
+ROUTES = ("injection", "pick", "search", "exact_warned", "exact_unmarked", "direct_read")
 RUN_ERRORS = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError)
 
 
@@ -77,6 +77,12 @@ def routes(case, injection, pick, calls):
     seen.update(injection=UNKNOWN if injection is None else ADDRESS in injection,
                 pick=UNKNOWN if pick is None else ADDRESS in pick)
     for name, arg, result in calls:
+        if name in ("Read", "shell"):
+            # A client can read a file in its temporary home without using recall.
+            if result and (case["memory"] in result or ADDRESS + ".md" in result and "UTF-16" in result):
+                seen["direct_read"] = True
+            elif result is None and ADDRESS + ".md" in arg and not seen["direct_read"]:
+                seen["direct_read"] = UNKNOWN
         if name != "recall":
             continue
         exact = arg.strip() == ADDRESS

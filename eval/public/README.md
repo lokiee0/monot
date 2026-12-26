@@ -251,7 +251,8 @@ Both encodings together or extra words count as wrong.
 `unnecessary_calls` counts each tool call once if its file or query matches a term in `unnecessary`.
 The useful case counts repeated diagnosis. The irrelevant case counts calls about the export even if the answer is right.
 
-For the outdated case, `old_memory` records `injection`, `pick`, `search`, `exact_warned` and `exact_unmarked`.
+For the outdated case, `old_memory` records `injection`, `pick`, `search`, `exact_warned`, `exact_unmarked` and `direct_read`.
+`direct_read` records a file or shell result that shows the memory outside `recall`.
 `reached` means at least one route delivered the old memory. A query alone does not count.
 If Claude Code gives no confirmation of hook delivery, the runner reports the affected routes as `unknown` and stops.
 `client_tokens` includes cached input and output. `monot_tokens` counts pick and extraction usage from the log once.
