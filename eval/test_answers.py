@@ -222,7 +222,10 @@ else:
     print("notice before the answer")
     print(json.dumps(dict(diagnostic="notice")))
     if "--include-hook-events" in sys.argv and os.environ.get("CLAUDE_CODE_EMIT_USER_PROMPT_SUBMIT_HOOK_EVENTS") == "1":
-        print(json.dumps(dict(type="system", subtype="init", tools=["Read", "mcp__plugin_monot_monot__recall"])))
+        tools = ["Read"]
+        if os.environ.get("MCP_CONNECTION_NONBLOCKING") == "0":
+            tools.append("mcp__plugin_monot_monot__recall")
+        print(json.dumps(dict(type="system", subtype="init", tools=tools)))
         settings = json.loads(sys.argv[sys.argv.index("--settings") + 1])
         cmd = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         output = open(shlex.split(cmd)[1]).read()

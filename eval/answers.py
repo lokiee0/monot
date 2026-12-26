@@ -480,7 +480,7 @@ def live(client, case, on, root, login):
             shutil.copyfile(login, auth)
             account = public.codex_account(auth)
     else:
-        env.update(CLAUDE_CODE_ENTRYPOINT="cli")
+        env.update(CLAUDE_CODE_ENTRYPOINT="cli", MCP_CONNECTION_NONBLOCKING="0")
         env["CLAUDE_CODE_EMIT_USER_PROMPT_SUBMIT_HOOK_EVENTS"] = "1"
         if "CLAUDE_CODE_OAUTH_TOKEN" in os.environ:
             env["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
