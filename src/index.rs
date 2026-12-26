@@ -349,6 +349,12 @@ fn own_address(path: &Path, given: &str) -> String {
     names.join("/")
 }
 
+/// `Candidate::text` as the row of `file` gives it, so a read by address looks for a GitHub reference where a search does.
+pub(crate) fn reference_text(file: &str) -> String {
+    let m = parse(file);
+    format!("{}\n{}", m.description, head(&m.body, BODY_BYTES))
+}
+
 pub struct Index {
     conn: Connection,
     checks: github::Checks,
@@ -389,20 +395,24 @@ impl Index {
             .optional()
     }
 
-    /// The address that searches and flags know a file by: `app//x`, `app/./x` and, on macOS, `app/X` open the file of
-    /// `app/x`. It is `given` when a row of the file has that one. An origin change can leave two rows for one file, and
+    /// The address that searches and flags know a memory by: `app//x`, `app/./x` and, on macOS, `app/X` open the entry
+    /// of `app/x`. It is `given` when a row of the file has that one. An origin change can leave two rows for one file, and
     /// then the newest one is the one that searches print. No row has a file before a session of its repo runs, and then
     /// the file itself says its address.
     // ken: reads every row's path; filter in SQL when an address lookup shows in a profile.
     pub fn address_of(&self, path: &Path, given: &str) -> rusqlite::Result<String> {
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
         let (wanted, named) = (file_id(path), name(path));
+        let folder = path.parent().and_then(file_id);
         let mut rows = self.conn.prepare("SELECT path, address FROM files ORDER BY id DESC")?;
         let mut found: Vec<String> = rows
             .query_map([], |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
-            .filter(|(p, _)| name(p) == named && wanted.is_some() && file_id(p) == wanted)
+            // The same entry: a link in another folder opens this file too, and `forget` must not take that one.
+            .filter(|(p, _)| {
+                name(p) == named && wanted.is_some() && file_id(p) == wanted && p.parent().and_then(file_id) == folder
+            })
             .map(|(_, address)| address)
             .collect();
         Ok(match found.iter().any(|a| a == given) {

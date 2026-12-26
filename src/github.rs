@@ -455,9 +455,11 @@ fn read(repo: &str, number: u64, code: i32, out: &str) -> Result<(&'static str, 
     if pull.is_object() != (kind == "pull") {
         return Err(Fail::Reference(format!("the answer for #{number} does not say whether it is an issue or a pull request")));
     }
+    // Only an explicit null says that a pull request was closed without a merge.
+    let unmerged = kind == "issue" || pull.get("merged_at").is_some_and(Value::is_null);
     match (reply["state"].as_str(), pull["merged_at"].is_string()) {
         (Some("open"), false) => Ok((kind, "open")),
-        (Some("closed"), false) => Ok((kind, "closed")),
+        (Some("closed"), false) if unmerged => Ok((kind, "closed")),
         (Some("closed"), true) => Ok((kind, "merged")),
         _ => Err(Fail::Reference(format!("the answer for #{number} has no status that Monot knows"))),
     }

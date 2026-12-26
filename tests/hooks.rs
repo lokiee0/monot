@@ -2848,6 +2848,24 @@ fn an_older_session_does_not_undo_a_flagged_correction() {
 }
 
 #[test]
+fn a_status_adds_a_detail_to_a_newer_memory_only_without_a_flag() {
+    // The session saw the status after the flag, and the correction was stored after that.
+    for flagged in [false, true] {
+        let (w, repo) = corrected_world(&format!("status-detail-{flagged}"), "The walrus export writes UTF-8", 40);
+        if flagged {
+            flag_walrus(&w, 60);
+        }
+        let stored = read(&repo, "walrus-encoding");
+        finish_utf16_session(&w, "state", (50, 49), json!([utf16(0, "replace")]));
+        let text = read(&repo, "walrus-encoding");
+        match flagged {
+            true => assert_eq!(text, stored),
+            false => assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "{text}"),
+        }
+    }
+}
+
+#[test]
 fn an_older_session_does_not_end_an_active_flag() {
     for action in ["replace", "reconcile"] {
         let (w, repo) = corrected_world(&format!("older-active-{action}"), "The walrus export writes UTF-16", 180);
@@ -3158,6 +3176,32 @@ fn two_repos(name: &str, ssh: bool) -> (World, World) {
 }
 
 const ASKED: &str = "which walrus export encoding do we write";
+
+#[test]
+fn forget_removes_a_link_at_a_memory_address_and_keeps_its_target() {
+    for (global, hard) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (demo, other) = two_repos(&format!("forget-link-{global}-{hard}"), false);
+        // A symlink has no row, and a hard link has none before a session of its repo runs. The target has one.
+        let caller = if hard { &other } else { &demo };
+        let dir = if global { demo.home.join(".monot/global") } else { caller.builtin_dir() };
+        demo.memory(&dir, "walrus", "gotcha", OLD, "The walrus export", "Kept.");
+        let target = dir.join("walrus.md");
+        let link = demo.home.join(".monot/repos/github.com/example/demo/walrus.md");
+        fs::remove_file(&link).unwrap();
+        match hard {
+            true => fs::hard_link(&target, &link).unwrap(),
+            false => std::os::unix::fs::symlink(&target, &link).unwrap(),
+        }
+        let kept = fs::read_to_string(&target).unwrap();
+        let mut m = Mcp::start(caller);
+        m.tool("recall", json!({"query": "walrus"}));
+        let id = "github.com/example/demo/walrus";
+        let (text, failed) = m.tool("forget", json!({"id": id}));
+        assert!(!failed && text.starts_with(&format!("Forgot {id} (")), "global {global}, hard {hard}: {text}");
+        assert_eq!(fs::read_to_string(&target).ok(), Some(kept), "global {global}, hard {hard}");
+        assert!(link.symlink_metadata().is_err(), "global {global}, hard {hard}");
+    }
+}
 
 /// `other` flags the memory as `spelled`. It then warns at every address in `reads`, and `demo` hides it everywhere.
 fn flagged_from_other(name: &str, ssh: bool, spelled: &str, exact: &str, reads: &[&str]) {
@@ -7754,6 +7798,23 @@ fn no_prompt_tool_hook_or_recall_calls_gh() {
 }
 
 #[test]
+fn a_read_by_address_looks_for_a_number_only_where_a_search_does() {
+    let (w, repo) = github_world("gh-read-limit");
+    walrus_order(&w, &repo);
+    let far = "word ".repeat(900) + "See #165.";
+    w.memory(&repo, "walrus-long", "decision", &format!("{OLD}about: PR #166\n"), "A long walrus note", &far);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    github_job(&w);
+    let mut m = Mcp::start(&w);
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+    assert!(read.starts_with("[GitHub, checked "), "the numbers are checked: {read}");
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-long")}));
+    assert!(!read.contains("[GitHub"), "after 4,096 bytes of the body, or in the frontmatter: {read}");
+}
+
+#[test]
 fn a_github_check_changes_no_memory_and_a_later_correction_wins() {
     let (w, repo) = github_world("gh-unchanged");
     walrus_order(&w, &repo);
@@ -7803,6 +7864,10 @@ fn a_failed_github_check_keeps_the_last_status_and_its_time() {
     bare_pull.as_object_mut().unwrap().remove("pull_request");
     let mut pull_issue = issue(APP, 165, "closed");
     pull_issue["pull_request"] = json!({"merged_at": null});
+    let mut no_merged_at = pull(APP, 165, "closed", None);
+    no_merged_at["pull_request"] = json!({});
+    let mut false_merged_at = pull(APP, 165, "closed", None);
+    false_merged_at["pull_request"]["merged_at"] = json!(false);
     let cases = [
         (say(&bare_pull, 0), "does not say whether it is an issue or a pull request", false),
         (say(&pull_issue, 0), "does not say whether it is an issue or a pull request", false),
@@ -7816,6 +7881,8 @@ fn a_failed_github_check_keeps_the_last_status_and_its_time() {
         (say(&issue(WEB, 165, "closed"), 0), "not about that issue", false),
         (say(&issue(APP, 165, "gone"), 0), "no status that Monot knows", false),
         (say(&merged_open, 0), "no status that Monot knows", false),
+        (say(&no_merged_at, 0), "no status that Monot knows", false),
+        (say(&false_merged_at, 0), "no status that Monot knows", false),
     ];
     for (i, (script, why, stops)) in cases.into_iter().enumerate() {
         github_ages(&w, &repo, 61);
