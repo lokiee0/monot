@@ -85,6 +85,16 @@ class Score(unittest.TestCase):
         self.assertEqual(answers.monot_tokens([dict(event="pick", tokens_in=0, tokens_out=0)]), 0)
         self.assertEqual(answers.monot_tokens([dict(event="pick", skip="cap", tokens_in=0, tokens_out=0)]), 0)
 
+    def test_claude_auxiliary_usage_counts_once(self):
+        data = claude("UTF-8", [])
+        data[-1]["modelUsage"] = dict(main=dict(inputTokens=10, cacheCreationInputTokens=2,
+                                               cacheReadInputTokens=3, outputTokens=5),
+                                      other=dict(inputTokens=8, cacheCreationInputTokens=0,
+                                                 cacheReadInputTokens=0, outputTokens=1))
+        self.assertEqual(answers.claude(data)[1], 29)
+        del data[-1]["modelUsage"]["other"]["outputTokens"]
+        self.assertEqual(answers.claude(data)[1], "unknown")
+
     def test_claude_has_the_recall_tool_named_in_the_hook(self):
         args = answers.command("claude", True, "context")
         servers = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]
@@ -93,6 +103,10 @@ class Score(unittest.TestCase):
         hidden = args[args.index("--disallowed-tools") + 1].split(",")
         self.assertEqual({name.split("__")[-1] for name in hidden}, {"remember", "forget", "flag", "stats", "history"})
         self.assertNotIn(answers.harness.MCP_RECALL, hidden)
+        settings = json.loads(args[args.index("--settings") + 1])
+        self.assertIn("UserPromptSubmit", settings["hooks"])
+        self.assertNotIn("--append-system-prompt", args)
+        self.assertFalse(any("developer_instructions" in arg for arg in answers.command("codex", True, "context")))
 
     def test_extraction_keeps_intermediate_text_and_file_calls_once(self):
         case = answers.CASES["outdated"]
@@ -181,8 +195,10 @@ if "claude" in sys.argv[0]:
 else:
     print(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=result))))
     print(json.dumps(dict(type="turn.completed", usage=usage)))
+if os.path.exists(%r):
+    sys.exit(1)
 """ % (str(self.calls), str(self.root / "refresh"), str(self.root / "missing"), str(self.root / "partial"),
-       str(self.root / "codex-partial")))
+       str(self.root / "codex-partial"), str(self.root / "failure")))
             program.chmod(0o755)
 
     def invoke(self, *args):
@@ -235,6 +251,27 @@ else:
         self.assertEqual(report["rows"][1]["total_tokens"], "unmeasured")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
 
+    def test_client_failure_preserves_known_usage(self):
+        (self.root / "failure").touch()
+        run = self.invoke("--budget", "10000")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["measured_tokens"], 20)
+        self.assertEqual(report["rows"][0]["client_tokens"], 20)
+        self.assertEqual(report["rows"][1]["total_tokens"], "unmeasured")
+
+    def test_cleanup_failure_keeps_measured_totals(self):
+        def cleanup(tmp, *args):
+            tmp.cleanup()
+            raise OSError("cleanup")
+
+        with patch.object(answers.tempfile.TemporaryDirectory, "__exit__", cleanup), \
+                patch.object(answers, "live", return_value=dict(answer="TZ=UTC", total_tokens=20)):
+            report = answers.compare(10000, self.root / "auth.json")
+        self.assertEqual(report["measured_tokens"], 20)
+        self.assertEqual(report["rows"][0]["total_tokens"], 20)
+        self.assertEqual(report["rows"][1]["total_tokens"], "unmeasured")
+
     def test_partial_log_retries_before_reading_the_final_log(self):
         log = self.root / "log/monot.jsonl"
         lock = self.root / "extract/lock"
@@ -248,7 +285,9 @@ else:
         (self.root / "partial").touch()
         run = self.invoke("--budget", "10000")
         self.assertEqual(run.returncode, 1, run.stderr)
-        rows = json.loads(run.stdout)["rows"]
+        report = json.loads(run.stdout)
+        self.assertEqual(report["measured_tokens"], 40)
+        rows = report["rows"]
         self.assertEqual(rows[1]["client_tokens"], 20)
         self.assertEqual(rows[1]["monot_tokens"], "unknown")
         self.assertEqual(rows[1]["total_tokens"], "unknown")

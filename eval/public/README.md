@@ -238,6 +238,7 @@ python3 eval/answers.py --budget "$BUDGET"
 The runner starts a fresh session for each arm. It gives each client the same prompt and files with Monot off and on.
 Claude Code uses `claude-sonnet-5-5` at low effort with Read. Codex uses `gpt-6-luna` at high effort with a read-only shell.
 The on arm adds Monot's `recall` tool. Headless sessions skip Monot's hooks, so the runner calls the hooks itself.
+Claude Code gets the recall lines through a `UserPromptSubmit` hook. Codex gets the same kind of context before the task text.
 As in `clbench.py`, it waits for the pick and simulates a first Read to deliver it before the answer call.
 This can give the model a pick earlier than a person would see it.
 Extraction reads the prompt, assistant text and file calls after the session. It leaves out tool results and Monot's own calls.
@@ -256,7 +257,7 @@ It waits for the extraction worker to release its lock before it removes the tem
 `total_tokens` adds the two. Compare the totals for each pair to see the extra tokens.
 
 The budget applies across all rows. A session can exceed the remaining budget.
-The runner checks `measured_tokens` before it starts the next session.
+The runner checks `measured_tokens` before it starts the next session. If part of a total is unknown, it counts the known tokens.
 It stops on missing usage or a failed session. `stopped` gives the reason.
 Missing measurements show `unknown`. Rows that did not run show `unmeasured`.
 An incomplete run exits with status 1.

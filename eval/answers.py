@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -207,6 +208,11 @@ def claude(events):
                 results[b["tool_use_id"]] = text(b["content"])
     used = tokens(final.get("usage", {}), "input_tokens", "cache_creation_input_tokens",
                   "cache_read_input_tokens", "output_tokens")
+    # Per-model totals can include auxiliary calls. They overlap the main loop's usage.
+    if final.get("modelUsage"):
+        models = [tokens(u, "inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
+                  for u in final["modelUsage"].values()]
+        used = UNKNOWN if UNKNOWN in models or used == UNKNOWN else max(used, sum(models))
     answer = final.get("result") if not final.get("is_error") else None
     return answer, used, [(*call, results.get(key)) for key, call in calls.items()]
 
@@ -300,7 +306,7 @@ def score(client, case, events, log, injection="", pick=""):
                 monot_tokens=own, total_tokens=total, old_memory=routes(case, injection, pick, calls))
 
 
-def command(client, on, context):
+def command(client, on, context_file):
     settings = CLIENTS[client]
     model, effort = settings["model"], settings["effort"]
     if client == "claude":
@@ -311,8 +317,11 @@ def command(client, on, context):
             config = dict(mcpServers=dict(plugin_monot_monot=dict(command=harness.BINARY, args=["mcp"])))
             # Allowing recall alone does not hide the other MCP tools from the model.
             hidden = ["mcp__plugin_monot_monot__" + name for name in ("remember", "forget", "flag", "stats", "history")]
+            # Use the same UserPromptSubmit context as clbench, outside the instructions.
+            hook = dict(type="command", command="cat " + shlex.quote(str(context_file)))
+            config_hooks = dict(hooks=dict(UserPromptSubmit=[dict(hooks=[hook])]))
             args += ["--mcp-config", json.dumps(config), "--disallowed-tools", ",".join(hidden),
-                     "--append-system-prompt", context]
+                     "--settings", json.dumps(config_hooks)]
     else:
         args = ["codex", "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                 "--skip-git-repo-check", "--sandbox", "read-only", "-m", model, "-c", "model_reasoning_effort=" + effort,
@@ -320,8 +329,7 @@ def command(client, on, context):
         if on:
             args += ["-c", "mcp_servers.monot.command=" + json.dumps(harness.BINARY),
                      "-c", 'mcp_servers.monot.args=["mcp","--codex"]',
-                     "-c", 'mcp_servers.monot.enabled_tools=["recall"]',
-                     "-c", "developer_instructions=" + json.dumps(context)]
+                     "-c", 'mcp_servers.monot.enabled_tools=["recall"]']
     return args + ["-"] if client == "codex" else args
 
 
@@ -393,12 +401,23 @@ def live(client, case, on, root, login):
             raise RuntimeError("pick did not finish")
         # The clbench convention delivers the pick with a stand-in first Read, before the answer call.
         pick = hook("deliver", hook_event_name="PostToolUse", tool_name="Read", prompt_id="p1")
-    args = command(client, on, "\n".join([injection, pick]))
-    run = subprocess.run(args, input=case["prompt"], env=env, cwd=folder, text=True, capture_output=True, timeout=300)
-    if run.returncode:
-        raise RuntimeError("client exited %d" % run.returncode)
+    prompt = case["prompt"]
+    context_file = root / "context.json"
+    if on:
+        context = "\n".join([injection, pick]).strip()
+        if client == "claude":
+            context_file.write_text(json.dumps(dict(hookSpecificOutput=dict(hookEventName="UserPromptSubmit",
+                                                                            additionalContext=context))))
+        elif context:
+            prompt = context + "\n\n" + prompt
+    args = command(client, on, context_file)
+    run = subprocess.run(args, input=prompt, env=env, cwd=folder, text=True, capture_output=True, timeout=300)
     # The clients can print plain-text notices alongside their JSON events.
     events = [json.loads(line) for line in run.stdout.splitlines() if line.lstrip().startswith("{")]
+    if run.returncode:
+        if on:
+            log = None if missing.exists() else harness.read(log_path)
+        return dict(score(client, case, events, log, injection, pick), error="client exited %d" % run.returncode)
     if not events:
         raise RuntimeError("client returned no events")
     if on:
@@ -419,6 +438,17 @@ def live(client, case, on, root, login):
     return score(client, case, events, log, injection, pick)
 
 
+def scratch_dir():
+    """Codex's Linux sandbox can hide /dev/shm. Use the checkout's target in that case."""
+    directory = public.scratch_dir()
+    if directory == "/dev/shm":
+        directory = os.path.join(public.REPO, "target")
+        os.makedirs(directory, exist_ok=True)
+        if not harness.norm_path(directory + "/a.py", ""):
+            raise RuntimeError("no scratch path visible to both clients")
+    return directory
+
+
 def compare(budget, login):
     rows, used, reason = [], 0, None
     for client, settings in CLIENTS.items():
@@ -434,18 +464,21 @@ def compare(budget, login):
                 if reason:
                     continue
                 try:
-                    with tempfile.TemporaryDirectory(dir=public.scratch_dir()) as tmp:
+                    with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
                         row.update(live(client, case, on, Path(tmp), login))
                 except RUN_ERRORS as e:
                     reason = str(e)
-                    row["monot_tokens"] = UNKNOWN if on else 0
-                    row["total_tokens"] = UNKNOWN
-                    continue
+                    if row["total_tokens"] == UNMEASURED:
+                        row.update(answer=UNKNOWN, correct=UNKNOWN, unnecessary_calls=UNKNOWN, client_tokens=UNKNOWN,
+                                   old_memory=UNKNOWN, monot_tokens=UNKNOWN if on else 0, total_tokens=UNKNOWN)
                 if row["total_tokens"] == UNKNOWN:
+                    used += sum(n for n in (row["client_tokens"], row["monot_tokens"]) if type(n) is int)
                     reason = row.get("error", "unknown token usage")
-                else:
+                elif type(row["total_tokens"]) is int:
                     used += row["total_tokens"]
-                    if not row["answer"]:
+                    if row.get("error"):
+                        reason = row["error"]
+                    elif not row["answer"]:
                         reason = "no answer"
                     elif used >= budget:
                         reason = "token budget reached"
@@ -477,7 +510,8 @@ def main(argv=None):
         report = compare(args.budget, login)
     report["binary"] = binary
     print(json.dumps(report, indent=2))
-    return int(any(row["total_tokens"] in (UNKNOWN, UNMEASURED) or not row["answer"] for row in report["rows"]))
+    return int(any(row.get("error") or row["total_tokens"] in (UNKNOWN, UNMEASURED) or not row["answer"]
+                   for row in report["rows"]))
 
 
 if __name__ == "__main__":
