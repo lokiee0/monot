@@ -437,22 +437,22 @@ def rollout(env, s):
                         "rollout-%s-%s.jsonl" % (s["first"].strftime("%Y-%m-%dT%H-%M-%S"), s["sid"]))
 
 
-def run_hook(binary, env, folder, args, payload):
+def run_hook(binary, env, folder, args, payload, check=False):
     """What one hook prints when its coding agent runs it in `folder`. An `env` with a CODEX_HOME is Codex's: `--codex`,
-    or `coding_agent` in a job's input, and `turn_id` in place of `prompt_id`. Else it is Claude Code's."""
+    or `coding_agent` in a capture job's input, and `turn_id` in place of `prompt_id`. Else it is Claude Code's."""
     if "CODEX_HOME" not in env:
         env = dict(env, CLAUDE_PROJECT_DIR=folder)
     else:
         payload = {"turn_id" if k == "prompt_id" else k: v for k, v in payload.items()}
-        if args[-1] == "--job":
+        if args[-1] == "--job" and args != ("extract", "--job"):
             payload["coding_agent"] = "codex"
         else:
             args += ("--codex",)
     return subprocess.run((binary,) + args, input=json.dumps(dict(payload, cwd=folder)).encode(), env=env,
-                          capture_output=True).stdout
+                          capture_output=True, check=check).stdout
 
 
-def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False):
+def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False, contexts=None):
     """Every session's hooks through the binary in time order, in a stand-in world (ticket 16): a scratch home, one
     stand-in folder per worktree whose `.git` holds the origin URL, HEAD and refs, and each transcript copied turn by
     turn with its folder and home moved into the world. Returns what each session was pushed (real prompt number, text,
@@ -540,6 +540,8 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False)
                                **(dict(prompt_id="t%d" % i, transcript_path=st["copy"]) if picks or codex else {}))
                 timings += [ms] if t["real"] else []
                 text = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out.strip() else ""
+                if contexts is not None:
+                    contexts[sid, i] = text
                 text = text.split("\n\nRecalled memories from earlier sessions (Monot).")[0]
                 m = FRAME.match(text)
                 if m:
