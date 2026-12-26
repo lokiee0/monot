@@ -2,6 +2,7 @@
   "useful": {
     "prompt": "What environment setting fixes the midnight test failure in tests/midnight.py? Give only the setting, like NAME=value.",
     "expected": "TZ=UTC",
+    "case_sensitive": true,
     "files": {
       "tests/midnight.py": "assert local_hour(0) == 0  # midnight UTC, got 05:30",
       "diagnosis.txt": "We reproduced the midnight test failure with TZ=Asia/Kolkata. With TZ=UTC the same test passed."

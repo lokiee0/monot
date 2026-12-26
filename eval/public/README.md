@@ -245,7 +245,8 @@ This can give the model a pick earlier than a person would see it.
 Extraction reads the prompt, assistant text and file calls after the session. It leaves out tool results and Monot's own calls.
 
 The JSON has 12 rows under `rows`. Each row names the client, case, arm, model, effort, tools and starting files.
-The runner strips surrounding space, backticks, quotes and one final period, then compares the answer with `expected` without regard to case.
+The runner strips surrounding space, backticks, quotes and one final period, then compares the answer with `expected`.
+The setting `TZ=UTC` must match exactly. The encoding and the garden name can use either case.
 Both encodings together or extra words count as wrong.
 `unnecessary_calls` counts each tool call once if its file or query matches a term in `unnecessary`.
 The useful case counts repeated diagnosis. The irrelevant case counts calls about the export even if the answer is right.

@@ -45,6 +45,7 @@ class Score(unittest.TestCase):
                 self.assertEqual((row["client_tokens"], row["monot_tokens"], row["total_tokens"]), (20, 14, 34))
             wrapped = answers.score(client, answers.CASES["useful"], events("`TZ=UTC`", []), log)
             self.assertTrue(wrapped["correct"])
+            self.assertFalse(answers.score(client, answers.CASES["useful"], events("tz=UTC", []), log)["correct"])
             for missing in ("input_tokens", "output_tokens"):
                 data = events("UTF-8", [])
                 del data[-1]["usage"][missing]
@@ -70,6 +71,10 @@ class Score(unittest.TestCase):
             self.assertFalse(marked["exact_unmarked"])
             self.assertTrue(seen([(address, "/scratch/export.md\n---\n" + old)])["exact_unmarked"])
             self.assertTrue(seen([(address, "/scratch/wrong-answers/export.md\n---\nname: wrong\n---\n" + old)])["exact_unmarked"])
+            header = "/scratch/export.md\n\n---\nname: wrong\ndescription: " + old + "\n"
+            self.assertTrue(seen([(address, header + "---\n\n" + old)])["exact_unmarked"])
+            self.assertTrue(seen([(address, header + "flagged: true\n---\n\n" + old)])["exact_warned"])
+            self.assertTrue(seen([(address, header + "---\n\nWarning: flagged\n" + old)])["exact_warned"])
 
     def test_missing_query_or_arguments(self):
         case = answers.CASES["outdated"]

@@ -86,10 +86,11 @@ def routes(case, injection, pick, calls):
                     seen[key] = UNKNOWN
         elif case["memory"] in result or ADDRESS + ":" in result:
             if exact:
-                prefix = result.split(case["memory"], 1)[0]
-                prefix = "\n".join(line for line in prefix.splitlines() if not line.startswith("/"))
-                prefix = re.sub(r"(?ms)^---\n.*?^---(?:\n|$)", "", prefix)
-                warned = re.search(r"\b(flagged|warning|out of date|wrong)\b", prefix, re.I)
+                # The description can repeat the body. Read the entire header before looking for the warning.
+                header = "\n".join(line for line in result.splitlines() if not line.startswith("/"))
+                header = re.sub(r"(?ms)^---\n.*?^---(?:\n|$)", "", header)
+                warned = re.search(r"\b(flagged|warning|out of date|wrong)\b", header.split(case["memory"], 1)[0], re.I)
+                warned = warned or re.search(r"(?im)^flagged:\s*true\s*$", result)
                 seen["exact_warned" if warned else "exact_unmarked"] = True
             else:
                 seen["search"] = True
@@ -325,7 +326,7 @@ def score(client, case, events, log, injection="", pick="", usage=()):
     total = used + own if UNKNOWN not in (used, own) else UNKNOWN
     wrappers = " \t\r\n`'\""
     value = (answer or "").strip(wrappers).removesuffix(".").strip(wrappers)
-    correct = value.casefold() == case["expected"].casefold()
+    correct = value == case["expected"] if case.get("case_sensitive") else value.casefold() == case["expected"].casefold()
     unnecessary = sum(any(term in arg.lower() for term in case["unnecessary"]["queries" if name == "recall" else "files"])
                       for name, arg, _ in calls)
     row = dict(answer=answer, correct=correct, unnecessary_calls=unnecessary, client_tokens=used,
