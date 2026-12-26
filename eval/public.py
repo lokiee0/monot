@@ -263,11 +263,11 @@ def codex_plan(binary, env, auth):
     return calls
 
 
-def replay(binary, memories, sessions, root=SET, picks=False, codex=False):
+def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepare=None):
     """Every session through `harness.replay`, in time order, in one scratch home with no update check and no
     extraction. A memory is in the home from its `source` date on, and one without a date from the start, at the
     address the binary gives it there. Each stand-in folder holds the files of trees/<repo>/, so the rot check has a
-    tree to read.
+    tree to read. When given, prepare(env, folder) runs after the memories are in place at each session start.
 
     Without `picks` the home has picks off, and the replay is the gate alone. With `picks` the home is a default
     install (`plan_home`), and the replay also runs the other hooks that put a memory into a session: `habits` at each
@@ -316,6 +316,8 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copyfile(src, dst)
             back["builtin/%s/%s" % (harness.slug(folder), name) if scope == "builtin" else real] = address
+        if kind == 0 and prepare:
+            prepare(env, folder)
         transcript = dict(transcript_path=harness.rollout(env, s)) if codex else {}
         if kind == 0 and picks:
             listed = hook(binary, env, folder, sid, "habits", hook_event_name="SessionStart", source="startup", **transcript)

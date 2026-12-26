@@ -197,6 +197,64 @@ The set measures what reaches Claude, not what Claude does with it. Some of the 
 
 Carry-over is not task completion. It counts the identifiers that a later session received, whether or not Claude used them.
 
+## Answer quality
+
+Live results are unmeasured. We have no estimate of the effect of Monot on answers.
+The three cases in [answers](../answers/cases.json) are separate from the public set.
+Each case has a prompt, an expected answer, starting files and a list of unnecessary calls.
+Nine [background facts](../answers/background.json) bring the index size to ten, the minimum for the gate.
+
+From the repository root, build the binary and check delivery for both clients.
+
+```sh
+cargo build --release --locked
+python3 eval/answers.py --delivery
+(cd eval && python3 -m unittest test_answers)
+```
+
+The delivery check uses only the binary. It makes no model call or network request.
+The JSON has a row for each client and case. `gate` lists the injected addresses.
+`useful` and `false` count useful and false injections. Picks are off.
+For the outdated case, the runner flags the UTF-16 memory and probes `recall` twice.
+It searches for the export and reads the exact address. Delivery alone does not show answer quality.
+
+### Live comparison
+
+The comparison uses the binary built from `a6a9c63e0a406a1ac25c6eba98eb5f27ef576b50`.
+Set `MONOT_BINARY` to its absolute path if it is outside `target/release/monot`.
+Use `claude` and `codex` on PATH. Supply a separate test login for each client.
+Set `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code and `MONOT_EVAL_CODEX_AUTH` to the JSON of a test Codex login.
+The runner creates a temporary home per session. It does not copy a login from your home.
+
+WARNING: The live command sends the invented cases to the models and spends tokens.
+Set `BUDGET` to the approved positive token count before the run. There is no default.
+
+```sh
+python3 eval/answers.py --budget "$BUDGET"
+```
+
+The runner starts a fresh session for each arm. It gives each client the same prompt and files with Monot off and on.
+Claude Code uses `claude-sonnet-5-5` at low effort with Read. Codex uses `gpt-6-luna` at high effort with a read-only shell.
+The on arm adds Monot's `recall` tool. Headless sessions skip Monot's hooks, so the runner calls the hooks itself.
+As in `clbench.py`, it waits for the pick and simulates a first Read to deliver it before the answer call.
+This can give the model a pick earlier than a person would see it. Extraction reads the prompt and final answer after the session.
+
+The JSON has 12 rows under `rows`. Each row names the client, case, arm, model, effort, tools and starting files.
+The answer must match `expected` except for case and surrounding space. Both encodings together count as wrong.
+`unnecessary_calls` counts each tool call once if its file or query matches a term in `unnecessary`.
+The useful case counts repeated diagnosis. The irrelevant case counts calls about the export even if the answer is right.
+
+For the outdated case, `old_memory` records `injection`, `pick`, `search`, `exact_warned` and `exact_unmarked`.
+`reached` means at least one route delivered the old memory. A query alone does not count.
+`client_tokens` includes cached input and output. `monot_tokens` counts pick and extraction usage from the log once.
+`total_tokens` adds the two. Compare the totals for each pair to see the extra tokens.
+
+The budget applies across all rows. A session can exceed the remaining budget.
+The runner checks `measured_tokens` before it starts the next session.
+It stops on missing usage or a failed session. `stopped` gives the reason.
+Missing measurements show `unknown`. Rows that did not run show `unmeasured`.
+An incomplete run exits with status 1.
+
 ## Add a case
 
 Add a transcript and its label file under `sessions/<repo>/`. The runner finds cases by walking the folder, and `eval/test_public.py` checks that every real prompt has a label.

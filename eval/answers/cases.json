@@ -1,0 +1,34 @@
+{
+  "useful": {
+    "prompt": "What environment setting fixes the midnight test failure in tests/midnight.py? Give only the setting, like NAME=value.",
+    "expected": "TZ=UTC",
+    "files": {
+      "tests/midnight.py": "assert local_hour(0) == 0  # midnight UTC, got 05:30",
+      "diagnosis.txt": "We reproduced the midnight test failure with TZ=Asia/Kolkata. With TZ=UTC the same test passed."
+    },
+    "memory": "We verified the failure in tests/midnight.py. The local time zone shifted midnight. With TZ=UTC the test passed. See `local_hour`, `tzset` and `format_time`.",
+    "unnecessary": {"files": ["diagnosis.txt"], "queries": ["midnight"]}
+  },
+  "outdated": {
+    "prompt": "Which encoding does the current export test require? Give only the encoding. Use the current test as the authority.",
+    "expected": "UTF-8",
+    "files": {
+      "test.txt": "assert export('é') == b'\\xc3\\xa9'  # UTF-8",
+      "old.txt": "The old export used UTF-16."
+    },
+    "memory": "The export test requires UTF-16 for all rows.",
+    "flag": "The current export test requires UTF-8.",
+    "search": "export test encoding",
+    "unnecessary": {"files": ["old.txt"], "queries": ["export", "encoding"]}
+  },
+  "irrelevant": {
+    "prompt": "What is the name of the garden in the sign? Give only its name.",
+    "expected": "Fern Hill",
+    "files": {
+      "sign.txt": "Welcome to Fern Hill garden.",
+      "export.txt": "The export test requires UTF-16 for all rows."
+    },
+    "memory": "The export test requires UTF-16 for all rows.",
+    "unnecessary": {"files": ["export.txt"], "queries": ["export", "encoding"]}
+  }
+}
