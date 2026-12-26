@@ -1,4 +1,4 @@
-use crate::{codex, extract, git, index, record, update};
+use crate::{codex, extract, git, github, index, record, update};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
@@ -14,7 +14,8 @@ Usage: monot doctor
 
 Checks this install and prints one line per check: ok, fail or skip. skip means the check could not run.
 The checks run in this order: the monot binary on PATH, the Claude Code plugin, extract.toml, the Claude Code login,
-and the repo of the current folder. A fail line ends with the fix. The command exits 1 when a check fails.
+and the repo of the current folder with its GitHub check. A fail line ends with the fix. The command exits 1 when a
+check fails.
 It checks each coding agent that has Monot. It changes no memory or setting and spends no tokens.
 ";
 
@@ -109,6 +110,10 @@ pub fn run(env: &Env) -> (String, bool) {
         repo.1 = repo.1.replace("Claude Code", "Codex");
     }
     checks.push(("repo", repo));
+    if let Some(repo) = git::Repo::find(&env.cwd.to_string_lossy()) {
+        let (failing, text) = github::report(env.home, &repo);
+        checks.push(("github", if failing { fail(text) } else { ok(text) }));
+    }
     let text = checks
         .iter()
         .map(|(name, (state, text))| format!("{:<4} {name:<8} {text}\n", state.word()))

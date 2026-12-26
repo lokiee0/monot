@@ -100,7 +100,7 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
-fn a_healthy_install_prints_five_ok_lines_and_exits_0() {
+fn a_healthy_install_prints_six_ok_lines_and_exits_0() {
     let _guard = lock();
     let install = Install::new("healthy");
     install.with_monot();
@@ -108,7 +108,7 @@ fn a_healthy_install_prints_five_ok_lines_and_exits_0() {
     let out = install.doctor(&["bin", "claude-bin"], &[]);
     let lines = lines(&out);
     assert_eq!(out.status.code(), Some(0), "{lines:?}");
-    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_eq!(lines.len(), 6, "{lines:?}");
     assert!(lines.iter().all(|l| l.starts_with("ok ")), "{lines:?}");
     assert!(line(&lines, "binary").contains(env!("CARGO_PKG_VERSION")));
     assert!(
@@ -120,6 +120,43 @@ fn a_healthy_install_prints_five_ok_lines_and_exits_0() {
         !install.root.join("home/.monot").exists(),
         "doctor wrote into the Monot home"
     );
+}
+
+#[test]
+fn the_github_line_says_whether_the_check_is_on_its_last_success_and_its_last_failure() {
+    let _guard = lock();
+    let install = Install::new("github");
+    install.with_monot();
+    install.with_claude(env!("CARGO_PKG_VERSION"));
+    let home = install.root.join("home/.monot");
+    let toml = home.join("extract.toml");
+    let github = || {
+        let out = install.doctor(&["bin", "claude-bin"], &[]);
+        (line(&lines(&out), "github").to_string(), out.status.code())
+    };
+    let app = "github.com/someone/app";
+    let off = format!("ok   github   off for {app}. To turn it on, add it to the github line of {}: github = \"{app}\"", toml.display());
+    assert_eq!(github(), (off, Some(0)));
+
+    fs::create_dir_all(home.join("github")).unwrap();
+    fs::write(&toml, format!("github = \"github.com/someone/web, {app}\"\n")).unwrap();
+    assert_eq!(github(), (format!("ok   github   on for {app}; no successful check yet"), Some(0)));
+
+    let state = |failed_at: i64, why: &str, stopped: bool| {
+        let repo = serde_json::json!({"ok_at": 1_800_000_000_000i64, "failed_at": failed_at, "why": why, "stopped": stopped});
+        fs::write(home.join("github/state.json"), serde_json::json!({"repos": {app: repo}}).to_string()).unwrap();
+    };
+    let on = format!("on for {app}; last successful check 2027-01-15T08:00:00Z");
+    state(1_700_000_000_000, "an older failure", false);
+    assert_eq!(github(), (format!("ok   github   {on}"), Some(0)));
+    state(1_800_000_060_000, "#5 does not exist", false);
+    assert_eq!(github(), (format!("ok   github   {on}; the last attempt, at 2027-01-15T08:01:00Z, failed: #5 does not exist"), Some(0)));
+    state(1_800_000_060_000, "Run: gh auth login", true);
+    let failed = "; the last attempt, at 2027-01-15T08:01:00Z, failed, so Monot waits 15 minutes before the next one: Run: gh auth login";
+    assert_eq!(github(), (format!("fail github   {on}{failed}"), Some(1)));
+
+    fs::write(install.folder.join(".git/config"), "").unwrap();
+    assert!(github().0.contains("It can be on only for a repo with an origin remote"), "{}", github().0);
 }
 
 #[test]
@@ -182,7 +219,7 @@ fn no_claude_on_path_does_not_crash() {
     let out = install.doctor(&["bin"], &[]);
     let lines = lines(&out);
     assert_eq!(out.status.code(), Some(1), "{lines:?}");
-    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_eq!(lines.len(), 6, "{lines:?}");
     assert_eq!(
         line(&lines, "plugin"),
         "skip plugin   claude is not on PATH, so doctor cannot check the plugin in Claude Code"

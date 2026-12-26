@@ -26,7 +26,9 @@ The replay builds a scratch home and removes it at the end. The binary runs with
 
 For a run with picks the scratch home also gets a link to the login of `claude`: the Keychain folder on macOS, and `~/.claude/.credentials.json` on Linux. Through the link `claude` uses your real login as in a normal session, so it can renew the login there.
 
-The scratch home goes into the first of these folders that is outside your home and that the binary can work in: the temp folder, `$XDG_RUNTIME_DIR`, `/dev/shm`. The binary drops every path that holds `/tmp/`, so the temp folder of most Linux machines is out. When none of the three fits, the scratch home goes under `target/` of the checkout.
+The replay uses the first suitable folder outside your home. It tries the temp folder, `$XDG_RUNTIME_DIR`, `/dev/shm` and the checkout's `target/` in that order.
+Monot ignores paths that contain `/tmp/`. On macOS the replay also tries the folder from `getconf DARWIN_USER_TEMP_DIR`.
+If no folder fits, the replay stops. On Linux this can happen when the checkout is under `/tmp/` and the other folders are unavailable.
 
 A pick request holds the names and descriptions of the set's memories, the session so far and the prompt, and in the session's tool calls the path of the scratch home. Under `target/` that path holds the path of your checkout, so the request then names whatever that path names, such as your user name.
 
@@ -196,6 +198,81 @@ The set measures what reaches Claude, not what Claude does with it. Some of the 
 | A rejected approach suggested again | No. `eval/contradicted.py` looks at a related question, whether a delivered memory later turns out wrong. | Tasks whose obvious answer an earlier session rejected, run with and without Monot. |
 
 Carry-over is not task completion. It counts the identifiers that a later session received, whether or not Claude used them.
+
+## Answer quality
+
+Live results are unmeasured. We have no estimate of the effect of Monot on answers.
+The three cases in [answers](../answers/cases.json) are separate from the public set.
+Each case has a prompt, an expected answer, starting files and a list of unnecessary calls.
+Nine [background facts](../answers/background.json) bring the index size to ten, the minimum for the gate.
+
+From the repository root, build the binary and check delivery for both clients.
+
+```sh
+cargo build --release --locked
+python3 eval/answers.py --delivery
+(cd eval && python3 -m unittest test_answers)
+```
+
+The delivery check uses only the binary. It makes no model call or network request.
+Both commands report `binary.version` from `monot version` and `binary.sha256` from the binary file.
+To compare two builds, run the same command once for each build with `MONOT_BINARY` set to its absolute path.
+The default path is `target/release/monot`.
+The JSON has a row for each client and case. `gate` lists the injected addresses.
+`useful` and `false` count useful and false injections. Picks are off.
+For the outdated case, the runner flags the UTF-16 memory and probes `recall` twice.
+It searches for the export and reads the exact address.
+For that read, `exact_note` checks for the flag note and `exact_original` checks for the full original text.
+Delivery alone does not show answer quality.
+
+### Live comparison
+
+Use `claude` and `codex` on PATH. Supply a separate test login for each client.
+Set `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code and `MONOT_EVAL_CODEX_AUTH` to the JSON of a test Codex login.
+The runner creates a temporary home per session. It does not copy a login from your home.
+If Codex refreshes the test login, the next session gets the refreshed copy. The runner deletes it after the comparison.
+For a retry, get a current test login. A refresh can invalidate the original export even if the session failed.
+
+WARNING: The live command sends the invented cases to the models and spends tokens.
+Set `BUDGET` to the approved positive token count before the run. There is no default.
+
+```sh
+python3 eval/answers.py --budget "$BUDGET"
+```
+
+The runner starts a fresh session for each arm. It gives each client the same prompt and files with Monot off and on.
+Claude Code uses `claude-sonnet-5-5` at low effort with Read. Codex uses `gpt-6-luna` at high effort with a read-only shell.
+The on arm adds Monot's `recall` tool. Headless sessions skip Monot's hooks, so the runner calls the hooks itself.
+Claude Code gets the recall lines through a `UserPromptSubmit` hook. Codex gets the same kind of context before the task text.
+As in `clbench.py`, it waits for the pick and simulates a first Read to deliver it before the answer call.
+This can give the model a pick earlier than a person would see it.
+Extraction reads the prompt, assistant text and file calls after the session. It leaves out tool results and Monot's own calls.
+
+The JSON has 12 rows under `rows`. Each row names the client, case, arm, model, effort, tools and starting files.
+The runner strips surrounding space, backticks, quotes and one final period, then compares the answer with `expected`.
+The setting `TZ=UTC` must match exactly. The encoding and the garden name can use either case.
+Both encodings together or extra words count as wrong.
+If the client gives no final answer, `correct` and `unnecessary_calls` are `unknown`.
+The runner keeps known token counts and stops before the next session.
+`unnecessary_calls` counts each tool call once if its file or query matches a term in `unnecessary`.
+The useful case counts repeated diagnosis. The irrelevant case counts calls about the export even if the answer is right.
+
+For the outdated case, `old_memory` records `injection`, `pick`, `search`, `exact_warned`, `exact_unmarked` and `direct_read`.
+`direct_read` records a file or shell result that shows the memory outside `recall`.
+`reached` means at least one route delivered the old memory. A query alone does not count.
+Without a final answer, the runner keeps any delivery it saw. A missing search or read result is `unknown`.
+If Claude Code gives no confirmation of hook delivery, the runner reports the affected routes as `unknown` and stops.
+`client_tokens` includes cached input and output. `monot_tokens` counts pick and extraction usage from the log once.
+The runner checks each Monot model reply for missing usage fields before Monot adds the counts.
+It waits for the extraction worker to release its lock before it removes the temporary home.
+If the wait times out, the runner stops and reports the known counts. A detached call can still finish after the report.
+`total_tokens` adds the two. Compare the totals for each pair to see the extra tokens.
+
+The budget applies across all rows. A session can exceed the remaining budget.
+The runner checks `measured_tokens` before it starts the next session. If part of a total is unknown, it counts the known tokens.
+It stops on missing usage or a failed session. `stopped` gives the reason.
+Missing measurements show `unknown`. Rows that did not run show `unmeasured`.
+An incomplete run exits with status 1.
 
 ## Add a case
 

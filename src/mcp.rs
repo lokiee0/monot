@@ -1,4 +1,4 @@
-use crate::{codex, git, history, index, record, scan, stats};
+use crate::{codex, git, github, history, index, record, scan, stats};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -114,6 +114,25 @@ pub(crate) enum Kind {
 }
 
 impl Server {
+    /// What a read by address starts with while a flag holds, or else nothing.
+    fn flag_warning(&self, address: &str, path: &Path) -> Result<String, String> {
+        let flag = index::Index::open(&self.home).and_then(|ix| ix.flag_of(address)).map_err(|e| e.to_string())?;
+        let changed = changed_ms(path).map_err(|e| e.to_string())?;
+        Ok(flag
+            .filter(|(at, _)| index::flag_holds(*at, changed, crate::now_ms() as i64))
+            .map_or_else(String::new, |(_, note)| {
+                format!("Warning: this memory is flagged as wrong or out of date. Note of the flag: {note}\n\n")
+            }))
+    }
+
+    /// The address that searches and flags know the file by. The repo's memories are indexed first, so that one that was
+    /// just written has its row.
+    fn indexed(&self, given: &str, path: &Path) -> Result<String, String> {
+        index::open_for(&self.home, &self.user_home, self.repo().as_ref())
+            .and_then(|(ix, _)| ix.address_of(path, given))
+            .map_err(|e| e.to_string())
+    }
+
     /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
     fn reaches_builtin(&self, path: &Path) -> bool {
         if !crate::codex() {
@@ -131,7 +150,7 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from, and may have a `turn` line for the turn that states it; give `history` the `turn` line when there is one, and else `source`.",
+        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A flagged memory is left out of searches and lists, and a read by its address starts with a warning. A whole memory has a `source` line with the session id and the time that it came from, and may have a `turn` line for the turn that states it; give `history` the `turn` line when there is one, and else `source`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
@@ -140,9 +159,20 @@ impl Server {
             && path.is_file()
             && (!matches!(kind, Kind::Builtin) || self.reaches_builtin(&path))
         {
+            // The warning comes first, so a rewrite between the two gives new text with a warning, not old text without
+            // one. An index that does not open costs the warning, not the read.
+            let found = self.indexed(query, &path);
+            let warning = found.clone().and_then(|address| self.flag_warning(&address, &path)).unwrap_or_else(|_| {
+                "Warning: Monot could not check whether this memory is flagged as wrong or out of date.\n\n".into()
+            });
+            let address = found.as_deref().unwrap_or(query);
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-            self.log("recall", json!({"address": query}));
-            return Ok(format!("{}\n\n{text}", path.display()));
+            // After the text, so a rewrite between the two hides a status instead of showing an older one.
+            let changed = changed_ms(&path).unwrap_or(i64::MAX);
+            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(address, &index::reference_text(&text), changed, usize::MAX);
+            let status = if status.is_empty() { status } else { status + "\n\n" };
+            self.log("recall", json!({"address": address}));
+            return Ok(format!("{warning}{status}{}\n\n{text}", path.display()));
         }
         let (kind, from, to) = (given(&p.kind), given(&p.from), given(&p.to));
         if kind.is_some() || from.is_some() || to.is_some() {
@@ -155,9 +185,14 @@ impl Server {
         let (ix, scopes) =
             index::open_for(&self.home, &self.user_home, repo.as_ref()).map_err(|e| e.to_string())?;
         let k = p.k.unwrap_or(DEFAULT_K).clamp(1, MAX_K);
-        let found = ix
-            .search(&index::terms(query), &scopes, k)
+        let now = crate::now_ms() as i64;
+        let mut found = ix
+            // `usize::MAX` reaches SQLite as the i64 -1, which is no limit.
+            .search(&index::terms(query), &scopes, usize::MAX)
             .map_err(|e| e.to_string())?;
+        // Flagged memories go before the limit, so the next match takes the place.
+        found.retain(|c| index::flag_note(c, now).is_none());
+        found.truncate(k);
         let addresses: Vec<&str> = found.iter().map(|c| c.address.as_str()).collect();
         self.log(
             "recall",
@@ -264,6 +299,10 @@ impl Server {
         if !path.is_file() {
             return Err(format!("no memory at {address}"));
         }
+        // The replaced copies are found by the file's own name, which another spelling need not have.
+        let address = &self.indexed(address, &path).unwrap_or_else(|_| address.into());
+        let (path, _) = file_of(address, &self.home, &self.user_home)
+            .ok_or_else(|| format!("{address} is not a memory address"))?;
         let copies = delete_fact(&path).map_err(|e| e.to_string())?;
         self.log("forget", json!({"address": address, "replaced": copies}));
         Ok(match copies {
@@ -276,7 +315,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go.",
+        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it, and recall searches and lists leave it out, until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     fn flag(&self, Parameters(p): Parameters<FlagParams>) -> Result<String, String> {
@@ -304,6 +343,8 @@ impl Server {
         for rule in &rules {
             crate::log(json!({"event": "redacted", "session": self.session, "rule": rule, "section": "flag"}));
         }
+        // The flag holds the address that searches compare with. A lookup that fails keeps the one given.
+        let address = &self.indexed(address, &path).unwrap_or_else(|_| address.into());
         let at = crate::now_ms() as i64;
         let line = json!({"address": address, "note": note, "session": self.session, "at": at});
         crate::create_private_dir(&self.home)
@@ -316,10 +357,10 @@ impl Server {
         self.log("flag", json!({"address": address}));
         Ok(match kind {
             Kind::Fact if !address.starts_with("global/") => format!(
-                "Flagged {address}: Monot stops injecting and picking it until extraction rewrites it from the note, or for 14 days."
+                "Flagged {address}: Monot stops injecting and picking it, and recall searches leave it out, until extraction rewrites it from the note, or for 14 days."
             ),
             _ => format!(
-                "Flagged {address}: Monot stops injecting and picking it for 14 days or until its file changes. Extraction never rewrites it, so fix {} yourself if the note should last.",
+                "Flagged {address}: Monot stops injecting and picking it, and recall searches leave it out, for 14 days or until its file changes. Extraction never rewrites it, so fix {} yourself if the note should last.",
                 path.display()
             ),
         })
@@ -411,10 +452,12 @@ impl Server {
             index::open_for(&self.home, &self.user_home, repo.as_ref()).map_err(|e| e.to_string())?;
         let terms = (!query.is_empty()).then(|| index::terms(query));
         let k = k.unwrap_or(if terms.is_none() { MAX_K } else { DEFAULT_K }).clamp(1, MAX_K);
+        let now = crate::now_ms() as i64;
         let (mut found, others): (Vec<_>, Vec<_>) = ix
             .in_days(terms.as_deref(), &scopes, &first, &last)
             .map_err(|e| e.to_string())?
             .into_iter()
+            .filter(|c| index::flag_note(c, now).is_none())
             .partition(|c| kind.as_ref().is_none_or(|k| *k == c.kind));
         let more = found.len().saturating_sub(k);
         found.truncate(k);
@@ -548,6 +591,12 @@ pub fn serve() -> crate::Result<()> {
             server.serve(stdio()).await?.waiting().await?;
             Ok(())
         })
+}
+
+/// When a file last changed, in milliseconds.
+fn changed_ms(path: &Path) -> std::io::Result<i64> {
+    let changed = fs::metadata(path)?.modified()?;
+    Ok(changed.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
 }
 
 /// A tool's text parameter, None when it is left out or blank.

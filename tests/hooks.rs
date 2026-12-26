@@ -2045,6 +2045,27 @@ fn recall_narrows_by_type_and_local_day() {
         let (text, err) = m.tool("recall", args);
         assert!(err && text == what, "{text}");
     }
+
+    let flag = |m: &mut Mcp, address: String| {
+        let (text, err) = m.tool("flag", json!({"address": address, "note": "It is out of date."}));
+        assert!(!err, "{text}");
+    };
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    flag(&mut m, app("heron-cap"));
+    assert_eq!(m.tool("recall", week.clone()).0, [&old, &late, own].join("\n"));
+    let mut one = week.clone();
+    one["k"] = json!(1);
+    let more = "1 more match. To see them, narrow the days or the type, add words, or raise `k` (at most 20).";
+    assert_eq!(m.tool("recall", one.clone()).0, [&old, more, own].join("\n"), "a flagged memory is not counted");
+    flag(&mut m, app("heron-old"));
+    assert_eq!(m.tool("recall", one).0, [&late, own].join("\n"), "the next match takes the place");
+    let slug = builtin.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    flag(&mut m, format!("builtin/{slug}/heron-map"));
+    assert_eq!(m.tool("recall", week.clone()).0, late, "nor is it counted as one of Claude Code's own");
+    flag(&mut m, app("heron-late"));
+    assert_eq!(m.tool("recall", week).0, "No memory matches.");
+    let (text, _) = m.tool("recall", json!({"query": "heron cap", "type": "decision", "from": "2026-12-16"}));
+    assert_eq!(text, "No memory matches.");
     m.close();
 }
 
@@ -2603,8 +2624,14 @@ fn a_flag_hides_a_memory_until_reconcile_rewrites_it_from_the_note() {
         (line["injected"].as_array().unwrap().iter().any(|a| *a == json!(address)), line["dropped"]["flagged"].clone())
     };
     assert_eq!(injected("S0"), (true, Value::Null));
+    w.memory(&repo, "walrus-delimiter", "gotcha", OLD, "The walrus export separates columns with tabs", "The walrus export separates columns with tabs.");
 
     let mut m = Mcp::start(&w);
+    let stored = |text: &str| format!("{}\n\n{text}", repo.join("walrus-encoding.md").display());
+    let before = stored(&read(&repo, "walrus-encoding"));
+    assert_eq!(m.tool("recall", json!({"query": address})).0, before);
+    let search = json!({"query": "walrus export writes UTF-16", "k": 1});
+    assert!(m.tool("recall", search.clone()).0.contains("/walrus-encoding: "));
     let token = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
     let (text, err) = m.tool("flag", json!({"address": address, "note": format!("It writes UTF-8 now, see {token}")}));
     assert!(!err && text.starts_with(&format!("Flagged {address}: ")), "{text}");
@@ -2618,6 +2645,14 @@ fn a_flag_hides_a_memory_until_reconcile_rewrites_it_from_the_note() {
         let (text, err) = m.tool("flag", args);
         assert!(err && text.contains(what), "{text}");
     }
+    let (text, _) = m.tool("recall", search.clone());
+    assert!(text.lines().count() == 1 && text.contains("/walrus-delimiter: "), "the next match takes the place: {text}");
+    for args in [json!({"query": "walrus export"}), json!({"type": "gotcha"})] {
+        let (text, _) = m.tool("recall", args);
+        assert!(text.contains("/walrus-delimiter: ") && !text.contains("/walrus-encoding"), "{text}");
+    }
+    let warning = "Warning: this memory is flagged as wrong or out of date. Note of the flag: It writes UTF-8 now, see [REDACTED:github-pat]";
+    assert_eq!(m.tool("recall", json!({"query": address})).0, format!("{warning}\n\n{before}"));
     m.close();
     let flags = fs::read_to_string(home.join("flags.jsonl")).unwrap();
     assert_eq!(flags.lines().count(), 1, "{flags}");
@@ -2645,6 +2680,57 @@ fn a_flag_hides_a_memory_until_reconcile_rewrites_it_from_the_note() {
     assert_eq!((&line["flag"], &line["flagged"], &line["why"]), (&json!(address), &json!(true), &Value::Null), "{line}");
     assert!(fs::read_to_string(repo.join("walrus-encoding.md")).unwrap().ends_with("\n\nThe walrus export writes UTF-8 files.\n"));
     assert!(injected("S3").0, "the rewrite clears the flag");
+    let mut m = Mcp::start(&w);
+    assert_eq!(m.tool("recall", json!({"query": address})).0, stored(&read(&repo, "walrus-encoding")));
+    assert!(m.tool("recall", json!({"query": "walrus export writes UTF-8", "k": 1})).0.contains("/walrus-encoding: "));
+    m.close();
+}
+
+#[test]
+fn a_flag_on_any_kind_of_memory_hides_it_from_recall_until_its_file_changes_or_14_days_pass() {
+    let w = World::new("flag-recall-ends");
+    let home = w.home.join(".monot");
+    let repo = home.join("repos").join(APP);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let (day, fortnight) = (86_400_000, 14 * 86_400_000);
+    let file_time = |ms: u64| UNIX_EPOCH + Duration::from_millis(ms);
+    // Each memory with its flag's time and its file's.
+    let cases = [
+        (format!("{APP}/heron-live"), repo.clone(), now - fortnight + 60_000, now - 20 * day, true),
+        (format!("{APP}/heron-expired"), repo.clone(), now - fortnight - 1, now - 20 * day, false),
+        (format!("{APP}/heron-same"), repo.clone(), now - day, now - day, true),
+        (format!("{APP}/heron-changed"), repo.clone(), now - day, now - day + 1, false),
+        ("global/heron-global".to_string(), home.join("global"), now - day, now - 2 * day, true),
+        (format!("builtin/{}/heron-own", w.builtin_dir().parent().unwrap().file_name().unwrap().to_string_lossy()), w.builtin_dir(), now - day, now - 2 * day, true),
+        ("github.com/acme/other/heron-far".to_string(), home.join("repos/github.com/acme/other"), now - day, now - 2 * day, true),
+    ];
+    let mut flags = String::new();
+    for (address, dir, at, changed, _) in &cases {
+        let stem = address.rsplit('/').next().unwrap();
+        w.memory(dir, stem, "gotcha", OLD, &format!("The {stem} drops nulls"), &format!("The {stem} drops nulls."));
+        fs::File::options().write(true).open(dir.join(format!("{stem}.md"))).unwrap().set_modified(file_time(*changed)).unwrap();
+        flags += &format!("{}\n", json!({"address": address, "note": "It keeps nulls now.", "session": "F", "at": at}));
+    }
+    put(&home.join("flags.jsonl"), &flags);
+
+    let mut m = Mcp::start(&w);
+    let searched = m.tool("recall", json!({"query": "heron drops nulls", "k": 20})).0;
+    let listed = m.tool("recall", json!({"type": "gotcha"})).0;
+    for (address, dir, _, _, hidden) in &cases {
+        let stem = address.rsplit('/').next().unwrap();
+        let shown = !hidden && !address.contains("/acme/");
+        for text in [&searched, &listed] {
+            assert_eq!(text.contains(&format!("{address}: ")), shown, "{address}: {text}");
+        }
+        let path = dir.join(format!("{stem}.md"));
+        let original = format!("{}\n\n{}", path.display(), fs::read_to_string(&path).unwrap());
+        let expected = match hidden {
+            true => format!("Warning: this memory is flagged as wrong or out of date. Note of the flag: It keeps nulls now.\n\n{original}"),
+            false => original,
+        };
+        assert_eq!(m.tool("recall", json!({"query": address})).0, expected, "{address}");
+    }
+    m.close();
 }
 
 #[test]
@@ -2685,6 +2771,604 @@ fn flags_are_numbered_after_the_facts_and_only_the_repos_own_reach_dedupe() {
     let line = &dedupe_lines(&w, "reconcile")[0];
     assert_eq!((&line["flag"], &line["name"], &line["why"]), (&json!(address), &Value::Null, &Value::Null), "{line}");
     assert!(fs::read_to_string(repo.join("walrus-encoding.md")).unwrap().ends_with("\n\nThe walrus export writes UTF-8 files.\n"));
+}
+
+/// The time `mins` minutes ago, as a transcript and a memory file write it.
+fn mins_ago(mins: u64) -> String {
+    ago(mins, json!({}))["timestamp"].as_str().unwrap().to_string()
+}
+
+/// A world whose `walrus-encoding` memory holds `text` since `changed` minutes ago.
+fn corrected_world(name: &str, text: &str, changed: u64) -> (World, PathBuf) {
+    let w = World::new(name);
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos").join(APP);
+    w.memory(&repo, "walrus-encoding", "gotcha", &format!("{OLD}updated: B {}\n", mins_ago(changed)), text, &format!("{text} files."));
+    (w, repo)
+}
+
+/// A flag on `walrus-encoding` from `mins` minutes ago, in a home with no index yet.
+fn flag_walrus(w: &World, mins: u64) {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - mins * 60_000;
+    let flag = json!({"address": format!("{APP}/walrus-encoding"), "note": "It writes UTF-8 now.", "session": "F", "at": at});
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{flag}\n"));
+}
+
+/// Extracts session A, which said UTF-16 in a turn that started `from` and ended `to` minutes ago and which ends a
+/// minute ago. `kind` is its fact's type, and the merge call answers `decisions`.
+fn finish_utf16_session(w: &World, kind: &str, turn: (u64, u64), decisions: Value) {
+    finish_walrus_session(w, "A", walrus_fact(kind, "walrus-utf16", "UTF-16"), turn, 1, decisions);
+}
+
+/// The fact that the export writes `encoding`, stated by the session's first turn.
+fn walrus_fact(kind: &str, name: &str, encoding: &str) -> Value {
+    let text = format!("The walrus export writes {encoding}");
+    let mut stated = with_turn(fact(kind, name, &text, &format!("{text} files.")), json!(0));
+    stated["seen"] = json!(0);
+    stated
+}
+
+/// Extracts session `sid`, whose turn that states `stated` started `from` and ended `to` minutes ago and which ends
+/// `end` minutes ago. The merge call answers `decisions`; a run with nothing to compare sends none.
+fn finish_walrus_session(w: &World, sid: &str, stated: Value, (from, to): (u64, u64), end: u64, decisions: Value) {
+    let p = Provider::start(vec![answer(json!({"facts": [stated]})), answer(json!({"decisions": decisions}))]);
+    extraction_on(w, &p);
+    w.turn(sid, &[ago(from, user("Check the walrus export")), ago(to, said("Noted.", None)),
+                  ago(end, user("Thanks")), ago(end, said("Sure.", None))], "");
+    extracted_to_end(w, sid);
+}
+
+fn utf16(fact: usize, action: &str) -> Value {
+    json!({"fact": fact, "action": action, "address": format!("{APP}/walrus-encoding"),
+        "description": "The walrus export writes UTF-16", "body": "The walrus export writes UTF-16 files."})
+}
+
+#[test]
+fn an_older_session_does_not_undo_a_newer_memory() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("older-newer-{action}"), "The walrus export writes UTF-8", 60);
+        let stored = read(&repo, "walrus-encoding");
+        finish_utf16_session(&w, "gotcha", (121, 120), json!([utf16(0, action)]));
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{action}");
+        let line = log_of(&w, "dedupe").into_iter().find(|e| e["address"] == format!("{APP}/walrus-encoding")).unwrap();
+        assert_eq!(line["why"], "older", "{action}: {line}");
+    }
+}
+
+#[test]
+fn an_older_session_does_not_undo_a_flagged_correction() {
+    // The rewrite that stored the correction ended the flag, and its run's time is older than the statement.
+    for (action, kind) in [("replace", "gotcha"), ("reconcile", "gotcha"), ("replace", "state")] {
+        let (w, repo) = corrected_world(&format!("older-flag-{action}-{kind}"), "The walrus export writes UTF-8", 180);
+        flag_walrus(&w, 60);
+        let stored = read(&repo, "walrus-encoding");
+        finish_utf16_session(&w, kind, (121, 120), json!([utf16(0, action)]));
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{action} by a {kind}");
+    }
+}
+
+#[test]
+fn a_status_adds_a_detail_to_a_newer_memory_only_without_a_flag() {
+    // The session saw the status after the flag, and the correction was stored after that.
+    for flagged in [false, true] {
+        let (w, repo) = corrected_world(&format!("status-detail-{flagged}"), "The walrus export writes UTF-8", 40);
+        if flagged {
+            flag_walrus(&w, 60);
+        }
+        let stored = read(&repo, "walrus-encoding");
+        finish_utf16_session(&w, "state", (50, 49), json!([utf16(0, "replace")]));
+        let text = read(&repo, "walrus-encoding");
+        match flagged {
+            true => assert_eq!(text, stored),
+            false => assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "{text}"),
+        }
+    }
+}
+
+#[test]
+fn an_older_session_does_not_end_an_active_flag() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("older-active-{action}"), "The walrus export writes UTF-16", 180);
+        let yesterday = SystemTime::now() - Duration::from_secs(86_400);
+        fs::File::options().write(true).open(repo.join("walrus-encoding.md")).unwrap().set_modified(yesterday).unwrap();
+        flag_walrus(&w, 60);
+        let mut fix = utf16(1, "reconcile");
+        fix["description"] = json!("The walrus export writes UTF-8");
+        fix["body"] = json!("The walrus export writes UTF-8 files.");
+        finish_utf16_session(&w, "gotcha", (121, 120), json!([utf16(0, action), fix]));
+        let text = read(&repo, "walrus-encoding");
+        assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{action}: {text}");
+    }
+}
+
+#[test]
+fn a_fact_with_no_known_turn_does_not_undo_a_correction() {
+    // The model names a turn that the transcript does not have, or none, and the session ran on after the correction.
+    for turn in [9, -1] {
+        for action in ["replace", "reconcile"] {
+            for flagged in [false, true] {
+                let changed = if flagged { 180 } else { 60 };
+                let (w, repo) = corrected_world(&format!("no-turn-{turn}-{action}-{flagged}"), "The walrus export writes UTF-8", changed);
+                if flagged {
+                    flag_walrus(&w, 60);
+                }
+                let stored = read(&repo, "walrus-encoding");
+                let stated = with_turn(walrus_fact("gotcha", "walrus-utf16", "UTF-16"), json!(turn));
+                finish_walrus_session(&w, "A", stated, (121, 120), 1, json!([utf16(0, action)]));
+                assert_eq!(read(&repo, "walrus-encoding"), stored, "turn {turn}, {action}, flagged {flagged}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_transcript_without_times_does_not_undo_a_flagged_correction() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("no-times-{action}"), "The walrus export writes UTF-8", 180);
+        flag_walrus(&w, 60);
+        let stored = read(&repo, "walrus-encoding");
+        let stated = walrus_fact("gotcha", "walrus-utf16", "UTF-16");
+        let p = Provider::start(vec![answer(json!({"facts": [stated]})), answer(json!({"decisions": [utf16(0, action)]}))]);
+        extraction_on(&w, &p);
+        w.turn("A", &[user("Check the walrus export"), said("Noted.", None)], "");
+        extracted_to_end(&w, "A");
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{action}");
+    }
+}
+
+#[test]
+fn a_fact_with_no_known_turn_changes_a_memory_that_every_new_turn_follows() {
+    for turn in [9, -1] {
+        for action in ["replace", "reconcile"] {
+            let (w, repo) = corrected_world(&format!("no-turn-later-{turn}-{action}"), "The walrus export writes UTF-8", 180);
+            flag_walrus(&w, 60);
+            // An earlier run read a turn from before the correction, so that turn is not new.
+            let p = Provider::start(vec![answer(json!({"facts": []}))]);
+            extraction_on(&w, &p);
+            w.turn("A", &[ago(200, user("Start")), ago(199, said("Ready.", None))], "");
+            extracted_to_end(&w, "A");
+            let stated = with_turn(walrus_fact("gotcha", "walrus-utf16", "UTF-16"), json!(turn));
+            finish_walrus_session(&w, "A", stated, (31, 30), 1, json!([utf16(0, action)]));
+            let text = read(&repo, "walrus-encoding");
+            assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "turn {turn}, {action}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_session_newer_than_the_correction_still_changes_the_memory() {
+    // The second turn flagged the memory while it ran, so its start is older than the flag and its end is newer.
+    for (i, turn) in [(31, 30), (61, 59)].into_iter().enumerate() {
+        for action in ["replace", "reconcile"] {
+            let (w, repo) = corrected_world(&format!("newer-{action}-{i}"), "The walrus export writes UTF-8", 180);
+            flag_walrus(&w, 60);
+            finish_utf16_session(&w, "gotcha", turn, json!([utf16(0, action)]));
+            let text = read(&repo, "walrus-encoding");
+            assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "{action} {turn:?}: {text}");
+        }
+    }
+}
+
+/// Sessions X and Y run at the same time. X is extracted first, so its memory is dated at X's end.
+fn overlapping(name: &str, x: (&str, (u64, u64), u64), y: (&str, (u64, u64), u64), action: &str) -> String {
+    let w = World::new(name);
+    w.branch("feat/x");
+    finish_walrus_session(&w, "X", walrus_fact("gotcha", "walrus-encoding", x.0), x.1, x.2, json!([]));
+    let mut decision = utf16(0, action);
+    decision["description"] = json!(format!("The walrus export writes {}", y.0));
+    decision["body"] = json!(format!("The walrus export writes {} files.", y.0));
+    finish_walrus_session(&w, "Y", walrus_fact("gotcha", "walrus-again", y.0), y.1, y.2, json!([decision]));
+    read(&w.home.join(".monot/repos").join(APP), "walrus-encoding")
+}
+
+#[test]
+fn an_overlapping_session_that_states_it_later_changes_the_memory() {
+    for action in ["replace", "reconcile"] {
+        let text = overlapping(&format!("overlap-later-{action}"), ("UTF-16", (120, 119), 1), ("UTF-8", (60, 59), 30), action);
+        assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{action}: {text}");
+    }
+}
+
+#[test]
+fn an_overlapping_session_that_states_it_earlier_does_not_change_the_memory() {
+    // Y's turn ends before X's correction, or starts before it and ends after it.
+    for (i, turn) in [(120, 119), (120, 30)].into_iter().enumerate() {
+        for action in ["replace", "reconcile"] {
+            let text = overlapping(&format!("overlap-earlier-{action}-{i}"), ("UTF-8", (60, 59), 40), ("UTF-16", turn, 1), action);
+            assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{action} {turn:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_rewrite_from_a_flag_is_as_old_as_the_flag() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("flag-date-{action}"), "The walrus export writes UTF-16", 180);
+        let yesterday = SystemTime::now() - Duration::from_secs(86_400);
+        fs::File::options().write(true).open(repo.join("walrus-encoding.md")).unwrap().set_modified(yesterday).unwrap();
+        flag_walrus(&w, 60);
+        // C rewrites the memory from the note and ends after D stated a further change.
+        let mut fix = utf16(1, "reconcile");
+        fix["description"] = json!("The walrus export writes UTF-8");
+        fix["body"] = json!("The walrus export writes UTF-8 files.");
+        finish_walrus_session(&w, "C", walrus_fact("gotcha", "kiwi-note", "kiwi rows"), (30, 29), 1,
+            json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, fix]));
+        assert!(read(&repo, "walrus-encoding").ends_with("\n\nThe walrus export writes UTF-8 files.\n"));
+        finish_walrus_session(&w, "D", walrus_fact("gotcha", "walrus-utf16", "UTF-16"), (45, 44), 40, json!([utf16(0, action)]));
+        let text = read(&repo, "walrus-encoding");
+        assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "{action}: {text}");
+    }
+}
+
+#[test]
+fn a_flag_that_arrives_during_the_merge_call_holds_back_the_older_note() {
+    // The note rewrites its own memory, or another one.
+    for noted in ["walrus-encoding", "kiwi-rows"] {
+        let (w, repo) = corrected_world(&format!("reflagged-{noted}"), "The walrus export writes UTF-16", 180);
+        if noted == "kiwi-rows" {
+            w.memory(&repo, noted, "gotcha", OLD, "Kiwi rows drop nulls", "Kiwi rows drop nulls.");
+        }
+        for stem in ["walrus-encoding", noted] {
+            fs::File::options().write(true).open(repo.join(format!("{stem}.md"))).unwrap().set_modified(SystemTime::now() - Duration::from_secs(86_400)).unwrap();
+        }
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 3_600_000;
+        put(&w.home.join(".monot/flags.jsonl"), &format!("{}\n", json!({"address": format!("{APP}/{noted}"), "note": "The walrus export writes UTF-8.", "session": "F", "at": at})));
+        let stored = read(&repo, "walrus-encoding");
+        let decisions = json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, utf16(1, "reconcile")]);
+        let replies = vec![answer(json!({"facts": [walrus_fact("gotcha", "walrus-gzip", "gzip")]})), answer(json!({"decisions": decisions}))];
+        let world = w.clone();
+        let p = Provider::start_with(replies, move |i| {
+            if i == 1 {
+                let args = json!({"address": format!("{APP}/{noted}"), "note": "It writes Latin-1 now."});
+                assert!(!Mcp::start(&world).tool("flag", args).1);
+            }
+        });
+        extraction_on(&w, &p);
+        w.turn("C", &[ago(30, user("Check the walrus export")), ago(29, said("Noted.", None))], "");
+        extracted_to_end(&w, "C");
+
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{noted}");
+        let line = log_of(&w, "dedupe").into_iter().find(|e| e["address"] == format!("{APP}/walrus-encoding") && e["why"] == "older");
+        assert!(line.is_some(), "{noted}: {:?}", log_of(&w, "dedupe"));
+    }
+}
+
+#[test]
+fn a_status_check_does_not_move_a_newer_memory_to_the_end_of_its_old_session() {
+    let (w, repo) = corrected_world("checked-old-session", "The walrus export writes UTF-8", 10);
+    // Stated two hours ago, by a session that ran until ten minutes ago.
+    let file = repo.join("walrus-encoding.md");
+    let text = fs::read_to_string(&file).unwrap().replacen("updated: ", &format!("turn: B {}\nupdated: ", mins_ago(120)), 1);
+    fs::write(&file, text).unwrap();
+    finish_walrus_session(&w, "A", walrus_fact("state", "walrus-utf16", "UTF-16"), (90, 89), 1, json!([utf16(0, "reconcile")]));
+    let mut correction = utf16(0, "replace");
+    correction["description"] = json!("The walrus export writes Latin-1");
+    correction["body"] = json!("The walrus export writes Latin-1 files.");
+    finish_walrus_session(&w, "B", walrus_fact("gotcha", "walrus-latin", "Latin-1"), (60, 59), 1, json!([correction]));
+    let text = read(&repo, "walrus-encoding");
+    assert!(text.ends_with("\n\nThe walrus export writes Latin-1 files.\n"), "{text}");
+}
+
+#[test]
+fn a_raised_rule_is_as_new_as_the_session_that_typed_it_again() {
+    // The rule's turn line is of another session, or of an earlier turn of the session that types it again.
+    for first in ["E0", "A"] {
+        let (w, repo) = rules_world(&format!("raise-newer-{first}"));
+        stored_rule(&w, &repo, "walrus-encoding", "brief");
+        let file = repo.join("walrus-encoding.md");
+        let text = fs::read_to_string(&file).unwrap().replacen("source: ", &format!("turn: {first} {}\nsource: ", mins_ago(300)), 1);
+        fs::write(&file, text).unwrap();
+        let session = |sid: &str, typed: &str, mins: u64, action: &str| {
+            let mut decision = verdict(0, action, &format!("{APP}/walrus-encoding"));
+            if action == "replace" {
+                decision["description"] = json!(typed);
+                decision["body"] = json!(format!("{typed}."));
+            }
+            let p = Provider::start(vec![
+                answer(json!({"facts": [with_turn(a_rule(&format!("same-{sid}"), typed), json!(0))]})),
+                answer(json!({"decisions": [decision]})),
+            ]);
+            extraction_on(&w, &p);
+            w.turn(sid, &[ago(mins, user(&format!("Please {typed}."))), ago(mins - 1, said("Done.", None))], "");
+            extracted_to_end(&w, sid);
+        };
+        session("A", "keep the old names", 60, "skip");
+        let stored = read(&repo, "walrus-encoding");
+        session("B", "never keep the old names", 120, "replace");
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{first}");
+    }
+}
+
+#[test]
+fn every_spelling_of_an_address_reads_and_flags_its_one_memory() {
+    let address = format!("{APP}/walrus");
+    // Each opens `walrus.md`, the last two on macOS only.
+    let mut others = vec!["github.com/someone/app//walrus", "github.com/someone/app/./walrus", "github.com//someone/app/walrus"];
+    if cfg!(target_os = "macos") {
+        others.extend(["github.com/someone/app/Walrus", "github.com/someone/App/walrus"]);
+    }
+    for (i, other) in others.iter().enumerate() {
+        let w = World::new(&format!("spelling-{i}"));
+        let repo = w.home.join(".monot/repos").join(APP);
+        let mut m = Mcp::start(&w);
+        let args = json!({"text": "The walrus export writes UTF-16.", "description": "The walrus export writes UTF-16", "type": "gotcha", "scope": "repo", "name": "walrus"});
+        assert!(!m.tool("remember", args).1);
+        let (text, failed) = m.tool("flag", json!({"address": other, "note": "It writes UTF-8 now."}));
+        assert!(!failed && text.starts_with(&format!("Flagged {address}:")), "{other}: {text}");
+        for args in [json!({"query": "walrus"}), json!({"type": "gotcha"})] {
+            let (found, _) = m.tool("recall", args);
+            assert!(!found.contains("UTF-16"), "{other}: {found}");
+        }
+        for spelled in others.iter().copied().chain([address.as_str()]) {
+            let (read, _) = m.tool("recall", json!({"query": spelled}));
+            assert!(read.starts_with("Warning: this memory is flagged"), "{other}, {spelled}: {read}");
+            let line = log_of(&w, "mcp").pop().unwrap();
+            assert_eq!(line["address"], json!(address), "{other}, {spelled}: {line}");
+        }
+        // Forgetting by another spelling takes the replaced copies too.
+        let copy = repo.join("replaced/walrus.2026-01-01T000000Z.md");
+        put(&copy, "An older text.");
+        let (text, failed) = m.tool("forget", json!({"id": other}));
+        assert!(!failed && !copy.exists(), "{other}: {text}");
+    }
+}
+
+#[test]
+fn an_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
+    let w = World::new("linked-home");
+    fs::create_dir_all(w.root.join("real-home")).unwrap();
+    std::os::unix::fs::symlink(w.root.join("real-home"), &w.home).unwrap();
+    // `git@host:/srv/git/app.git` gives the repo identity `host//srv/git/app`.
+    let ssh = w.repo("ssh", Some("git@host:/srv/git/app.git"));
+    let mut m = Mcp::start(&ssh);
+    let args = json!({"text": "The heron drops nulls.", "description": "The heron drops nulls", "type": "gotcha", "scope": "repo", "name": "heron"});
+    assert!(!m.tool("remember", args).1);
+    let record = |repo: &str| format!("---\nrepo: {repo}\nbranch: feat/x\n---\n\nThe record of {repo}.\n");
+    let repos = w.home.join(".monot/repos");
+    put(&repos.join(APP).join("handoffs/feat--x.md"), &record(APP));
+    put(&repos.join("host/srv/git/app/handoffs/feat--x.md"), &record("host//srv/git/app"));
+    w.memory(&w.home.join(".monot/global"), "kiwi-rule", "preference", OLD, "Kiwi rule", "Kiwi imports run on Mondays.");
+    put(&w.home.join(".claude/projects/-Users-me-app/memory/walrus.md"), "---\nname: walrus\n---\n\nThe finance team asked.\n");
+    for (address, text) in [
+        ("host//srv/git/app/heron", "The heron drops nulls."),
+        ("host//srv/git/app/handoffs/feat--x", "The record of host//srv/git/app."),
+        ("host/srv/git/app/handoffs/feat--x", "The record of host//srv/git/app."),
+        ("github.com/someone/app/handoffs/feat--x", "The record of github.com/someone/app."),
+        ("global/kiwi-rule", "Kiwi imports run on Mondays."),
+        ("builtin/-Users-me-app/walrus", "The finance team asked."),
+    ] {
+        let (got, failed) = m.tool("recall", json!({"query": address}));
+        assert!(!failed && got.contains(text), "{address}: {got}");
+    }
+}
+
+#[test]
+fn a_flag_after_an_origin_change_takes_the_address_that_is_printed_now() {
+    for spelled in ["host/srv/git/app/heron", "host/srv/git/app/./heron"] {
+        let w = World::new(&format!("new-origin-{}", spelled.len()));
+        let repo = w.repo("moved", Some("git@host:/srv/git/app.git"));
+        let mut m = Mcp::start(&repo);
+        let args = json!({"text": "The heron drops nulls.", "description": "The heron drops nulls", "type": "gotcha", "scope": "repo", "name": "heron"});
+        assert!(!m.tool("remember", args).1);
+        assert!(!m.tool("flag", json!({"address": "host//srv/git/app/heron", "note": "It keeps nulls now."})).1);
+        put(&repo.folder.join(".git/config"), "[remote \"origin\"]\n\turl = https://host/srv/git/app\n");
+        let (found, _) = m.tool("recall", json!({"query": "heron"}));
+        assert!(found.contains("host/srv/git/app/heron: "), "{found}");
+        let (text, failed) = m.tool("flag", json!({"address": spelled, "note": "It keeps nulls now."}));
+        assert!(!failed && text.starts_with("Flagged host/srv/git/app/heron:"), "{spelled}: {text}");
+        let (found, _) = m.tool("recall", json!({"query": "heron"}));
+        assert_eq!(found, "No memory matches.", "{spelled}");
+    }
+}
+
+/// The repo `demo` with one memory written by hand, under an SSH path when `ssh`, and the repo `other`. No Monot command
+/// has run in `demo`, so the index has no row for the memory.
+fn two_repos(name: &str, ssh: bool) -> (World, World) {
+    let w = World::new(name);
+    let (origin, folder, head) = match ssh {
+        true => ("git@host:/srv/git/app.git", "host/srv/git/app", "scope: host//srv/git/app\n"),
+        false => ("https://github.com/example/demo.git", "github.com/example/demo", OLD),
+    };
+    let text = "The walrus export encoding is UTF-16";
+    w.memory(&w.home.join(".monot/repos").join(folder), "walrus", "gotcha", head, text, &format!("{text}."));
+    w.fillers(&w.home.join(".monot/global"));
+    (w.repo("demo", Some(origin)), w.repo("other", Some("https://github.com/example/other.git")))
+}
+
+const ASKED: &str = "which walrus export encoding do we write";
+
+#[test]
+fn forget_removes_a_link_at_a_memory_address_and_keeps_its_target() {
+    for (global, hard) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (demo, other) = two_repos(&format!("forget-link-{global}-{hard}"), false);
+        // A symlink has no row, and a hard link has none before a session of its repo runs. The target has one.
+        let caller = if hard { &other } else { &demo };
+        let dir = if global { demo.home.join(".monot/global") } else { caller.builtin_dir() };
+        demo.memory(&dir, "walrus", "gotcha", OLD, "The walrus export", "Kept.");
+        let target = dir.join("walrus.md");
+        let link = demo.home.join(".monot/repos/github.com/example/demo/walrus.md");
+        fs::remove_file(&link).unwrap();
+        match hard {
+            true => fs::hard_link(&target, &link).unwrap(),
+            false => std::os::unix::fs::symlink(&target, &link).unwrap(),
+        }
+        let kept = fs::read_to_string(&target).unwrap();
+        let mut m = Mcp::start(caller);
+        m.tool("recall", json!({"query": "walrus"}));
+        let id = "github.com/example/demo/walrus";
+        let (text, failed) = m.tool("forget", json!({"id": id}));
+        assert!(!failed && text.starts_with(&format!("Forgot {id} (")), "global {global}, hard {hard}: {text}");
+        assert_eq!(fs::read_to_string(&target).ok(), Some(kept), "global {global}, hard {hard}");
+        assert!(link.symlink_metadata().is_err(), "global {global}, hard {hard}");
+    }
+}
+
+/// `other` flags the memory as `spelled`. It then warns at every address in `reads`, and `demo` hides it everywhere.
+fn flagged_from_other(name: &str, ssh: bool, spelled: &str, exact: &str, reads: &[&str]) {
+    let (demo, other) = two_repos(name, ssh);
+    let mut m = Mcp::start(&other);
+    let (text, failed) = m.tool("flag", json!({"address": spelled, "note": "It writes UTF-8 now."}));
+    assert!(!failed && text.starts_with(&format!("Flagged {exact}:")), "{spelled}: {text}");
+    for address in reads {
+        let (read, _) = m.tool("recall", json!({"query": address}));
+        assert!(read.starts_with("Warning: this memory is flagged"), "{spelled}, {address}: {read}");
+    }
+    m.close();
+    let pushed = demo.pushed("S", ASKED).unwrap_or_default();
+    assert!(!pushed.contains("UTF-16"), "{spelled}: {pushed}");
+    let mut m = Mcp::start(&demo);
+    for args in [json!({"query": "walrus export"}), json!({"type": "gotcha"})] {
+        let (found, _) = m.tool("recall", args);
+        assert_eq!(found, "No memory matches.", "{spelled}");
+    }
+}
+
+#[test]
+fn a_prompt_injects_a_memory_that_has_no_flag() {
+    for ssh in [false, true] {
+        let (demo, _) = two_repos(&format!("unflagged-{ssh}"), ssh);
+        let pushed = demo.pushed("S", ASKED).unwrap_or_default();
+        assert!(pushed.contains("UTF-16"), "{pushed}");
+    }
+}
+
+#[test]
+fn a_flag_from_another_repo_reaches_a_memory_that_has_no_row() {
+    let exact = "github.com/example/demo/walrus";
+    let mut others = vec!["github.com/example/demo//walrus", "github.com/example/demo/./walrus"];
+    if cfg!(target_os = "macos") {
+        others.extend(["github.com/example/demo/Walrus", "github.com/Example/demo/walrus"]);
+    }
+    for (i, spelled) in others.into_iter().enumerate() {
+        flagged_from_other(&format!("no-row-{i}"), false, spelled, exact, &[exact, spelled]);
+    }
+}
+
+#[test]
+fn a_flag_on_the_exact_address_warns_at_another_spelling_before_the_repo_is_indexed() {
+    let (_, other) = two_repos("no-row-reverse", false);
+    let mut m = Mcp::start(&other);
+    assert!(!m.tool("flag", json!({"address": "github.com/example/demo/walrus", "note": "It writes UTF-8 now."})).1);
+    let (read, _) = m.tool("recall", json!({"query": "github.com/example/demo//walrus"}));
+    assert!(read.starts_with("Warning: this memory is flagged"), "{read}");
+}
+
+#[test]
+fn a_memory_with_no_row_keeps_the_address_that_its_scope_line_names() {
+    let exact = "host//srv/git/app/walrus";
+    flagged_from_other("no-row-ssh", true, exact, exact, &[exact, "host/srv/git/app/walrus"]);
+}
+
+#[test]
+fn a_built_in_memory_with_no_row_is_flagged_by_the_names_on_disk() {
+    // Only macOS opens a built-in memory under another spelling.
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let w = World::new("no-row-builtin");
+    put(&w.home.join(".claude/projects/-Users-me-app/memory/walrus.md"), "---\nname: walrus\n---\n\nThe finance team asked.\n");
+    let mut m = Mcp::start(&w);
+    let (text, failed) = m.tool("flag", json!({"address": "builtin/-users-me-APP/Walrus", "note": "The sales team asked."}));
+    assert!(!failed && text.starts_with("Flagged builtin/-Users-me-app/walrus:"), "{text}");
+}
+
+#[test]
+fn a_read_by_address_needs_no_index() {
+    let (w, _) = corrected_world("read-no-index", "The walrus export writes UTF-8", 60);
+    fs::create_dir_all(w.home.join(".monot/index.db")).unwrap();
+    let (text, failed) = Mcp::start(&w).tool("recall", json!({"query": format!("{APP}/walrus-encoding")}));
+    assert!(!failed && text.contains("UTF-8"), "{text}");
+    let first = "Warning: Monot could not check whether this memory is flagged as wrong or out of date.\n\n";
+    assert!(text.starts_with(first), "a flag that cannot be read is not the same as no flag: {text}");
+}
+
+#[test]
+fn an_address_with_an_empty_part_still_names_its_memory() {
+    // `git@host:/srv/git/app.git` gives the repo identity `host//srv/git/app`.
+    let w = World::new("empty-part");
+    w.memory(&w.home.join(".monot/repos/host/srv/git/app"), "heron", "gotcha", OLD, "The heron drops nulls", "The heron drops nulls.");
+    let (text, failed) = Mcp::start(&w).tool("flag", json!({"address": "host//srv/git/app/heron", "note": "It keeps nulls now."}));
+    assert!(!failed, "{text}");
+}
+
+/// Session C, whose fact is about the walrus export, with a flag from an hour ago on `kiwi-rows`, whose note the merge
+/// call writes into `walrus-encoding`, a memory last changed `changed` minutes ago.
+fn note_onto_another_memory(name: &str, changed: u64) -> (World, PathBuf, u64) {
+    let (w, repo) = corrected_world(name, "The walrus export writes UTF-8", changed);
+    w.memory(&repo, "kiwi-rows", "gotcha", OLD, "Kiwi rows drop nulls", "Kiwi rows drop nulls.");
+    fs::File::options().write(true).open(repo.join("kiwi-rows.md")).unwrap().set_modified(SystemTime::now() - Duration::from_secs(86_400)).unwrap();
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 3_600_000;
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{}\n", json!({"address": format!("{APP}/kiwi-rows"), "note": "The walrus export writes Latin-1.", "session": "F", "at": at})));
+    let mut note = utf16(1, "reconcile");
+    note["description"] = json!("The walrus export writes Latin-1");
+    note["body"] = json!("The walrus export writes Latin-1 files.");
+    finish_walrus_session(&w, "C", walrus_fact("gotcha", "walrus-gzip", "gzip"), (5, 4), 1,
+        json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, note]));
+    (w, repo, at)
+}
+
+#[test]
+fn a_flag_note_does_not_overwrite_another_memory_that_is_newer_than_the_flag() {
+    let (_w, repo, _) = note_onto_another_memory("note-newer", 30);
+    let text = read(&repo, "walrus-encoding");
+    assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{text}");
+}
+
+#[test]
+fn a_flag_note_written_into_another_memory_is_as_old_as_the_flag() {
+    let (_w, repo, at) = note_onto_another_memory("note-older", 180);
+    let text = read(&repo, "walrus-encoding");
+    let updated = text.lines().find_map(|l| l.strip_prefix("updated: C ")).unwrap_or_else(|| panic!("{text}"));
+    // The file holds its times as text; the minute is enough to tell the flag from the session's end.
+    let mins = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - at) / 60_000;
+    assert_eq!(&updated[..15], &mins_ago(mins)[..15], "{text}");
+}
+
+#[test]
+fn a_status_checked_later_leaves_no_earlier_turn_line_on_a_newer_text() {
+    let (w, repo) = corrected_world("checked-later", "The walrus export writes UTF-8", 180);
+    // A states it an hour ago and checks it again ten minutes ago.
+    let mut checked = walrus_fact("state", "walrus-utf16", "UTF-16");
+    checked["seen"] = json!(1);
+    finish_walrus_session(&w, "A", checked, (60, 59), 10, json!([utf16(0, "reconcile")]));
+    let stored = read(&repo, "walrus-encoding");
+    assert!(stored.contains("UTF-16 files"), "{stored}");
+    finish_walrus_session(&w, "B", walrus_fact("gotcha", "walrus-again", "UTF-8"), (40, 39), 1, json!([utf16(0, "replace")]));
+    assert_eq!(read(&repo, "walrus-encoding"), stored);
+}
+
+#[test]
+fn a_remembered_fact_from_before_the_correction_does_not_undo_it() {
+    let (w, repo) = corrected_world("older-remembered", "The walrus export writes UTF-8", 60);
+    w.memory(&repo, "walrus-said", "gotcha", &format!("source: A {}\n", mins_ago(120)), "The walrus export writes UTF-16", "The walrus export writes UTF-16 files.");
+    let stored = read(&repo, "walrus-encoding");
+    let p = Provider::start(vec![answer(json!({"facts": []})), answer(json!({"decisions": [utf16(0, "reconcile")]}))]);
+    extraction_on(&w, &p);
+    let remember = json!({"type": "tool_use", "id": "r", "name": "mcp__plugin_monot_monot__remember", "input": {}});
+    w.turn("A", &[ago(121, user("Remember that the walrus export writes UTF-16")), ago(120, said("Stored.", Some(remember))),
+                  ago(1, user("Thanks")), ago(1, said("Sure.", None))], "");
+    extracted_to_end(&w, "A");
+    assert_eq!(read(&repo, "walrus-encoding"), stored);
+}
+
+#[test]
+fn a_rule_that_was_flagged_is_not_raised_by_an_older_session() {
+    let (w, repo) = rules_world("raise-flagged");
+    stored_rule(&w, &repo, "walrus-encoding", "brief");
+    let file = repo.join("walrus-encoding.md");
+    let yesterday = SystemTime::now() - Duration::from_secs(86_400);
+    fs::File::options().write(true).open(&file).unwrap().set_modified(yesterday).unwrap();
+    flag_walrus(&w, 60);
+    let stored = read(&repo, "walrus-encoding");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [with_turn(a_rule("same", "keep the old names"), json!(0))]})),
+        answer(json!({"decisions": [verdict(0, "skip", &format!("{APP}/walrus-encoding"))]})),
+    ]);
+    extraction_on(&w, &p);
+    w.turn("A", &[ago(121, user("Please keep the old names.")), ago(120, said("Done.", None))], "");
+    extracted_to_end(&w, "A");
+    assert_eq!(read(&repo, "walrus-encoding"), stored);
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), yesterday, "a write would end the flag");
 }
 
 fn with_turn(mut fact: Value, turn: Value) -> Value {
@@ -2859,7 +3543,7 @@ fn dedupe_sees_the_runs_time_and_each_candidates_to_the_second_and_writes_the_ru
     w.branch("feat/x");
     let home = w.home.join(".monot");
     let repo = home.join("repos").join(APP);
-    w.memory(&repo, "export-notes", "gotcha", &format!("{OLD}updated: E1 2026-10-26T17:05:09.123Z\n"), "Exports read src/export.py", "Exports read src/export.py.");
+    w.memory(&repo, "export-notes", "gotcha", &format!("{OLD}updated: E1 2026-10-26T16:05:09.123Z\n"), "Exports read src/export.py", "Exports read src/export.py.");
     w.memory(&repo, "export-owner", "pointer", OLD, "src/export.py owns the export", "src/export.py owns the export.");
     w.memory(&home.join("global"), "export-tip", "gotcha", "", "src/export.py is slow", "src/export.py is slow.");
     w.memory(&w.builtin_dir(), "export-plan", "project", "", "The export plan", "src/export.py moves to a worker.");
@@ -2884,7 +3568,7 @@ fn dedupe_sees_the_runs_time_and_each_candidates_to_the_second_and_writes_the_ru
     let input = p.requests()[1].1["messages"][1]["content"].as_str().unwrap().to_string();
     assert!(input.starts_with(&format!("Repository: {APP}\nLast new turn ended: 2026-10-26T16:22:47Z\n\nExisting memories:\n\n")), "{input}");
     for header in [
-        format!("\n{APP}/export-notes [gotcha] 2026-10-26T17:05:09Z\n"),
+        format!("\n{APP}/export-notes [gotcha] 2026-10-26T16:05:09Z\n"),
         format!("\n{APP}/export-owner [pointer] 2026-01-01T00:00:00Z\n"),
         "/export-plan [project] 2026-10-26T16:35:15Z\n".to_string(),
         "\nglobal/export-tip [gotcha]\n".to_string(),
@@ -3388,12 +4072,7 @@ fn a_pick_that_passes_writes_its_result_for_the_tool_hook() {
     assert!(line["ms"].is_u64() && line["at"].is_u64(), "{line}");
     let result: Value = serde_json::from_str(&fs::read_to_string(pick_file(&w, "S", "p1.json")).unwrap()).unwrap();
     assert_eq!(result["address"], address);
-    assert_eq!(
-        result["text"],
-        "Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: \
-         mcp__plugin_monot_monot__recall with `query` set to the address.\n- decision 2026-01-02 \
-         github.com/someone/app/bravo-walrus-header: The walrus export puts the header row first, before any data row."
-    );
+    assert!(!result.to_string().contains("header row"), "the delivery writes the text: {result}");
     assert!(!pick_file(&w, "S", "p1.running").exists());
 
     let reqs = p.requests();
@@ -4014,11 +4693,18 @@ fn the_first_tool_call_after_a_pick_delivers_it() {
 
 const WALRUS: &str = "github.com/someone/app/walrus-header";
 
-/// A pick's result file, written by hand in the job's format.
+/// A pick's result file, written by hand in the job's format, and its memory.
 fn ready(w: &World, sid: &str, id: &str) {
+    let memory = w.home.join(".monot/repos").join(format!("{WALRUS}.md"));
+    if !memory.exists() {
+        w.memory(memory.parent().unwrap(), "walrus-header", "decision", "source: E 2026-01-02T03:04:05Z\n", "Header first", "Header first.");
+    }
+    let changed = fs::metadata(&memory).unwrap().modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
+    let hash = fs::read(&memory).unwrap().iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let hash = format!("{hash:016x}");
     let path = pick_file(w, sid, &format!("{id}.json"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, json!({"address": WALRUS, "text": format!("Recalled.\n- decision 2026-01-02 {WALRUS}: Header first.")}).to_string()).unwrap();
+    fs::write(path, json!({"address": WALRUS, "file": [changed, hash], "cwd": w.folder}).to_string()).unwrap();
 }
 
 #[test]
@@ -4039,6 +4725,50 @@ fn the_session_ledger_drops_a_pick_that_recall_already_injected() {
     assert!(log_of(&w, "deliver").is_empty());
     assert_eq!(session_of(&w, "S")["ledger"], json!([WALRUS]));
     assert!(!pick_file(&w, "S", "p1.json").exists() && !pick_file(&w, "S", "p1.taken").exists());
+}
+
+#[test]
+fn a_waiting_pick_is_dropped_when_its_memory_was_flagged_changed_or_deleted() {
+    let w = World::new("deliver-stale");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let save = |text: &str| w.memory(&repo, "walrus-header", "decision", "source: E 2026-01-02T03:04:05Z\n", text, text);
+    let p = Provider::start((0..4).map(|_| answer(json!({"ids": ["m1"]}))).collect());
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    let file = repo.join("walrus-header.md");
+    for (id, reason) in [("changed", "changed"), ("same-time", "changed"), ("flagged", "flagged"), ("deleted", "deleted")] {
+        save("The walrus export writes UTF-16");
+        prompt(&w, "S", id, "please continue with the next thing on the list for today");
+        assert_eq!(pick_line(&w, id)["memory"], WALRUS);
+        assert!(pick_file(&w, "S", &format!("{id}.json")).exists());
+        match id {
+            "changed" => save("The walrus export writes UTF-8 now"),
+            "same-time" => {
+                let time = fs::metadata(&file).unwrap().modified().unwrap();
+                save("The walrus export writes UTF-8 now");
+                fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+            }
+            "flagged" => {
+                let (said, failed) = Mcp::start(&w).tool("flag", json!({"address": WALRUS, "note": "It writes UTF-8 now."}));
+                assert!(!failed, "{said}");
+            }
+            _ => fs::remove_file(&file).unwrap(),
+        }
+        assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": id})), "", "{id}");
+        let drop = log_of(&w, "pick_drop").pop().unwrap();
+        assert_eq!((&drop["prompt_id"], &drop["memory"], &drop["reason"]), (&json!(id), &json!(WALRUS), &json!(reason)));
+    }
+    assert!(log_of(&w, "deliver").is_empty() && log_of(&w, "error").is_empty());
+    assert!(session_of(&w, "S")["ledger"].as_array().is_none_or(Vec::is_empty), "a dropped pick is not in the session ledger");
+    assert_eq!(p.requests().len(), 4, "the delivery calls no model");
+
+    let (out, _) = why(&w, &[]);
+    let got = squeezed(&out);
+    for (reason, rows) in [("changed", 2), ("flagged", 1), ("deleted", 1)] {
+        let row = format!("pick walrus-header not delivered, the memory was {reason} while the pick waited\n");
+        assert_eq!(got.matches(&row).count(), rows, "{reason}: {out}");
+    }
 }
 
 #[test]
@@ -6700,3 +7430,557 @@ const WHEN_FIELD: &str = "\n- when: for a preference with scope repo, the files 
     the rule starts to matter, as a list of entries file:<glob> and run:<first words of a command>, such as file:web/** or \
     run:cargo fmt. A glob is a path from the repository root; * stays inside one folder level and ** crosses levels. Keep each \
     entry narrow, never ** alone. An empty list when the rule fits any work, and for every other fact.\n";
+
+const WEB: &str = "github.com/someone/web";
+
+/// A world with the GitHub check on for `APP` and `WEB`, and a fake `gh` in its bin. The fake writes its arguments to
+/// `gh/calls`, its environment, folder and stdin to `gh/context`, and then runs `gh/<host>/<path>`, a shell script.
+fn github_world(name: &str) -> (World, PathBuf) {
+    let w = World::new(name);
+    w.branch("feat/x");
+    put(&w.home.join(".monot/extract.toml"), &format!("provider = \"claude-code\"\nextract = false\ngithub = \"{APP}, {WEB}\"\n"));
+    let (gh, log) = (w.root.join("bin/gh"), w.root.join("gh"));
+    let log = log.display();
+    put(&gh, &format!("#!/bin/sh\necho \"$*\" >> '{log}/calls'\n{{ env; pwd; cat; }} >> '{log}/context'\n. '{log}'/\"$3/$4\"\n"));
+    fs::create_dir_all(w.root.join("gh")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let repo = w.home.join(".monot/repos").join(APP);
+    (w, repo)
+}
+
+/// What the fake `gh` does for one number: a shell script.
+fn gh_does(w: &World, repo: &str, n: u32, script: &str) {
+    let (host, name) = repo.split_once('/').unwrap();
+    put(&w.root.join(format!("gh/{host}/repos/{name}/issues/{n}")), script);
+}
+
+fn gh_says(w: &World, repo: &str, n: u32, reply: &Value) {
+    gh_does(w, repo, n, &format!("cat <<'END'\n{reply}\nEND\n"));
+}
+
+fn issue(repo: &str, n: u32, state: &str) -> Value {
+    json!({"number": n, "html_url": format!("https://{repo}/issues/{n}"), "state": state, "title": "A made-up title"})
+}
+
+fn pull(repo: &str, n: u32, state: &str, merged_at: Option<&str>) -> Value {
+    json!({"number": n, "html_url": format!("https://{repo}/pull/{n}"), "state": state, "pull_request": {"merged_at": merged_at}})
+}
+
+fn gh_calls(w: &World) -> Vec<String> {
+    fs::read_to_string(w.root.join("gh/calls")).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
+fn call_for(repo: &str, n: u32) -> String {
+    let (host, name) = repo.split_once('/').unwrap();
+    format!("api --hostname {host} repos/{name}/issues/{n}")
+}
+
+fn github_job(w: &World) {
+    let (_, code) = w.run(&["github", "--job"], &json!({"cwd": w.folder.join("src")}).to_string());
+    assert_eq!(code, 0);
+}
+
+fn github_state(w: &World) -> Value {
+    serde_json::from_str(&fs::read_to_string(w.home.join(".monot/github/state.json")).unwrap()).unwrap()
+}
+
+/// Moves every time of the stored statuses into the past.
+fn github_state_ages(w: &World, mins: i64) {
+    let mut state = github_state(w);
+    for part in ["checks", "repos"] {
+        for entry in state[part].as_object_mut().unwrap().values_mut() {
+            for key in ["at", "tried", "ok_at", "failed_at"] {
+                if let Some(at) = entry[key].as_i64().filter(|at| *at > 0) {
+                    entry[key] = json!(at - mins * 60_000);
+                }
+            }
+        }
+    }
+    put(&w.home.join(".monot/github/state.json"), &state.to_string());
+}
+
+/// Moves every time of the stored statuses, and of the memory files, into the past.
+fn github_ages(w: &World, repo: &Path, mins: i64) {
+    github_state_ages(w, mins);
+    for file in fs::read_dir(repo).unwrap().flatten() {
+        let changed = file.metadata().unwrap().modified().unwrap() - Duration::from_secs(mins as u64 * 60);
+        fs::File::options().write(true).open(file.path()).unwrap().set_modified(changed).unwrap();
+    }
+}
+
+/// The time of a stored check, as a recall line shows it.
+fn checked_at(w: &World, repo: &str, n: u32) -> String {
+    let ms = github_state(w)["checks"][format!("{repo}#{n}")]["at"].as_u64().unwrap();
+    let out = Command::new("python3")
+        .args(["-c", "import sys,datetime as d; print(d.datetime.fromtimestamp(int(sys.argv[1])//1000, d.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'))", &ms.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+const WALRUS_ORDER: &str = "Do #165 before #166, because the walrus export needs the header first.";
+
+fn walrus_order(w: &World, repo: &Path) {
+    w.fillers(repo);
+    w.memory(repo, "walrus-order", "decision", OLD, "The walrus export order", WALRUS_ORDER);
+}
+
+#[test]
+fn the_github_check_is_off_until_a_repo_is_listed() {
+    let (w, repo) = github_world("gh-off");
+    walrus_order(&w, &repo);
+    let toml = w.home.join(".monot/extract.toml");
+    for line in ["", "github = \"\"\n", &format!("github = \"{WEB}\"\n"), "github = \"-x/someone/app, github.com/someone\"\n"] {
+        put(&toml, &format!("provider = \"claude-code\"\nextract = false\n{line}"));
+        w.hook(&["handoff"], "S", json!({"source": "startup"}));
+        w.turn("S", &[user("look at the walrus export"), said("Done.", None)], "");
+        github_job(&w);
+        assert!(!w.home.join(".monot/github").exists(), "{line}");
+    }
+    assert!(gh_calls(&w).is_empty());
+}
+
+#[test]
+fn a_session_start_and_a_turn_start_the_github_check() {
+    let (w, repo) = github_world("gh-start");
+    walrus_order(&w, &repo);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    w.hook(&["handoff"], "S", json!({"source": "startup"}));
+    wait_for(&w.home.join(".monot/log/monot.jsonl"), "\"event\":\"github\"");
+    assert_eq!(gh_calls(&w), [call_for(APP, 165), call_for(APP, 166)]);
+
+    github_ages(&w, &repo, 61);
+    w.turn("S", &[user("a made-up prompt about the walrus export"), said("Done.", None)], "");
+    let started = Instant::now();
+    while log_of(&w, "github").len() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(gh_calls(&w).len(), 4);
+
+    let off = World { home: w.root.join("other-home"), ..w.clone() };
+    fs::create_dir_all(off.home.join(".monot")).unwrap();
+    fs::copy(w.home.join(".monot/extract.toml"), off.home.join(".monot/extract.toml")).unwrap();
+    let skipped = World { entrypoint: "sdk-cli", ..off };
+    skipped.hook(&["handoff"], "S", json!({"source": "startup"}));
+    assert!(!skipped.home.join(".monot/github").exists(), "a skipped session starts no check");
+}
+
+#[test]
+fn gh_gets_only_the_host_the_repo_and_the_number() {
+    let (w, repo) = github_world("gh-args");
+    walrus_order(&w, &repo);
+    let body = format!("See https://{WEB}/pull/165 and https://github.com/other/repo/issues/9 for the zebra.");
+    w.memory(&w.home.join(".monot/global"), "zebra", "reference", OLD, "The zebra link", &body);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "closed"));
+    }
+    gh_says(&w, WEB, 165, &pull(WEB, 165, "open", None));
+    github_job(&w);
+    let mut calls = gh_calls(&w);
+    calls.sort();
+    assert_eq!(calls, [call_for(APP, 165), call_for(APP, 166), call_for(WEB, 165)], "the same number in two repos is two checks");
+    let checks = github_state(&w)["checks"].clone();
+    assert_eq!((&checks[format!("{APP}#165")]["state"], &checks[format!("{WEB}#165")]["state"]), (&json!("closed"), &json!("open")));
+
+    let context = fs::read_to_string(w.root.join("gh/context")).unwrap();
+    for private in ["walrus", "zebra", "header", "CLAUDE", "MONOT_HOME", "/w/src"] {
+        assert!(!context.contains(private), "{private}: {context}");
+    }
+    assert!(context.contains("GH_PROMPT_DISABLED=1") && context.contains("GH_TELEMETRY=false"), "{context}");
+    let log = fs::read_to_string(w.home.join(".monot/log/monot.jsonl")).unwrap();
+    assert!(!log.contains("walrus") && !log.contains("made-up"), "{log}");
+
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 3, "a fresh status is not looked up again");
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 6, "an expired one is");
+}
+
+#[test]
+fn an_ambiguous_reference_makes_no_github_call() {
+    let (w, repo) = github_world("gh-ambiguous");
+    w.memory(&w.home.join(".monot/global"), "bare", "reference", OLD, "A bare number", "PR 201 and issue #202 are done.");
+    w.memory(&w.builtin_dir(), "bare", "reference", OLD, "A bare number", "PR 203 is done.");
+    w.memory(&repo, "others", "reference", OLD, "Other repos", "other/repo#204, web#205 and https://github.com/other/repo/issues/206.");
+    let fork = w.repo("fork", Some("git@github.com:someone/web.git"));
+    fs::write(fork.folder.join(".git/config"), "[remote \"origin\"]\n\turl = git@github.com:someone/web.git\n[remote \"upstream\"]\n\turl = git@github.com:first/web.git\n").unwrap();
+    w.memory(&w.home.join(".monot/repos").join(WEB), "bare", "reference", OLD, "A bare number", "PR 207 is done.");
+    let local = w.repo("local", None);
+    for world in [&w, &fork, &local] {
+        world.branch("feat/x");
+        github_job(world);
+    }
+    assert!(gh_calls(&w).is_empty(), "{:?}", gh_calls(&w));
+
+    let origin = "[remote \"origin\"]\n\turl = git@github.com:someone/web.git\n";
+    for other in ["[remote   \"upstream\"]\n", "[Remote.upstream]\n", "[include]\n\tpath = remotes\n"] {
+        fs::write(fork.folder.join(".git/config"), format!("{origin}{other}")).unwrap();
+        github_job(&fork);
+        assert!(gh_calls(&w).is_empty(), "{other}");
+    }
+    fs::write(fork.folder.join(".git/config"), origin).unwrap();
+    gh_says(&w, WEB, 207, &pull(WEB, 207, "open", None));
+    github_job(&fork);
+    assert_eq!(gh_calls(&w), [call_for(WEB, 207)], "the same number in a repo that is no fork");
+
+    w.memory(&repo, "export", "gotcha", OLD, "The export fix", "PR #345 changed src/export.py.");
+    gh_says(&w, APP, 345, &pull(APP, 345, "open", None));
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 1, "src/export.py can be a repo while the session's repo has no such file");
+    put(&w.folder.join("src/export.py"), "");
+    github_job(&w);
+    assert_eq!(gh_calls(&w)[1..], [call_for(APP, 345)]);
+}
+
+#[test]
+fn a_recalled_memory_shows_the_status_of_its_issues_and_keeps_its_text() {
+    let (w, repo) = github_world("gh-shown");
+    walrus_order(&w, &repo);
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    gh_says(&w, APP, 166, &issue(APP, 166, "open"));
+    let ask = "what comes first in the walrus export order";
+    let before = w.pushed("A", ask).unwrap();
+    assert!(before.ends_with(WALRUS_ORDER), "no check yet, no status: {before}");
+    github_job(&w);
+    let shown = |state: &str| format!("{before} [GitHub, checked {}: {state}]", checked_at(&w, APP, 165));
+    assert_eq!(w.pushed("B", ask).unwrap(), shown("#165 open, #166 open"));
+
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_ages(&w, &repo, 61);
+    let old = format!("{before} [GitHub, last known status, checked {}: #165 open, #166 open]", checked_at(&w, APP, 165));
+    assert_eq!(w.pushed("C", ask).unwrap(), old, "an expired status does not read as current");
+    github_job(&w);
+    assert_eq!(w.pushed("D", ask).unwrap(), shown("#165 closed, #166 open"), "the order and its reason stay");
+
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(w.pushed("E", ask).unwrap(), shown("#165 open, #166 open"), "a reopened issue");
+
+    gh_says(&w, APP, 165, &pull(APP, 165, "closed", Some("2026-01-02T03:04:05Z")));
+    gh_says(&w, APP, 166, &pull(APP, 166, "closed", None));
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(w.pushed("F", ask).unwrap(), shown("#165 merged, #166 closed without a merge"));
+
+    let mut m = Mcp::start(&w);
+    let status = shown("#165 merged, #166 closed without a merge").split_off(before.len() + 1);
+    let (found, _) = m.tool("recall", json!({"query": ask}));
+    assert!(found.contains(&status), "a search: {found}");
+    let (listed, _) = m.tool("recall", json!({"query": "", "type": "decision"}));
+    assert!(listed.contains(&status), "a list: {listed}");
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+    assert!(read.starts_with(&format!("{status}\n\n")) && read.contains(WALRUS_ORDER), "a read: {read}");
+    let (flagged, failed) = m.tool("flag", json!({"address": format!("{APP}/walrus-order"), "note": "The order changed."}));
+    assert!(!failed, "{flagged}");
+    let hidden = w.pushed("G", ask).unwrap_or_default();
+    assert!(!hidden.contains("walrus-order"), "a flagged memory stays hidden: {hidden}");
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+    assert!(read.starts_with("Warning: this memory is flagged") && read.contains(&status), "{read}");
+}
+
+#[test]
+fn the_hot_cache_and_a_pick_show_the_github_status() {
+    let (w, repo) = github_world("gh-hot");
+    walrus_order(&w, &repo);
+    uses(&w, &[(&format!("{APP}/walrus-order"), 9, 5, 4, Some("2026-11-20"))]);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "closed"));
+    }
+    github_job(&w);
+    let status = format!("{WALRUS_ORDER} [GitHub, checked {}: #165 closed, #166 closed]", checked_at(&w, APP, 165));
+    let toml = w.home.join(".monot/extract.toml");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap() + "hot = true\npick = true\nmodel = \"test/model\"\n").unwrap();
+    let hot = hot_of(&w.hook(&["handoff"], "S", json!({"source": "startup"}))).unwrap();
+    assert!(hot.contains(&status) && hot.chars().count() <= 1500, "{hot}");
+
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    p.install(&w);
+    for i in 0..40 {
+        fs::remove_file(repo.join(format!("note-{i}.md"))).unwrap();
+    }
+    transcript(&w, "T", &[]);
+    prompt(&w, "T", "p1", "please continue with the next thing on the list for today");
+    pick_line(&w, "p1");
+    let out: Value = serde_json::from_str(w.hook(&["deliver"], "T", json!({"prompt_id": "p1"})).trim()).unwrap();
+    assert!(out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().ends_with(&status), "{out}");
+    assert_eq!(p.requests().len(), 1, "the status costs no model call");
+    let sent = p.requests()[0].1.to_string();
+    assert!(!sent.contains("GitHub, checked"), "{sent}");
+}
+
+#[test]
+fn a_waiting_pick_shows_the_github_status_of_the_moment_of_its_delivery() {
+    let (w, repo) = github_world("gh-pick");
+    let body = format!("Do #165 first. {}", "The walrus export keeps the header row in its order. ".repeat(12));
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", &body);
+    let toml = w.home.join(".monot/extract.toml");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap() + "pick = true\nmodel = \"test/model\"\n").unwrap();
+    let p = Provider::start((0..3).map(|_| answer(json!({"ids": ["m1"]}))).collect());
+    p.install(&w);
+    let wait = |sid: &str| {
+        transcript(&w, sid, &[]);
+        prompt(&w, sid, sid, "please continue with the next thing on the list for today");
+        pick_line(&w, sid);
+        assert!(pick_file(&w, sid, &format!("{sid}.json")).exists());
+    };
+    let given = |sid: &str| {
+        let out: Value = serde_json::from_str(w.hook(&["deliver"], sid, json!({"prompt_id": sid})).trim()).unwrap();
+        out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
+    };
+
+    wait("checked");
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_job(&w);
+    let text = given("checked");
+    assert!(text.ends_with(&format!(" [GitHub, checked {}: #165 open]", checked_at(&w, APP, 165))), "a check after the pick: {text}");
+    assert!(text.chars().count() <= 1040, "{}", text.chars().count());
+
+    github_ages(&w, &repo, 120);
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_job(&w);
+    wait("expired");
+    github_state_ages(&w, 61);
+    let calls = gh_calls(&w).len();
+    let text = given("expired");
+    assert!(text.ends_with(&format!(" [GitHub, last known status, checked {}: #165 closed]", checked_at(&w, APP, 165))), "{text}");
+
+    wait("off");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap().replace("github = ", "# github = ")).unwrap();
+    let text = given("off");
+    assert!(!text.contains("[GitHub"), "the check was turned off after the pick: {text}");
+    assert_eq!((gh_calls(&w).len(), p.requests().len()), (calls, 3), "a delivery calls no gh and no model");
+}
+
+#[test]
+fn no_prompt_tool_hook_or_recall_calls_gh() {
+    let (w, repo) = github_world("gh-prompt");
+    walrus_order(&w, &repo);
+    let ask = "what comes first in the walrus export order";
+    let no_call = |sid: &str| {
+        let started = Instant::now();
+        assert!(w.pushed(sid, ask).is_some());
+        w.hook(&["deliver"], sid, json!({"prompt_id": "p1", "tool_name": "Bash", "tool_input": {"command": "ls"}}));
+        let mut m = Mcp::start(&w);
+        m.tool("recall", json!({"query": ask}));
+        m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+        m.tool("recall", json!({"query": "", "type": "decision"}));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    };
+    for n in [165, 166] {
+        gh_does(&w, APP, n, "exec sleep 30");
+    }
+    no_call("missing");
+    assert!(gh_calls(&w).is_empty());
+
+    // The job waits for a slow gh, and gives it up at the deadline.
+    let job = { let w = w.clone(); std::thread::spawn(move || github_job(&w)) };
+    wait_for(&w.root.join("gh/calls"), "165");
+    no_call("during");
+    job.join().unwrap();
+    assert_eq!(gh_calls(&w), [call_for(APP, 165)], "a timeout stops the job's other lookups");
+    assert!(log_of(&w, "github")[0]["failed"][0]["why"].as_str().unwrap().contains("ran past 10 s"));
+
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    github_ages(&w, &repo, 16);
+    github_job(&w);
+    github_ages(&w, &repo, 61);
+    let calls = gh_calls(&w).len();
+    no_call("expired");
+    assert_eq!(gh_calls(&w).len(), calls);
+}
+
+#[test]
+fn a_read_by_address_looks_for_a_number_only_where_a_search_does() {
+    let (w, repo) = github_world("gh-read-limit");
+    walrus_order(&w, &repo);
+    let far = "word ".repeat(900) + "See #165.";
+    w.memory(&repo, "walrus-long", "decision", &format!("{OLD}about: PR #166\n"), "A long walrus note", &far);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    github_job(&w);
+    let mut m = Mcp::start(&w);
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+    assert!(read.starts_with("[GitHub, checked "), "the numbers are checked: {read}");
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-long")}));
+    assert!(!read.contains("[GitHub"), "after 4,096 bytes of the body, or in the frontmatter: {read}");
+}
+
+#[test]
+fn a_github_check_changes_no_memory_and_a_later_correction_wins() {
+    let (w, repo) = github_world("gh-unchanged");
+    walrus_order(&w, &repo);
+    let flag = json!({"address": format!("{APP}/note-1"), "note": "Not true now.", "session": "F", "at": 4_000_000_000_000u64});
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{flag}\n"));
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    let files = || {
+        let mut all: Vec<_> = fs::read_dir(&repo).unwrap().flatten().map(|f| (f.path(), fs::read(f.path()).unwrap(), f.metadata().unwrap().modified().unwrap())).collect();
+        all.sort();
+        (all, fs::read(w.home.join(".monot/flags.jsonl")).unwrap())
+    };
+    let before = files();
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 2);
+    assert!(files() == before, "the check changed a memory or a flag");
+
+    let ask = "what comes first in the walrus export order";
+    std::thread::sleep(Duration::from_millis(20));
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", "Do #165 before #166; #165 is closed since today.");
+    let corrected = files();
+    let ctx = w.pushed("S", ask).unwrap();
+    assert!(ctx.ends_with("#165 is closed since today."), "a status from before the correction is not shown: {ctx}");
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 4, "the correction makes its references due");
+    assert!(files() == corrected);
+    let ctx = w.pushed("T", ask).unwrap();
+    assert!(ctx.contains("since today. [GitHub, checked ") && ctx.ends_with(": #165 closed, #166 open]"), "{ctx}");
+}
+
+#[test]
+fn a_failed_github_check_keeps_the_last_status_and_its_time() {
+    let (w, repo) = github_world("gh-failed");
+    w.fillers(&repo);
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", "The walrus export waits for #165.");
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_job(&w);
+    let ask = "what does the walrus export wait for";
+    let missing = json!({"message": "Not Found", "status": "404"});
+    let limited = json!({"message": "API rate limit exceeded", "status": "403"});
+    let say = |reply: &Value, code: i32| format!("echo '{reply}'\nexit {code}\n");
+    let mut merged_open = pull(APP, 165, "open", None);
+    merged_open["pull_request"]["merged_at"] = json!("2026-01-02T03:04:05Z");
+    let mut bare_pull = pull(APP, 165, "closed", None);
+    bare_pull.as_object_mut().unwrap().remove("pull_request");
+    let mut pull_issue = issue(APP, 165, "closed");
+    pull_issue["pull_request"] = json!({"merged_at": null});
+    let mut no_merged_at = pull(APP, 165, "closed", None);
+    no_merged_at["pull_request"] = json!({});
+    let mut false_merged_at = pull(APP, 165, "closed", None);
+    false_merged_at["pull_request"]["merged_at"] = json!(false);
+    let cases = [
+        (say(&bare_pull, 0), "does not say whether it is an issue or a pull request", false),
+        (say(&pull_issue, 0), "does not say whether it is an issue or a pull request", false),
+        ("exit 4".to_string(), "gh auth login --hostname github.com", true),
+        (say(&limited, 1), "rate limit", true),
+        ("exit 1".into(), "exit code 1", true),
+        (say(&missing, 1), "does not exist", false),
+        (say(&json!({"message": "Not Found"}), 1), "does not exist", false),
+        ("echo not json".into(), "not about that issue", false),
+        (say(&issue(APP, 166, "closed"), 0), "not about that issue", false),
+        (say(&issue(WEB, 165, "closed"), 0), "not about that issue", false),
+        (say(&issue(APP, 165, "gone"), 0), "no status that Monot knows", false),
+        (say(&merged_open, 0), "no status that Monot knows", false),
+        (say(&no_merged_at, 0), "no status that Monot knows", false),
+        (say(&false_merged_at, 0), "no status that Monot knows", false),
+    ];
+    for (i, (script, why, stops)) in cases.into_iter().enumerate() {
+        github_ages(&w, &repo, 61);
+        let (at, calls) = (checked_at(&w, APP, 165), gh_calls(&w).len());
+        gh_does(&w, APP, 165, &script);
+        github_job(&w);
+        let check = github_state(&w)["checks"][format!("{APP}#165")].clone();
+        assert_eq!((&check["state"], checked_at(&w, APP, 165)), (&json!("open"), at.clone()), "{script}");
+        let failed = log_of(&w, "github").last().unwrap()["failed"][0]["why"].as_str().unwrap().to_string();
+        assert!(failed.contains(why) && !failed.contains("walrus"), "{script}: {failed}");
+        assert_eq!(github_state(&w)["repos"][APP]["stopped"], stops, "{script}");
+        let ctx = w.pushed(&format!("S{i}"), ask).unwrap();
+        assert!(ctx.ends_with(&format!("waits for #165. [GitHub, last known status, checked {at}: #165 open]")), "{ctx}");
+        github_job(&w);
+        assert_eq!(gh_calls(&w).len(), calls + 1, "a failure waits before the next attempt: {script}");
+    }
+
+    let calls = gh_calls(&w).len();
+    gh_does(&w, WEB, 7, &format!("rm '{}'\nexit 4\n", w.home.join(".monot/extract.toml").display()));
+    let toml = fs::read_to_string(w.home.join(".monot/extract.toml")).unwrap();
+    w.memory(&repo, "walrus-next", "decision", OLD, "The next walrus step", &format!("See https://{WEB}/pull/7."));
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(gh_calls(&w)[calls..], [call_for(WEB, 7)], "a repo that is removed while the job runs gets no call");
+    fs::remove_file(repo.join("walrus-next.md")).unwrap();
+    put(&w.home.join(".monot/extract.toml"), &toml);
+
+    github_ages(&w, &repo, 61);
+    let calls = gh_calls(&w).len();
+    fs::remove_file(w.root.join("bin/gh")).unwrap();
+    let w = World { path: Some(w.root.join("bin")), ..w };
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), calls);
+    let state = github_state(&w);
+    assert!(state["repos"][APP]["why"].as_str().unwrap().starts_with("gh is not on PATH"), "{state}");
+    assert_eq!(state["checks"][format!("{APP}#165")]["state"], "open");
+    assert_eq!(state["repos"][APP]["stopped"], true);
+    fs::remove_file(repo.join("walrus-order.md")).unwrap();
+    github_job(&w);
+    assert_eq!(github_state(&w)["repos"][APP]["stopped"], false, "nothing is due, so doctor does not fail for good");
+}
+
+#[test]
+fn a_failed_refresh_within_the_hour_makes_the_status_the_last_known_one() {
+    let (w, repo) = github_world("gh-refresh");
+    w.fillers(&repo);
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", "The walrus export waits for #165.");
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_job(&w);
+    let (ask, at) = ("what does the walrus export wait for", checked_at(&w, APP, 165));
+    assert!(w.pushed("A", ask).unwrap().ends_with(&format!("[GitHub, checked {at}: #165 open]")));
+
+    std::thread::sleep(Duration::from_millis(20));
+    w.memory(&repo, "kiwi-order", "decision", OLD, "The kiwi importer order", "The kiwi importer waits for #165.");
+    gh_does(&w, APP, 165, "exit 1");
+    github_job(&w);
+    let ctx = w.pushed("B", ask).unwrap();
+    assert!(ctx.ends_with(&format!("[GitHub, last known status, checked {at}: #165 open]")), "{ctx}");
+
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_ages(&w, &repo, 16);
+    github_job(&w);
+    let ctx = w.pushed("C", ask).unwrap();
+    assert!(ctx.ends_with(&format!("[GitHub, checked {}: #165 closed]", checked_at(&w, APP, 165))), "{ctx}");
+}
+
+#[test]
+fn the_github_status_takes_no_memory_its_place_and_no_character_over_the_limit() {
+    let (w, repo) = github_world("gh-room");
+    w.fillers(&repo);
+    for i in 0..3u32 {
+        let refs: String = (0..6).map(|k| format!("#{} ", 100 + i * 10 + k)).collect();
+        let description = format!("The walrus export part {i} {}", "keeps each header row in the order of its source file ".repeat(5));
+        let body = format!("The walrus export part {i} waits for {refs} {}", "and keeps the header row in the order of its source file ".repeat(20));
+        w.memory(&repo, &format!("walrus-part-{i}-{}", "x".repeat(24)), "decision", OLD, &description, &body);
+        for k in 0..6 {
+            gh_says(&w, APP, 100 + i * 10 + k, &pull(APP, 100 + i * 10 + k, "closed", None));
+        }
+    }
+    uses(&w, &(0..3).map(|i| (format!("{APP}/walrus-part-{i}-{}", "x".repeat(24)), 9, 5, 4, Some("2026-11-20"))).collect::<Vec<_>>().iter().map(|(a, b, c, d, e)| (a.as_str(), *b, *c, *d, *e)).collect::<Vec<_>>());
+    let toml = w.home.join(".monot/extract.toml");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap() + "hot = true\n").unwrap();
+    let ask = "walrus export part header row order of the source file";
+    let hot = |sid: &str| {
+        let out = w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        hot_of(&out).unwrap()
+    };
+    let before = w.pushed("A", ask).unwrap();
+    // The session start that shows the hot cache also starts the job; the lock lets only one of the two run.
+    let hot_before = hot("B");
+    wait_for(&w.home.join(".monot/log/monot.jsonl"), "\"event\":\"github\"");
+    github_job(&w);
+    let (after, hot_after) = (w.pushed("C", ask).unwrap(), hot("D"));
+    let memories = |text: &str| text.matches("- decision ").count();
+    assert_eq!((memories(&before), memories(&hot_before)), (3, 3), "{before}\n{hot_before}");
+    assert_eq!((memories(&after), memories(&hot_after)), (3, 3), "{after}\n{hot_after}");
+    assert!(after.chars().count() <= 1040 && hot_after.chars().count() <= 1500, "{} {}", after.chars().count(), hot_after.chars().count());
+    for line in after.lines().chain(hot_after.lines()).filter(|l| l.starts_with("- ")) {
+        assert!(line.contains(" [GitHub, checked ") && line.ends_with(" more]"), "never cut: {line}");
+    }
+}

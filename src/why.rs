@@ -147,6 +147,9 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
             (Some("pick_drop"), Some("no_tool_call"), _) => {
                 "not delivered, no tool call succeeded after it"
             }
+            (Some("pick_drop"), Some("flagged"), _) => "not delivered, the memory was flagged while the pick waited",
+            (Some("pick_drop"), Some("changed"), _) => "not delivered, the memory was changed while the pick waited",
+            (Some("pick_drop"), Some("deleted"), _) => "not delivered, the memory was deleted while the pick waited",
             (Some("pick"), _, Some(skip)) => reason(skip),
             _ => continue,
         };

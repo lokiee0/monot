@@ -167,6 +167,10 @@ def scratch_dir():
     os.makedirs(tmp, exist_ok=True)
     if fits(tmp):
         return tmp
+    if sys.platform == "darwin":
+        runtime = os.path.realpath(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip())
+        if not (runtime + "/").startswith(home) and fits(runtime):
+            return runtime
     sys.exit("the binary reads %s as noise, so the replay cannot run there: move the checkout" % tmp)
 
 
@@ -178,10 +182,10 @@ def lines_in(path):
         return 0
 
 
-def hook(binary, env, folder, sid, *args, **payload):
+def hook(binary, env, folder, sid, *args, check=False, **payload):
     """One hook of plugin/hooks/hooks.json through the binary, as the coding agent of `env` calls it for session `sid`
     in `folder`. Returns the text that the hook adds to the model's context."""
-    out = harness.run_hook(binary, env, folder, args, dict(payload, session_id=sid))
+    out = harness.run_hook(binary, env, folder, args, dict(payload, session_id=sid), check=check)
     return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out.strip() else ""
 
 
@@ -263,11 +267,12 @@ def codex_plan(binary, env, auth):
     return calls
 
 
-def replay(binary, memories, sessions, root=SET, picks=False, codex=False):
+def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepare=None, check_delivery=False):
     """Every session through `harness.replay`, in time order, in one scratch home with no update check and no
     extraction. A memory is in the home from its `source` date on, and one without a date from the start, at the
     address the binary gives it there. Each stand-in folder holds the files of trees/<repo>/, so the rot check has a
-    tree to read.
+    tree to read. When given, prepare(env, folder) runs after the memories are in place at each session start.
+    With check_delivery, require a recall log line and check the addresses against the hook's actual context.
 
     Without `picks` the home has picks off, and the replay is the gate alone. With `picks` the home is a default
     install (`plan_home`), and the replay also runs the other hooks that put a memory into a session: `habits` at each
@@ -316,6 +321,8 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copyfile(src, dst)
             back["builtin/%s/%s" % (harness.slug(folder), name) if scope == "builtin" else real] = address
+        if kind == 0 and prepare:
+            prepare(env, folder)
         transcript = dict(transcript_path=harness.rollout(env, s)) if codex else {}
         if kind == 0 and picks:
             listed = hook(binary, env, folder, sid, "habits", hook_event_name="SessionStart", source="startup", **transcript)
@@ -335,18 +342,26 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False):
             with open(notes[0]) as fh:
                 notes[1:] = fh.read().split()
 
+    contexts = {} if check_delivery else None
     keep = harness.HOME, tempfile.tempdir
     harness.HOME, tempfile.tempdir = HOME, scratch_dir()
     try:
-        pushes, timings, events, _ = harness.replay(binary, sessions, picks=picks, before=before, codex=codex)
+        pushes, timings, events, _ = harness.replay(binary, sessions, picks=picks, before=before, codex=codex,
+                                                   contexts=contexts)
     finally:
         harness.HOME, tempfile.tempdir = keep
     got, order = {}, sorted(marks.items(), key=lambda mark: mark[1])
+    builtin = {(s["sid"], i) for s in sessions for i, turn in enumerate(s["turns"]) if turn["builtin"]}
     for k, ((sid, i), start) in enumerate(order):
         end = order[k + 1][1] if k + 1 < len(order) else len(events)
         recall = next((e for e in events[start:end] if e.get("event") == "recall" and e.get("session") == sid), {})
         scored = {c["address"] for c in recall.get("candidates", [])}
-        got[sid, i] = dict(gate=[back[a] for a in recall.get("injected", []) if a in scored], pick=[])
+        injected = [a for a in recall.get("injected", []) if a in scored]
+        if check_delivery and (sid, i) not in builtin:
+            text = contexts[sid, i]
+            if not recall or any((a + ":" in text) != (a in injected) for a in back):
+                raise RuntimeError("recall log and hook context disagree")
+        got[sid, i] = dict(gate=[back[a] for a in injected], pick=[])
     for e in events:
         if e.get("event") == "deliver":
             got[e["session"], int(e["prompt_id"][1:])]["pick"].append(back[e["memory"]])

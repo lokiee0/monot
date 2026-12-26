@@ -29,11 +29,12 @@ Work on a feature branch for a session first, so that Monot has something to rem
 
 Monot reads the transcripts of your Claude Code sessions and Claude Code's own memory files on your computer, so that Claude can search them. If you also install Monot in Codex, it reads your Codex sessions too. For a Codex session, extraction and picks (see below) send to OpenAI through your `codex` login instead of to Anthropic. The two also share what Monot knows: Claude can search your Codex sessions, and Codex can search your Claude Code sessions.
 
-Three parts of Monot use the network. All three are on by default. To turn one off, change or add its line in `~/.monot/extract.toml`, which Monot creates in your first session:
+Four parts of Monot use the network. The first three are on by default. To turn one of them off, change or add its line in `~/.monot/extract.toml`, which Monot creates in your first session:
 
 - `extract = false` stops extraction. When a session ends, or has had no new message for 30 minutes, extraction sends Anthropic a condensed copy of that session, so that a model can write down the facts worth keeping. It also sends the saved memories that are most like those facts, which can include Claude Code's own memory files, so that Monot does not save one fact twice.
 - `pick = false` stops picks. During a session, a pick sends Anthropic your prompt, a condensed copy of the session so far, the name of your Git branch, and the names and descriptions of saved memories, so that a model can choose one. If your prompt names a text document on your computer, such as a `.md` file, and has 10 words or fewer besides the path, the pick also sends the text of that document.
 - `update = false` stops updates. At most once a day, Monot checks github.com for a new release of the `monot` program and installs it without asking.
+- `github = "github.com/acme/exporter"` turns on the GitHub check for that repo. It is off by default. It asks GitHub, through your own `gh` login, for the status of the issues and pull requests that your memories name, and sends only the repo and the number.
 
 Extraction and picks run through your own `claude` login, so they count against your plan's limits or your API billing. Before Monot sends session text, a prompt or a document, it replaces the secrets that it recognizes. It cannot recognize every secret, and it does not look for secrets in the saved memories and Claude Code memory files that it sends. Monot has no server of its own and collects no telemetry.
 

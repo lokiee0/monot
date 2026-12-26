@@ -195,7 +195,7 @@ The part of the gate that lets a candidate through, whatever its score, when its
 _Avoid_: identifier route (that pushes a handoff record), identifier boost
 
 **Recall line**:
-The one line that stands for a memory in an injection, a pick or a search result: its type, date and address, then its body or its description.
+The one line that stands for a memory in an injection, a pick or a search result: its type, date and address, then its body or its description. When the GitHub check knows the status of an issue or a pull request that the memory names, the line ends with it.
 _Avoid_: injected line, memory line
 
 **Echo**:
@@ -215,7 +215,7 @@ Handing recalled memories to Claude as extra context. The hot cache is not an in
 _Avoid_: digest, push (only when contrasting with pull)
 
 **Pick**:
-The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
+The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. The tool hook also drops it when the memory was flagged, changed or deleted while the pick waited. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
 _Avoid_: prefetch, rerank, suggestion (that is a numbered line of `monot suggestions`)
 
 **Grep match**:
@@ -276,7 +276,7 @@ The step in extraction that compares each proposed fact with the existing memori
 _Avoid_: merge, consolidation, cleanup
 
 **Reconcile**:
-The part of dedupe that rewrites each other memory of the repo that a new fact makes out of date. It can reach the memories the session received, even when no fact looks like them. A memory whose last change is later than the fact's time is newer than the fact and wins where they disagree. A state fact's time is when the session last saw its status, and its memory is saved with that time; any other fact's time is the end of the session's last turn. Reconcile also gets each flagged memory of the repo with its flag's note, and can rewrite it from the note whatever its last change.
+The part of dedupe that rewrites each other memory of the repo that a new fact makes out of date. It can reach the memories the session received, even when no fact looks like them. A memory whose last change is later than the fact's time is newer than the fact and wins where they disagree. A state fact's time is when the session last saw its status, and its memory is saved with that time; any other fact's time is the end of the session's last turn. Whatever the call decides, code lets no fact replace or reconcile a memory that was flagged after the session stated the fact, or that is newer than the fact. A memory other than a state, with a turn line from the session that wrote it last, was stated at the time of that line, which is compared with the start of the fact's turn; any other memory, at its last change, which is compared with the end of that turn. A flag is compared with the end of the turn too. A state fact is stated when its state was last seen, and a fact with no usable turn when the first new turn of its run started. A fact from a transcript without times counts as older than every flag, and is otherwise stated when the run reads it. A state fact with a seen time can still replace a newer memory that nobody flagged, to add a detail. Reconcile also gets each flagged memory of the repo with its flag's note, and can rewrite it from the note whatever its last change. It can rewrite another memory from the note only when that one is not newer than the flag. Both rewrites take the time of the flag.
 _Avoid_: strike (that is a failed extraction run), update, sync
 
 **Replaced copy**:
@@ -284,7 +284,7 @@ The old text of a fact that dedupe or a restore rewrote, kept beside it as `repl
 _Avoid_: backup, version, history
 
 **Flag**:
-Claude's report, through the `flag` MCP tool, that a memory is wrong or out of date, with a short note on what is true now. A flagged memory is not injected and not picked until its file changes, such as by a rewrite, or 14 days pass. The next extraction run of its repo hands the memory and the note to reconcile. The flag lives in `flags.jsonl` in the home and in the index, so recall reads no new file.
+Claude's report, through the `flag` MCP tool, that a memory is wrong or out of date, with a short note on what is true now. A flagged memory is not injected, not picked and not in a `recall` search or list until its file changes, such as by a rewrite, or 14 days pass. A `recall` of its address starts with a warning and the note. The next extraction run of its repo hands the memory and the note to reconcile. The flag lives in `flags.jsonl` in the home and in the index, so recall reads no new file.
 _Avoid_: report, downvote, strike (that is a failed extraction run)
 
 **Provider**:
@@ -510,6 +510,10 @@ _Avoid_: installer, setup script, bootstrap, first install's command
 **Update check**:
 The background work that looks for a newer release and installs it. It has two steps: the binary step, then the plugin step. It never runs on the prompt path.
 _Avoid_: auto-updater, upgrade, sync
+
+**GitHub check**:
+Off until the `github` line of `extract.toml` lists the repo. The background work that asks GitHub, through the user's own `gh`, for the status of the issues and pull requests that the memories of a session's repo name: open, closed, merged, or closed without a merge. It starts at session start and after a turn, never on the prompt path, and it writes only `github/state.json` in the home, never a memory. A recall line and a read by address show the stored status with the time of its check. After 1 hour the status expires, and the line calls it the last known status until the next check that succeeds. It does the same when a later check of that issue or pull request fails. A status from before the memory's last change is not shown.
+_Avoid_: sync, issue tracking, live status
 
 **Binary step**:
 The first step of the update check: it finds a newer release, downloads its binary, checks it and swaps it in.

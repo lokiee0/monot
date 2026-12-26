@@ -33,7 +33,8 @@ cargo install --locked --git https://github.com/rajnandan1/monot --root ~/.local
 Report it when Monot does one of these:
 
 - It sends a secret that the secret scan (the gitleaks rules plus Monot's own rule) finds, instead of replacing it with `[REDACTED:<rule-id>]`.
-- It makes a network request other than extraction, picks and the update check, or makes one of them after you turned it off with `extract = false`, `pick = false` or `update = false` in `extract.toml`. That file is in `~/.monot/`, or in the folder that `MONOT_HOME` names when it is set.
+- It makes a network request other than extraction, picks, the update check and the GitHub check, or makes one of the first three after you turned it off with `extract = false`, `pick = false` or `update = false` in `extract.toml`. That file is in `~/.monot/`, or in the folder that `MONOT_HOME` names when it is set.
+- The GitHub check looks up an issue or a pull request of a repo that the `github` line of `extract.toml` does not list, or puts anything besides the host, the owner, the repo and the number into the arguments or the input of `gh`. `gh` itself runs with your environment variables, as every program that you start, because it needs your login, proxy and certificate settings. When an issue has moved to another repo, `gh` follows GitHub's own redirect, even to a repo that the line does not list; Monot then shows no status.
 - Extraction or a pick sends text of a Claude Code session to OpenAI, or text of a Codex session to Anthropic.
 - It adds a memory of one repo to a session of another repo, or a handoff record to a session of a repo with another owner. Global habits, the memories that apply in every repo, reach every session by design.
 - The update check or `install.sh` (the install script at the root of this repo) installs a binary that does not match the `.sha256` file of the same Monot release.
