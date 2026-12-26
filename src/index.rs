@@ -1672,8 +1672,7 @@ mod tests {
         assert!(hot(&ix).is_empty() && ix.all(&scopes).unwrap().iter().all(|c| !c.never_used), "the stats job replaces the table");
 
         // The table as 0.36.1 made it, with a flag: the column comes, and an unknown judged count demotes nothing.
-        drop(ix);
-        let db = Connection::open(tmp.join("index.db")).unwrap();
+        let db = &ix.conn;
         db.execute_batch(
             "DROP TABLE uses;
              CREATE TABLE uses (address TEXT PRIMARY KEY, delivered INTEGER, used INTEGER, sessions_used INTEGER, last_used TEXT);
@@ -1683,16 +1682,17 @@ mod tests {
         // 0.36.1 writes its five columns, also after this version added one.
         let older = "INSERT OR REPLACE INTO uses (address, delivered, used, sessions_used, last_used) VALUES ('global/e', 9, 0, 0, NULL)";
         db.execute_batch(older).unwrap();
-        let mut ix = Index::open(&tmp).unwrap();
+        // the open adds the column, and the first handle stays as the older process
+        let mut ix2 = Index::open(&tmp).unwrap();
         let demoted = |ix: &Index| ix.all(&scopes).unwrap().iter().any(|c| c.never_used);
-        assert!(!demoted(&ix));
-        assert_eq!(ix.flag_of("global/a").unwrap(), Some((1, "wrong".into())));
+        assert!(!demoted(&ix2));
+        assert_eq!(ix2.flag_of("global/a").unwrap(), Some((1, "wrong".into())));
         db.execute_batch(older).unwrap();
-        assert!(!demoted(&ix));
-        ix.set_uses(r#"{"address":"global/e","delivered":9,"used":0,"sessions_used":0,"last_used":null}"#).unwrap();
-        assert!(!demoted(&ix), "a uses file that 0.36.1 wrote");
-        ix.set_uses(&line("global/e", 9, 0, 0, None)).unwrap();
-        assert!(demoted(&ix));
+        assert!(!demoted(&ix2));
+        ix2.set_uses(r#"{"address":"global/e","delivered":9,"used":0,"sessions_used":0,"last_used":null}"#).unwrap();
+        assert!(!demoted(&ix2), "a uses file that 0.36.1 wrote");
+        ix2.set_uses(&line("global/e", 9, 0, 0, None)).unwrap();
+        assert!(demoted(&ix2));
         fs::remove_dir_all(tmp).unwrap();
     }
 }
