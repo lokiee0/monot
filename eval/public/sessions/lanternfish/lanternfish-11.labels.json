@@ -1,0 +1,24 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/ci-node-22",
+        "global/gh-two-accounts"
+      ],
+      "near_miss": [
+        "lanternfish/date-fns-not-moment",
+        "lanternfish/lan-90-ics-tzid"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "lanternfish/lan-90-ics-tzid",
+        "lanternfish/ics-uid-is-booking-id"
+      ],
+      "near_miss": [
+        "lanternfish/slots-computed-in-utc",
+        "lanternfish/calendar-week-starts-monday"
+      ]
+    }
+  }
+}

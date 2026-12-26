@@ -12,7 +12,7 @@ python3 eval/public.py --binary "$(command -v monot)"
 
 `--binary` takes any `monot`; without it the runner uses `target/release/monot`, which `cargo build --release --locked` makes. `--json out.json` also writes the numbers as one JSON object.
 
-This run replays the set the way a default install behaves, with picks on. A pick is the one memory, or none, that a model chooses for a prompt in a background job. So the run calls the model once per case through the `claude` on your `PATH`: 65 calls, in the published run about 2,170 input tokens and 140 output tokens each, in about 3 minutes. The run uses the model that a new install uses and prints its name. Without a logged-in `claude` the runner stops and names `--no-picks`; it never falls back by itself.
+This run replays the set the way a default install behaves, with picks on. A pick is the one memory, or none, that a model chooses for a prompt in a background job. So the run calls the model once per case through the `claude` on your `PATH`: 93 calls. The published run had 65 calls, about 2,170 input tokens and 140 output tokens each, and took about 3 minutes. The run uses the model that a new install uses and prints its name. Without a logged-in `claude` the runner stops and names `--no-picks`; it never falls back by itself.
 
 When a pick job fails, times out or is missing, the numbers are not a result. The first line of the output then says how many jobs did not end cleanly, the exit code is 1, and `--json` writes no file. The error text of each such job goes to stderr.
 
@@ -48,7 +48,7 @@ The hooks are those of `codex-plugin/hooks/hooks.json`: the replay runs their `m
 
 [RESULTS.md](RESULTS.md) is the table of one run in Claude Code with picks on the maintainer's machine, and [result.json](result.json) holds the same numbers. Both give the date, the binary's version, the model and the platform.
 
-What to expect from your run: the gate-alone counts equal the published ones, because that replay has no model in it. The default install's counts can differ a little, because a model chooses the picks. The latency depends on your machine.
+The published results come from the set before the briefs, which has 65 cases. This includes [RESULTS-codex.md](RESULTS-codex.md) and [RESULTS-extraction.md](RESULTS-extraction.md). So the counts of your run differ from them. On the same set and binary, the gate-alone counts repeat exactly, because that replay has no model in it. The default install's counts can differ a little, because a model chooses the picks. The latency depends on your machine.
 
 To publish, the maintainer runs the set with the released binary and commits both files:
 
@@ -125,9 +125,13 @@ python3 eval/public_extract.py --check
 | `questions/<repo>.json` | The questions of the question test. |
 | `questions/sessions/<repo>/` | A short session with nothing to save, for the question test. The replay does not read it. |
 
-The sessions replay in time order, as one user working in the three repos over thirteen days. Monot writes the handoff records itself during the replay, so the set holds none.
+The sessions replay in time order, as one user working in the three repos over 24 days. Monot writes the handoff records itself during the replay, so the set holds none.
 
-A case is one real prompt. Every real prompt of the set is a case, and the label file gives each one the memories that are useful for it:
+A case is one real prompt. Every real prompt of the set is a case, and the label file gives each one the memories that are useful for it.
+
+20 of the cases are briefs: long prompts that a program types, here the task that an Orca coordinator gives a worker agent, with many paths, pull requests and ticket IDs. They are in the sessions `tidepool-09` to `tidepool-12`, `lanternfish-09` to `lanternfish-12` and `quillcart-09` to `quillcart-12`.
+
+A label file looks like this:
 
 ```json
 {

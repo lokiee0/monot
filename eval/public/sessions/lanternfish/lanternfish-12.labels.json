@@ -1,0 +1,21 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/admin-api-needs-require-role",
+        "lanternfish/amounts-in-cents",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "lanternfish/refund-needs-manager-role",
+        "lanternfish/refund-action-location"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "global/gh-two-accounts",
+        "global/plain-pr-text"
+      ]
+    }
+  }
+}
