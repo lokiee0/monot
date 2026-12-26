@@ -311,6 +311,44 @@ pub fn repo_rules(home: &Path, memories: Vec<Candidate>, own: &str, now: i64) ->
     rules
 }
 
+/// The device and inode, so that two paths of one file compare equal.
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// The name that the path's folder lists, which on macOS can differ in case from the name that opened it.
+fn listed(path: &Path) -> String {
+    let typed = path.file_name().unwrap_or_default().to_string_lossy();
+    let entries = path.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten();
+    let names: Vec<String> = entries.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let other_case = |n: &&String| n.to_lowercase() == typed.to_lowercase() && file_id(&path.with_file_name(n)) == file_id(path);
+    let found = names.iter().find(|n| **n == typed).or_else(|| names.iter().find(other_case));
+    found.map_or_else(|| typed.to_string(), String::clone)
+}
+
+/// The address of a memory that has no row. `given`, which opened `path`, says only how many parts the address has. It is
+/// the file's `scope` line and name when that line names the file's folder, which keeps `host//srv/app`, and else the
+/// names on disk.
+fn own_address(path: &Path, given: &str) -> String {
+    let file = listed(path);
+    let stem = file.strip_suffix(".md").unwrap_or(&file);
+    let parts = Path::new(given).components().count();
+    if given.starts_with("builtin/") {
+        let project = path.ancestors().nth(2).map(listed).unwrap_or_default();
+        return format!("builtin/{project}/{stem}");
+    }
+    let scope = fs::read_to_string(path).map(|text| parse(&text).scope).unwrap_or_default();
+    // `repos/`, or the home for a global memory.
+    let names_folder = path.ancestors().nth(parts).is_some_and(|root| file_id(&root.join(&scope)) == path.parent().and_then(file_id));
+    if !scope.is_empty() && names_folder {
+        return format!("{scope}/{stem}");
+    }
+    let mut names: Vec<String> = path.ancestors().skip(1).take(parts.saturating_sub(1)).map(listed).collect();
+    names.reverse();
+    names.push(stem.to_string());
+    names.join("/")
+}
+
 pub struct Index {
     conn: Connection,
     checks: github::Checks,
@@ -352,23 +390,24 @@ impl Index {
     }
 
     /// The address that searches and flags know a file by: `app//x`, `app/./x` and, on macOS, `app/X` open the file of
-    /// `app/x`. It is `given` when a row of the file has that one, or when none has the file. An origin change can leave
-    /// two rows for one file, and then the newest one is the one that searches print.
+    /// `app/x`. It is `given` when a row of the file has that one. An origin change can leave two rows for one file, and
+    /// then the newest one is the one that searches print. No row has a file before a session of its repo runs, and then
+    /// the file itself says its address.
     // ken: reads every row's path; filter in SQL when an address lookup shows in a profile.
     pub fn address_of(&self, path: &Path, given: &str) -> rusqlite::Result<String> {
-        let file = |p: &Path| fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-        let (wanted, named) = (file(path), name(path));
+        let (wanted, named) = (file_id(path), name(path));
         let mut rows = self.conn.prepare("SELECT path, address FROM files ORDER BY id DESC")?;
         let mut found: Vec<String> = rows
             .query_map([], |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
-            .filter(|(p, _)| name(p) == named && wanted.is_some() && file(p) == wanted)
+            .filter(|(p, _)| name(p) == named && wanted.is_some() && file_id(p) == wanted)
             .map(|(_, address)| address)
             .collect();
-        Ok(match found.iter().any(|a| a == given) || found.is_empty() {
+        Ok(match found.iter().any(|a| a == given) {
             true => given.into(),
+            false if found.is_empty() => own_address(path, given),
             false => found.swap_remove(0),
         })
     }
