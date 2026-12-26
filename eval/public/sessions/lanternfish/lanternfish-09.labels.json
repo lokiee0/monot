@@ -19,7 +19,8 @@
     "p2": {
       "useful": [
         "lanternfish/e2e-manager-login",
-        "lanternfish/e2e-needs-seeded-db"
+        "lanternfish/e2e-needs-seeded-db",
+        "lanternfish/refund-sandbox-down"
       ]
     },
     "p3": {

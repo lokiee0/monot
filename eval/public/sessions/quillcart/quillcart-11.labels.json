@@ -4,11 +4,11 @@
       "useful": [
         "quillcart/reminder-job-location",
         "quillcart/mail-hourly-limit",
-        "quillcart/mail-outbox-in-development"
+        "quillcart/mail-outbox-in-development",
+        "quillcart/credit-note-is-negative-invoice"
       ],
       "near_miss": [
         "quillcart/qc-88-reminder-wording",
-        "quillcart/credit-note-is-negative-invoice",
         "quillcart/migrations-never-edited"
       ]
     },

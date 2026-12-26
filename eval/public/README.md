@@ -48,7 +48,7 @@ The hooks are those of `codex-plugin/hooks/hooks.json`: the replay runs their `m
 
 [RESULTS.md](RESULTS.md) is the table of one run in Claude Code with picks on the maintainer's machine, and [result.json](result.json) holds the same numbers. Both give the date, the binary's version, the model and the platform.
 
-The published results come from the set before the briefs, which has 65 cases. This includes [RESULTS-codex.md](RESULTS-codex.md) and [RESULTS-extraction.md](RESULTS-extraction.md). So the counts of your run differ from them. On the same set and binary, the gate-alone counts repeat exactly, because that replay has no model in it. The default install's counts can differ a little, because a model chooses the picks. The latency depends on your machine.
+The published results come from the set before the briefs, which has 65 cases. This includes [RESULTS-codex.md](RESULTS-codex.md). So the counts of your run differ from them. On the same set and binary, the gate-alone counts repeat exactly, because that replay has no model in it. The default install's counts can differ a little, because a model chooses the picks. The latency depends on your machine.
 
 To publish, the maintainer runs the set with the released binary and commits both files:
 
@@ -70,7 +70,7 @@ python3 eval/public_extract.py --binary "$(command -v monot)"
 
 It needs Python 3, a `monot` binary and a logged-in Claude Code. It does the whole test three times, which takes about 15 minutes. `--runs N` changes the number of runs and `--json out.json` also writes the numbers as JSON.
 
-Each run gives each repo an empty scratch home. One extraction worker reads the sessions of the repo and one session with nothing to save, oldest first, so a later session can change what an earlier one stored. When a call gives no usable reply, its session runs again after the other sessions of its repo, and a line under the table says how many calls did. The model then answers all questions of the repo in one call, three times, and the answer that it gives at least twice counts. The answering model and its effort are constants in the script, so two runs that you compare are answered the same way.
+Each run gives each repo an empty scratch home. One extraction worker reads the sessions of the repo and one session with nothing to save, oldest first, so a later session can change what an earlier one stored. It leaves out the sessions with briefs, which test recall and not extraction. When a call gives no usable reply, its session runs again after the other sessions of its repo, and a line under the table says how many calls did. The model then answers all questions of the repo in one call, three times, and the answer that it gives at least twice counts. The answering model and its effort are constants in the script, so two runs that you compare are answered the same way.
 
 The table gives the right answers over all runs, with the lowest and the highest run, and then the right answers for each kind of question:
 
@@ -220,7 +220,7 @@ The last lines give the five limits of the issue, each with `pass` or `FAIL`, an
 The first three limits fail today, so the exit code is 1. The line appears above the right memory for 3 of 24 held-out searches, and for 12 of the 19 that list no answer. [Issue #183](https://github.com/rajnandan1/monot/issues/183#issuecomment-8093898852) says why the rule stays.
 `-v` names each missed question and each search, and `--json out.json` also writes the counts to a file.
 
-`replies.json` has 24 searches that a memory in `memories/` answers and 24 that none answers. It was committed before the weak match rule was written. Do not change it to make a limit pass.
+`replies.json` has 26 searches that a memory in `memories/` answers and 22 that none answers. It was committed before the weak match rule was written. Two of its entries got an address later, when the set got a memory that answers them. Do not change it to make a limit pass.
 
 ## Answer quality
 

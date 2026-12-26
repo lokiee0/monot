@@ -13,10 +13,10 @@
     "p2": {
       "useful": [
         "lanternfish/lan-90-ics-tzid",
-        "lanternfish/ics-uid-is-booking-id"
+        "lanternfish/ics-uid-is-booking-id",
+        "lanternfish/slots-computed-in-utc"
       ],
       "near_miss": [
-        "lanternfish/slots-computed-in-utc",
         "lanternfish/calendar-week-starts-monday"
       ]
     }
