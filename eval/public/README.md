@@ -72,6 +72,8 @@ python3 eval/public.py --binary "$(command -v monot)" --no-picks --crowd 180
 
 `--cases OUT` writes one JSON line for each case: the session, the prompt id, the useful and near-miss labels, and what the gate and the pick delivered. A crowd memory shows as `crowd/<repo>/<name>`. The lines are those of the default install, or of the gate alone with `--no-picks`.
 
+With 180 crowd memories, the list of a pick stays below its budget of 36,000 characters (about 16,000 at most), so the set does not test what happens when the list is too long.
+
 The limit: a model made the crowd up. It is a harder test than unrelated memories, but it is not a real store. A real store has near copies, stale facts and facts that contradict each other, and the crowd was written to have none. One author wrote both the crowd and the judgement that no crowd memory is useful. An independent review by another model then found three memories that helped a case, which were replaced, and it marked others as possibly useful under a condition that the case does not state; those stay in the crowd and count as not useful.
 
 ## Question test
