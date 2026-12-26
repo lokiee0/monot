@@ -4547,6 +4547,53 @@ fn a_pick_lists_all_of_200_memories_that_fit() {
 }
 
 #[test]
+fn a_list_of_exactly_36000_characters_goes_whole_and_one_more_leaves_a_memory_out() {
+    let w = World::new("pick-edge");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    // 40 lines of 899 characters and 39 line ends are 35,999 characters; `extra` go to the last line.
+    let fill = |extra: usize| {
+        for i in 0..40 {
+            let head = format!("- m{}: note-{i:02}: ", i + 1).chars().count();
+            let text = "é".repeat(899 - head + if i == 39 { extra } else { 0 });
+            w.memory(&repo, &format!("note-{i:02}"), "project", "updated: E 2026-02-01T00:00:00Z\n", &text, "Body.");
+        }
+    };
+    let p = Provider::start(vec![answer(json!({"ids": []})), answer(json!({"ids": []}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    for (n, (extra, listed, chars)) in [(1, 40, 36_000), (2, 39, 35_099)].into_iter().enumerate() {
+        fill(extra);
+        let id = format!("p{n}");
+        prompt(&w, "S", &id, "why does the walrus export drop the header row today");
+        let line = pick_line(&w, &id);
+        assert_eq!((&line["memories"], &line["listed"]), (&json!(40), &json!(listed)), "{line}");
+        assert_eq!(list_chars(p.requests()[n].1["messages"][1]["content"].as_str().unwrap()), chars);
+    }
+}
+
+#[test]
+fn a_secret_in_a_hand_edited_memory_never_reaches_the_model_through_the_list() {
+    let w = World::new("pick-list-secret");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let token = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
+    w.memory(&repo, "a-lamp", "project", "", "Lamps glow green", "Lamps glow green.");
+    w.memory(&repo, "b-push", "pointer", "", &format!("CI pushes with {token} at night"), "See the CI settings.");
+    w.memory(&repo, "c-lamp", "project", "", "Lamps glow red", "Lamps glow red.");
+    let p = Provider::start(vec![answer(json!({"ids": []}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
+    pick_line(&w, "p1");
+    let body = p.requests()[0].1.to_string();
+    assert!(!body.contains(&token), "{body}");
+    let lines = list_lines(p.requests()[0].1["messages"][1]["content"].as_str().unwrap());
+    let want = ["- m1: a-lamp: Lamps glow green", "- m2: b-push: CI pushes with [REDACTED:github-pat] at night", "- m3: c-lamp: Lamps glow red"];
+    assert_eq!(lines, want, "the other lines stay whole");
+}
+
+#[test]
 fn a_long_newest_turn_cannot_push_the_prompts_memory_out_of_a_full_list() {
     let w = World::new("pick-budget");
     w.branch("feat/x");
@@ -4898,6 +4945,30 @@ fn a_waiting_pick_is_dropped_when_its_memory_was_flagged_changed_or_deleted() {
         let row = format!("pick walrus-header not delivered, the memory was {reason} while the pick waited\n");
         assert_eq!(got.matches(&row).count(), rows, "{reason}: {out}");
     }
+}
+
+#[test]
+fn a_waiting_pick_is_dropped_when_the_file_it_points_to_is_gone() {
+    let w = World::new("deliver-rot");
+    w.branch("feat/x");
+    fs::create_dir_all(w.folder.join(".scratch/x")).unwrap();
+    let map = w.folder.join(".scratch/x/map.md");
+    fs::write(&map, "").unwrap();
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "walrus-header", "pointer", "source: E 2026-01-02T03:04:05Z\n", "Where the walrus map is", "The walrus map is in `.scratch/x/map.md`.");
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    prompt(&w, "S", "p1", "please continue with the next thing on the list for today");
+    assert_eq!(pick_line(&w, "p1")["memory"], WALRUS);
+    fs::remove_file(&map).unwrap();
+
+    assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": "p1"})), "");
+    let drops = log_of(&w, "pick_drop");
+    assert_eq!((drops.len(), &drops[0]["memory"], &drops[0]["reason"]), (1, &json!(WALRUS), &json!("rot")));
+    assert!(log_of(&w, "deliver").is_empty() && log_of(&w, "error").is_empty());
+    let (out, _) = why(&w, &[]);
+    assert!(squeezed(&out).contains("pick walrus-header the path or the code symbol it points to is gone\n"), "{out}");
 }
 
 #[test]

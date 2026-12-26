@@ -118,7 +118,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     let memories = ix.by_change(&scopes)?;
     let found = memories.len();
     line["memories"] = json!(found);
-    // A memory that the pick cannot deliver never reaches the model; `take` checks again at delivery.
+    // A memory that the pick cannot deliver never reaches the model; `take` checks all but the echo again at delivery.
     let mut left_out = BTreeMap::new();
     let memories: Vec<_> = memories
         .into_iter()
@@ -292,9 +292,10 @@ fn list_line(n: usize, c: &index::Candidate) -> String {
 }
 
 /// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
-/// prompt (notes call 6), with the characters of named text sent. All but the list share `REST_CHARS`: None when the
-/// system prompt, the branch and the prompt alone pass it. The named text takes at most `NAMED_CHARS` of the room they
-/// leave, and never the room of `NO_TURN`.
+/// prompt (notes call 6), with the characters of named text sent. The list is scanned line by line, so that a secret in
+/// one line cannot take another. All but the list share `REST_CHARS`: None when the system prompt, the branch and the
+/// prompt alone pass it. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of
+/// `NO_TURN`.
 fn message(
     memories: &[index::Candidate],
     turns: &[turn::Turn],
@@ -306,7 +307,7 @@ fn message(
     let list: Vec<String> = memories
         .iter()
         .zip(1..)
-        .map(|(c, n)| list_line(n, c))
+        .map(|(c, n)| scanner.redact(&list_line(n, c)).0)
         .collect();
     let list = list.join("\n");
     let asked = scanner.redact(prompt).0;
@@ -389,7 +390,7 @@ fn take_pick(input: &Value, sid: &str) -> crate::Result<Option<(String, Value)>>
 }
 
 /// The taken pick goes to the session as its memory reads now, unless the session ledger already holds the memory, or
-/// the memory was flagged, changed or deleted after the model saw it.
+/// the memory was flagged, changed or deleted, expired, or lost its file or symbol, after the model saw it.
 fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Value)>> {
     let result: Value = serde_json::from_str(&fs::read_to_string(taken)?)?;
     let address = result["address"].as_str().ok_or("no address in the pick")?;
@@ -408,7 +409,10 @@ fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Valu
         None => return dropped("deleted"),
         Some(c) if result["file"] != json!([c.mtime, c.text_hash]) => return dropped("changed"),
         Some(c) if index::flag_note(&c, crate::now_ms() as i64).is_some() => return dropped("flagged"),
-        Some(c) => c,
+        Some(c) => match crate::drop_reason(&c, sid, repo.as_ref()) {
+            Some(reason) => return dropped(reason),
+            None => c,
+        },
     };
     crate::see(&mut s, address);
     crate::save_session(sid, &s)?;
