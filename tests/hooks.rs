@@ -7347,6 +7347,14 @@ fn an_ambiguous_reference_makes_no_github_call() {
     gh_says(&w, WEB, 207, &pull(WEB, 207, "open", None));
     github_job(&fork);
     assert_eq!(gh_calls(&w), [call_for(WEB, 207)], "the same number in a repo that is no fork");
+
+    w.memory(&repo, "export", "gotcha", OLD, "The export fix", "PR #345 changed src/export.py.");
+    gh_says(&w, APP, 345, &pull(APP, 345, "open", None));
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 1, "src/export.py can be a repo while the session's repo has no such file");
+    put(&w.folder.join("src/export.py"), "");
+    github_job(&w);
+    assert_eq!(gh_calls(&w)[1..], [call_for(APP, 345)]);
 }
 
 #[test]

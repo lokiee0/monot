@@ -37,8 +37,8 @@ static BARE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// The word before a number, also with a colon between them, as in `color: #333`.
 static WORD_BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*[^\s.,;:)])(?:[:=]\s*|\s+)$").unwrap());
-/// A repo's name or a link. A path, such as `src/main.rs`, reads like a repo, so it counts as one.
-static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.-]+(?:/[\w.-]+)+").unwrap());
+/// A text with a slash: the name of a repo, a link without its `https://`, or a path.
+static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.-]+(?::\d+)?(?:/[\w.-]+)+").unwrap());
 /// The end of a sentence. A small letter goes on with it, as in `i.e. acme/web`, and so does a new line.
 static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?]\s+[^a-z\s]").unwrap());
 /// Words that make the number after them something other than an issue or pull request of the repo.
@@ -111,6 +111,8 @@ pub struct Checks {
     enabled: Vec<String>,
     /// The session's repo, when a bare number in its memories can only mean that repo.
     own: Option<String>,
+    /// The folder of the session's repo, which tells a path of it from the name of another repo.
+    folder: PathBuf,
     state: State,
     now: i64,
 }
@@ -123,6 +125,7 @@ impl Checks {
         }
         Checks {
             own: repo.filter(|r| enabled.contains(&r.identity) && !r.may_be_fork()).map(|r| r.identity.clone()),
+            folder: repo.map(|r| r.folder.clone()).unwrap_or_default(),
             state: load(home),
             now: crate::now_ms() as i64,
             enabled,
@@ -133,9 +136,9 @@ impl Checks {
     /// that is on, and in a memory of the session's own repo also `#165`, `PR 165` and `issue #165`.
     ///
     /// Left out as ambiguous: a bare number in a global or built-in memory, in another repo's memory, or in a repo that may
-    /// be a fork; `owner/repo#12`; a number in a sentence that names another repo, everywhere in the memory; `#5`,
-    /// `#123456` and `"#333"` alone (a rank, a colour); `issue 165` without a `#`; a number inside a longer token; and a
-    /// number after a word such as "step" or "run". A handoff record has none, since it is rewritten after each turn.
+    /// be a fork; `owner/repo#12`; a number in a sentence that names another repo (`names_other_repo`), everywhere in the
+    /// memory; `#5`, `#123456` and `"#333"` alone (a rank, a colour); `issue 165` without a `#`; a number inside a longer
+    /// token; and a number after a word such as "step" or "run". A handoff record has none, since it is rewritten after each turn.
     fn references(&self, address: &str, text: &str) -> Vec<String> {
         if address.contains("/handoffs/") {
             return vec![];
@@ -161,7 +164,7 @@ impl Checks {
                 }
             }
             for c in BARE.captures_iter(text) {
-                if names_other_repo(sentence(text, c.get(0).unwrap()), own) {
+                if names_other_repo(sentence(text, c.get(0).unwrap()), own, &self.folder) {
                     elsewhere.insert(c[2].to_string());
                 }
             }
@@ -267,10 +270,17 @@ fn sentence<'a>(text: &'a str, number: regex::Match) -> &'a str {
     &text[start..]
 }
 
-fn names_other_repo(sentence: &str, own: &str) -> bool {
+/// Whether a sentence holds `owner/repo`, or a host with an owner and a repo, that is not the session's repo. A file or a
+/// folder of that repo, such as `src/main.rs`, is no repo.
+fn names_other_repo(sentence: &str, own: &str, folder: &Path) -> bool {
     NAME.find_iter(sentence).any(|m| {
-        let name = m.as_str().trim_end_matches('.').to_lowercase();
-        !own.ends_with(&format!("/{name}")) && !format!("{name}/").starts_with(&format!("{own}/"))
+        let name = m.as_str().trim_end_matches('.');
+        let host = name.split('/').next().is_some_and(|first| first.trim_matches('.').contains('.'));
+        let lower = name.to_lowercase();
+        (host || name.matches('/').count() == 1)
+            && !own.ends_with(&format!("/{lower}"))
+            && !format!("{lower}/").starts_with(&format!("{own}/"))
+            && !folder.join(name).exists()
     })
 }
 
@@ -491,6 +501,7 @@ mod tests {
         Checks {
             enabled: vec![OWN.into(), "github.com/acme/web".into()],
             own: Some(OWN.into()),
+            folder: env!("CARGO_MANIFEST_DIR").into(),
             state: State {
                 checks: states.iter().map(|(key, kind, state, at)| (key.to_string(), check(kind, state, *at))).collect(),
                 ..State::default()
@@ -520,6 +531,9 @@ mod tests {
             ("Track issue #643 in the other repository, i.e. example/web. PR #165 is ours", "165"),
             ("In example/web the team tracks issue #643. PR #165 is ours", "165"),
             ("Open in acme/web\n#13 and\n- PR 14", ""),
+            ("#12 in vercel/next.js, and see github.com/other/repo.git for PR 14", ""),
+            ("PR #345 changed src/github.rs.", "345"),
+            ("PR #345 changed src/api/routes.rs and ./src/api/users.rs.", "345"),
             ("#166 follows https://github.com/acme/exporter/pull/165 of acme/exporter", "166 165"),
             // A rank, a colour, a number that is part of something else.
             ("the #1 reason, #5, #123456, #000165, #165abc, #12.5, #50%, abc#165, &#165;", ""),
