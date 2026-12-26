@@ -1190,6 +1190,12 @@ def lacked(idents, prompt):
     return [i for i in idents if not re.search(re.escape(i.strip("`").rstrip(".")) + r"(?![A-Za-z0-9_-])", prompt)]
 
 
+def repeats(idents, after):
+    """Whether `after` holds one of the identifiers without its last dots, the end of the line's sentence. One with no
+    letter or digit left, such as `_/.`, counts in no answer."""
+    return any(re.search(r"[^\W_]", i) and i in after for i in (i.rstrip(".") for i in idents))
+
+
 def used_signal(case, s, path, address, idents=None):
     """Ticket 19 item 5 and issue 37: the next assistant turn names the memory's file name, the end of its address, as
     a whole word, or an identifier of the recall line (`idents`, else from `path`) the prompt lacks (`lacked`). None with
@@ -1203,7 +1209,7 @@ def used_signal(case, s, path, address, idents=None):
     after = "\n".join(x for g in t["groups"] for x in g["text"]) + "\n" + "\n".join(json.dumps(i, ensure_ascii=False) for _, i in t["tools"])
     stem = re.escape(address.rsplit("/", 1)[-1])
     named = bool(stem) and re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % stem, after)
-    return bool(named) or any(i in after for i in ids)
+    return bool(named) or repeats(ids, after)
 
 
 def fnv(text):

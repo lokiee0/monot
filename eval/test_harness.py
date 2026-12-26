@@ -225,6 +225,8 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue(harness.used_signal(cases[0], by_sid["new"], mem, "builtin/-w-app/m") is False)
         self.assertTrue(harness.used_signal(cases[0], by_sid["new"], mem, "builtin/-w-app/Done"), "the turn names the file name")
         self.assertTrue(harness.used_signal(cases[0], by_sid["new"], mem, "builtin/-w-app/Don") is False, "a part of a word")
+        self.assertTrue(harness.repeats(["src/export.rs."], "read /w/src/export.rs"), "the dot of the line's sentence")
+        self.assertFalse(harness.repeats(["_/.", "`...`"], "__pycache__/ and `...`"), "no letter or digit is left")
         lines, best_threshold = harness.level2_lines(cases, results, labels, by_sid, (5.5, 10))
         text = "\n".join(lines)
         for row in ("Searched: 2.", "Candidates: 4 over 2 cases", "Labels: useful 1, partly 0, noise 3, unlabeled 0.",

@@ -86,6 +86,11 @@ class StatsCheck(unittest.TestCase):
                                dict(delivered=1, judged=0, used=0, sessions_used=0), ["`drop_empty`", "/pull/345."])
         self.assertEqual(r["uses_differences"], [])
 
+    def test_a_path_that_ends_the_memorys_sentence_is_a_use_without_its_dot(self):
+        r = self.run_check([user(1, PROMPT), said(2, "m1", "opened src/export.rs")],
+                           dict(delivered=1, judged=1, used=1, sessions_used=1), ["src/export.rs.", "_/."])
+        self.assertEqual(r["uses_differences"], [])
+
     def test_a_uses_file_without_judged_counts_0_judged(self):
         r = self.run_check([user(1, PROMPT), said(2, "m1", "no")], dict(delivered=1, used=0, sessions_used=0))
         self.assertEqual(r["uses_differences"], [])

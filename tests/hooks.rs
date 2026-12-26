@@ -5683,7 +5683,7 @@ fn demotion_drops_a_never_used_memory_unless_the_identifier_rule_passes_it() {
 }
 
 /// Five deliveries of a memory whose line has no identifier cannot be judged, so demotion does not count them. Five
-/// judged deliveries with no use do count.
+/// judged deliveries with no use do count. A path that ends the memory's sentence is used also without the dot.
 #[test]
 fn demotion_counts_only_the_deliveries_that_the_used_signal_judged() {
     let w = World::new("demote-judged");
@@ -5694,9 +5694,14 @@ fn demotion_counts_only_the_deliveries_that_the_used_signal_judged() {
     let src = "source: E 2026-01-02T03:04:05Z\n";
     w.memory(&repo, "ledger-rounding", "decision", src, "Ledger totals round half-even", "Ledger totals round half-even since the drift.");
     w.memory(&repo, "ledger-cents", "decision", src, "The ledger cents column stays an integer", "The ledger cents column stays an integer.");
+    w.memory(&repo, "ledger-sums", "decision", src, "Ledger totals are summed in one file", "Ledger totals are summed in src/ledger.rs.");
+    put(&w.folder.join("src/ledger.rs"), "");
     let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 60_000;
     let mut log = vec![];
-    for (stem, ids) in [("ledger-rounding", json!([])), ("ledger-cents", json!(["ABC-77"]))] {
+    // `_/.` has no letter or digit without its dot, so the `__pycache__/` of the answer is no use of it
+    for (stem, ids) in
+        [("ledger-rounding", json!([])), ("ledger-cents", json!(["ABC-77", "_/."])), ("ledger-sums", json!(["src/ledger.rs."]))]
+    {
         log.push(json!({"event": "pick", "session": "E", "prompt_id": "p1", "memory": app(stem), "identifiers": ids, "at": at}));
         let deliver = json!({"event": "deliver", "session": "E", "prompt_id": "p1", "memory": app(stem), "at": at});
         log.extend(std::iter::repeat_n(deliver, 5));
@@ -5704,14 +5709,23 @@ fn demotion_counts_only_the_deliveries_that_the_used_signal_judged() {
     put(&w.home.join(".monot/log/monot.jsonl"), &log.iter().map(|l| format!("{l}\n")).collect::<String>());
     let turn = [
         json!({"type": "user", "timestamp": "2026-01-10T08:00:00Z", "promptId": "p1", "message": {"content": "go"}}),
-        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content": [{"type": "text", "text": "Done."}]}}),
+        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content":
+            [{"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "/w/src/ledger.rs"}},
+             {"type": "text", "text": "Done. __pycache__/ is clean."}]}}),
     ];
     put(&w.home.join(".claude/projects/-w/E.jsonl"), &turn.map(|l| format!("{l}\n")).concat());
     w.run(&["stats", "--job"], "");
+    let uses = fs::read_to_string(w.home.join(".monot/uses.jsonl")).unwrap();
+    for (stem, used) in [("ledger-cents", 0), ("ledger-sums", 5)] {
+        let line = format!("\"address\":\"{}\",\"delivered\":5,\"judged\":5,\"used\":{used},", app(stem));
+        assert!(uses.contains(&line), "{line}: {uses}");
+    }
 
     fs::write(w.home.join(".monot/extract.toml"), "demote = true\n").unwrap();
     let ctx = w.pushed("A", "do the ledger totals round half-even and does the cents column stay an integer").expect("an injection");
     assert!(ctx.contains("ledger-rounding") && !ctx.contains("ledger-cents"), "{ctx}");
+    let ctx = w.pushed("B", "in which one file are the ledger totals summed").expect("an injection");
+    assert!(ctx.contains("ledger-sums"), "{ctx}");
 }
 
 /// The assistant's own search is tool input of the turn, so what it held is no use: an identifier in another letter case,

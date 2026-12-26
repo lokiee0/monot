@@ -1029,9 +1029,10 @@ impl Session {
 }
 
 /// The harness's `used_signal`. It judges a memory whose line has an identifier that the prompt lacks: the prompt's text
-/// nowhere holds it, without its backticks and last dot, with no letter, digit, `_` or `-` right after it. Yes when the turn's assistant text or tool inputs
-/// hold such an identifier, or name the memory's file name, the end of its address, as a whole word (issue 37). None for
-/// any other line, also when the turn names the file: a yes that can never be a no would make the share too high.
+/// nowhere holds it, without its backticks and last dot, with no letter, digit, `_` or `-` right after it. Yes when the
+/// turn's assistant text or tool inputs hold such an identifier, its last dots left out, or name the memory's file name,
+/// the end of its address, as a whole word (issue 37). None for any other line, also when the turn names the file: a yes
+/// that can never be a no would make the share too high.
 fn used(t: &Turn, ids: &[String], address: &str) -> Option<bool> {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     // every start, as `match_indices` skips an occurrence that overlaps the one before
@@ -1057,7 +1058,9 @@ fn used(t: &Turn, ids: &[String], address: &str) -> Option<bool> {
     let stem = address.rsplit('/').next().unwrap_or("");
     let named = !stem.is_empty()
         && after.match_indices(stem).any(|(i, _)| !word(after[..i].chars().next_back()) && !word(after[i + stem.len()..].chars().next()));
-    Some(named || lacked.iter().any(|i| after.contains(i.as_str())))
+    // without the dot of its sentence, which Claude does not repeat; `_/.` then holds no letter or digit and counts never
+    let mut ends = lacked.iter().map(|i| i.trim_end_matches('.'));
+    Some(named || ends.any(|i| i.contains(char::is_alphanumeric) && after.contains(i)))
 }
 
 /// The fallback for a line from before 0.10.0: the identifiers of the memory's file as it stands now, by the harness's

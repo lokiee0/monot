@@ -67,7 +67,7 @@ def used(t, ids, address):
     after = "\n".join(texts) + "\n" + "\n".join(inputs)
     stem = address.rsplit("/", 1)[-1]
     named = bool(stem) and re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(stem), after)
-    return bool(named) or any(i in after for i in ids)
+    return bool(named) or harness.repeats(ids, after)
 
 
 def gate_injections(e):

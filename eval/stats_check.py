@@ -157,7 +157,7 @@ def was_used(turn, address, idents):
     stem = re.escape(address.rsplit("/", 1)[-1])
     if re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % stem, after):
         return True
-    return any(i in after for i in lacked)
+    return any(re.search(r"[^\W_]", i) and i in after for i in (i.rstrip(".") for i in lacked))
 
 
 def logged_idents(listed, address, home):

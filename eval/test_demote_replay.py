@@ -62,6 +62,27 @@ class NeverUsed(unittest.TestCase):
         self.assertEqual(days, {"2026-01-07": Counter({"global/b": 1})})
 
 
+    def test_a_path_that_ends_the_memorys_sentence_is_used_without_its_dot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "s1.jsonl")
+            answer = [dict(type="tool_use", id="t", name="Read", input=dict(file_path="/w/src/export.rs")),
+                      dict(type="text", text="__pycache__/ is clean")]
+            with open(path, "w") as fh:
+                for line in (dict(type="user", timestamp="2026-01-07T12:00:00Z", promptId="p1", message=dict(content="go")),
+                             dict(type="assistant", timestamp="2026-01-07T12:00:05Z", message=dict(id="m1", content=answer))):
+                    fh.write(json.dumps(line) + "\n")
+            pick = dict(event="pick", session="s1", prompt_id="p1", at=recall("2026-01-07")["at"])
+            log = [dict(pick, memory="global/a", identifiers=["src/export.rs."]),
+                   dict(pick, memory="global/b", identifiers=["src/kiwi.rs.", "_/."])]
+            picks = {("p1", e["memory"]): e for e in log}
+            delivers = [dict(pick, event="deliver", memory=m) for m in ("global/a", "global/b")]
+            days = d.delivered_days(log + delivers * 5, d.judged_of(log, {"s1": path}, tmp))
+            turns = d.harness.scan(path)["turns"]
+            used = {e["memory"]: 1 for e in delivers if d.h.pick_verdict(turns, e, picks, tmp)[1]}
+        self.assertEqual(days, {"2026-01-07": Counter({"global/a": 5, "global/b": 5})})
+        self.assertEqual(d.never_used_of(days, lambda c: used, 5)(case()), {"global/b"})
+
+
 class Identifier(unittest.TestCase):
     def share(self, prompt, description, stem="a"):
         return d.shares_identifier(prompt, "global/" + stem, "---\nname: n\ndescription: %s\n---\n\nbody ABC-99" % description)
