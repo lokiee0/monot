@@ -93,7 +93,7 @@ impl World {
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
-        let guard = SPAWN.lock().unwrap();
+        let guard = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let child = cmd.spawn().unwrap();
         drop(guard);
         child
@@ -2333,12 +2333,10 @@ impl Provider {
     /// The fake `claude` in the world's bin, pointed at this stand-in.
     fn install(&self, w: &World) {
         let claude = w.root.join("bin/claude");
-        put(&claude, &format!("#!/usr/bin/python3\nimport json, sys, urllib.request\n\
+        program(&claude, &format!("#!/usr/bin/python3\nimport json, sys, urllib.request\n\
             sent = json.dumps({{'args': sys.argv[1:], 'stdin': sys.stdin.read()}}).encode()\n\
             reply = json.load(urllib.request.urlopen('http://127.0.0.1:{}/', sent, timeout=60))\n\
             sys.stdout.write(reply['stdout'])\nsys.exit(reply['exit'])\n", self.port));
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn requests(&self) -> Vec<(String, Value)> {
@@ -3930,13 +3928,13 @@ fn a_worker_whose_binary_was_replaced_hands_its_queue_to_a_worker_of_the_new_bin
     w.branch("feat/x");
     let exe = w.root.join("bin/monot");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_monot"), &exe).unwrap();
+    assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_monot")).arg(&exe).status().unwrap().success());
     let w = World { exe: exe.clone(), ..w };
     let none = || answer(json!({"facts": []}));
     let p = Provider::start_with(vec![none(), none()], move |i| {
         if i == 0 {
             let fresh = exe.with_extension("new");
-            fs::copy(env!("CARGO_BIN_EXE_monot"), &fresh).unwrap();
+            assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_monot")).arg(&fresh).status().unwrap().success());
             fs::rename(&fresh, &exe).unwrap();
         }
     });
@@ -4403,6 +4401,14 @@ fn named_pick(w: &World, p: &Provider, sid: &str, id: &str, text: &str) -> (Valu
             rest[..end.unwrap()].to_string()
         });
     (line, body["messages"][0]["content"].as_str().unwrap().to_string(), named)
+}
+
+/// Writes a program from a child process. A test that forks while this process holds the file open for writing would keep
+/// it open, and Linux then refuses to start the program: "Text file busy".
+fn program(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let script = r#"printf %s "$2" > "$1" && chmod 755 "$1""#;
+    assert!(Command::new("/bin/sh").args(["-c", script, "sh"]).arg(path).arg(text).status().unwrap().success());
 }
 
 fn put(path: &Path, text: &str) {
@@ -5219,9 +5225,7 @@ fn git_repo(w: &World, files: &[&str]) {
 fn counted_git(w: &World) -> (World, PathBuf) {
     let (bin, calls) = (w.root.join("bin"), w.root.join("git-calls"));
     let real = std::env::var("PATH").unwrap();
-    put(&bin.join("git"), &format!("#!/bin/sh\necho \"$@\" >> '{}'\nPATH='{real}' exec git \"$@\"\n", calls.display()));
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    program(&bin.join("git"), &format!("#!/bin/sh\necho \"$@\" >> '{}'\nPATH='{real}' exec git \"$@\"\n", calls.display()));
     (World { path: Some(bin), ..w.clone() }, calls)
 }
 
@@ -6011,7 +6015,7 @@ fn a_session_start_hook_waits_for_a_locked_index_and_gives_up_inside_its_5_secon
 }
 
 #[test]
-fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
+fn the_lock_waits_of_one_hook_share_one_limit_of_4_s() {
     // A new index waits at the switch to WAL and an existing one at the transaction of the open. Both then wait at the sync.
     for existing in [false, true] {
         let w = two_hooks_world(&format!("index-waits-{existing}"));
@@ -6037,12 +6041,15 @@ fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
         std::thread::spawn(move || send.send(fs::File::create(state)));
         let pipe = opened.recv_timeout(Duration::from_secs(10)).expect("the hook ended before it read the pipe").unwrap();
         holder.execute_batch("BEGIN IMMEDIATE").unwrap();
-        std::thread::sleep(Duration::from_millis(3500).saturating_sub(started.elapsed()));
+        // Past the 4 s limit, so the sync gets no wait. A wait of its own would take 2 s or more. The time counts from here,
+        // so a machine that starts the hook late does not add to it.
+        std::thread::sleep(Duration::from_millis(5000).saturating_sub(started.elapsed()));
         drop(pipe);
+        let dropped = Instant::now();
         let out = String::from_utf8(hook.wait_with_output().unwrap().stdout).unwrap();
-        let took = started.elapsed();
+        let took = dropped.elapsed();
         holder.execute_batch("ROLLBACK").unwrap();
-        assert!(took < Duration::from_secs(5), "existing: {existing}, {took:?}");
+        assert!(took < Duration::from_millis(1900), "existing: {existing}, {took:?}");
         assert!(!out.contains("global/small-commits"), "existing: {existing}, {out}");
         let errors: Vec<Value> = log_of(&w, "error").iter().map(|e| e["error"].clone()).collect();
         assert_eq!(errors, [json!("database is locked")], "existing: {existing}");
@@ -7728,10 +7735,8 @@ fn github_world(name: &str) -> (World, PathBuf) {
     put(&w.home.join(".monot/extract.toml"), &format!("provider = \"claude-code\"\nextract = false\ngithub = \"{APP}, {WEB}\"\n"));
     let (gh, log) = (w.root.join("bin/gh"), w.root.join("gh"));
     let log = log.display();
-    put(&gh, &format!("#!/bin/sh\necho \"$*\" >> '{log}/calls'\n{{ env; pwd; cat; }} >> '{log}/context'\n. '{log}'/\"$3/$4\"\n"));
+    program(&gh, &format!("#!/bin/sh\necho \"$*\" >> '{log}/calls'\n{{ env; pwd; cat; }} >> '{log}/context'\n. '{log}'/\"$3/$4\"\n"));
     fs::create_dir_all(w.root.join("gh")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
     let repo = w.home.join(".monot/repos").join(APP);
     (w, repo)
 }
