@@ -124,14 +124,13 @@ impl Cache {
     pub fn open(home: &Path) -> rusqlite::Result<Cache> {
         let _ = crate::create_private_dir(home);
         let conn = Connection::open(home.join("history.db"))?;
-        conn.busy_timeout(Duration::from_secs(10))?;
+        index::to_wal(&conn, Duration::from_secs(10))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version != SCHEMA {
             conn.execute_batch("DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS turns;")?;
         }
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
-             CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
+            "CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
                  seen INTEGER, mtime INTEGER, size INTEGER, offset INTEGER, done INTEGER);
              CREATE VIRTUAL TABLE IF NOT EXISTS turns USING fts5(text, at UNINDEXED, branch UNINDEXED,
                  tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");",

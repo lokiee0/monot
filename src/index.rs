@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// The threshold: a score at or above it passes the gate; the identifier rule can pass a lower one (gate-threshold spec, rule R4).
 pub const GATE: f64 = 1.50;
@@ -625,12 +625,25 @@ impl Index {
 fn connect(home: &Path) -> rusqlite::Result<Connection> {
     let _ = crate::create_private_dir(home);
     let conn = Connection::open(home.join("index.db"))?;
-    // Under the 5 s hook timeout, so a hook that cannot get the lock still exits and logs why.
-    conn.busy_timeout(std::time::Duration::from_secs(2))?;
-    let wal = || conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-    // SQLite fails one of two processes that switch a new index to WAL at once, without the busy wait.
-    wal().or_else(|_| wal())?;
+    // The switch and the transaction after it each wait this long at most: 4 s together, under the 5 s hook timeout,
+    // so a hook that cannot get the lock still exits and logs why.
+    to_wal(&conn, Duration::from_secs(2))?;
     Ok(conn)
+}
+
+/// Switches the database to WAL mode and leaves `wait` as its busy timeout. While another process writes to a new file,
+/// SQLite fails the switch at once and calls no busy handler, so this function does the waiting itself.
+pub(crate) fn to_wal(conn: &Connection, wait: Duration) -> rusqlite::Result<()> {
+    // Zero, so that no try waits past `wait`.
+    conn.busy_timeout(Duration::ZERO)?;
+    let start = Instant::now();
+    while let Err(e) = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;") {
+        if e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) || start.elapsed() >= wait {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    conn.busy_timeout(wait)
 }
 
 /// Brings the tables to `SCHEMA`, and says whether the flags and uses tables are new.
