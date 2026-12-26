@@ -607,7 +607,8 @@ pub(crate) fn last_place(transcript: &Path) -> Option<Value> {
 }
 
 /// Ticket 19: an address is a path under its root, so the file is found by joining strings. `None` for anything
-/// that is not a plain relative path of the known shapes.
+/// that is not a relative path of the known shapes, and for any spelling but the exact address of a file that exists:
+/// a flag holds an address, so a second spelling would read past it.
 pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(PathBuf, Kind)> {
     let rel = Path::new(address);
     let plain = !address.is_empty()
@@ -617,7 +618,7 @@ pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(P
         return None;
     }
     let parts: Vec<&str> = address.split('/').collect();
-    match parts.as_slice() {
+    let (path, kind) = match parts.as_slice() {
         ["builtin", slug, stem] => Some((
             user_home
                 .join(".claude/projects")
@@ -636,7 +637,34 @@ pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(P
             Some((home.join("repos").join(format!("{address}.md")), kind))
         }
         _ => None,
-    }
+    }?;
+    let exact = !path.is_file() || spelled(&path, rel.components().count()) && parted(address, &path);
+    exact.then_some((path, kind))
+}
+
+/// macOS opens `Walrus.md` as `walrus.md`, so each of the path's last `depth` parts must be as its folder lists it.
+// ken: lists a folder per part; keep the listing when an address lookup shows in a profile.
+fn spelled(path: &Path, depth: usize) -> bool {
+    path.ancestors().take(depth).all(|p| {
+        let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return false };
+        fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| e.file_name() == name))
+    })
+}
+
+/// `app//x` and `app/./x` open the file of `app/x`. The file's `scope` line, or a record's `repo` line, says which repo
+/// part is its own: `git@host:/srv/app` gives `host//srv/app`. A file that names none keeps only that one empty part.
+fn parted(address: &str, path: &Path) -> bool {
+    let kept = |p: &&str| !p.is_empty() && *p != ".";
+    let split = address.split_once("/handoffs/").or_else(|| address.rsplit_once('/'));
+    let Some((repo, rest)) = split else { return false };
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let front = text.split("\n---").next().unwrap_or_default();
+    let named = front.lines().find_map(|l| l.strip_prefix("scope: ").or_else(|| l.strip_prefix("repo: "))).unwrap_or_default();
+    rest.split('/').all(|p| kept(&p))
+        && match named.split('/').filter(kept).eq(repo.split('/').filter(kept)) {
+            true => named == repo,
+            false => repo.split('/').enumerate().all(|(i, p)| kept(&p) || i == 1 && p.is_empty()),
+        }
 }
 
 /// Ticket 26: a replaced fact's old texts sit beside it as `replaced/<stem>.<timestamp>.md`.

@@ -2864,6 +2864,60 @@ fn an_older_session_does_not_end_an_active_flag() {
 }
 
 #[test]
+fn a_fact_with_no_known_turn_does_not_undo_a_correction() {
+    // The model names a turn that the transcript does not have, or none, and the session ran on after the correction.
+    for turn in [9, -1] {
+        for action in ["replace", "reconcile"] {
+            for flagged in [false, true] {
+                let changed = if flagged { 180 } else { 60 };
+                let (w, repo) = corrected_world(&format!("no-turn-{turn}-{action}-{flagged}"), "The walrus export writes UTF-8", changed);
+                if flagged {
+                    flag_walrus(&w, 60);
+                }
+                let stored = read(&repo, "walrus-encoding");
+                let stated = with_turn(walrus_fact("gotcha", "walrus-utf16", "UTF-16"), json!(turn));
+                finish_walrus_session(&w, "A", stated, (121, 120), 1, json!([utf16(0, action)]));
+                assert_eq!(read(&repo, "walrus-encoding"), stored, "turn {turn}, {action}, flagged {flagged}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_transcript_without_times_does_not_undo_a_flagged_correction() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("no-times-{action}"), "The walrus export writes UTF-8", 180);
+        flag_walrus(&w, 60);
+        let stored = read(&repo, "walrus-encoding");
+        let stated = walrus_fact("gotcha", "walrus-utf16", "UTF-16");
+        let p = Provider::start(vec![answer(json!({"facts": [stated]})), answer(json!({"decisions": [utf16(0, action)]}))]);
+        extraction_on(&w, &p);
+        w.turn("A", &[user("Check the walrus export"), said("Noted.", None)], "");
+        extracted_to_end(&w, "A");
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{action}");
+    }
+}
+
+#[test]
+fn a_fact_with_no_known_turn_changes_a_memory_that_every_new_turn_follows() {
+    for turn in [9, -1] {
+        for action in ["replace", "reconcile"] {
+            let (w, repo) = corrected_world(&format!("no-turn-later-{turn}-{action}"), "The walrus export writes UTF-8", 180);
+            flag_walrus(&w, 60);
+            // An earlier run read a turn from before the correction, so that turn is not new.
+            let p = Provider::start(vec![answer(json!({"facts": []}))]);
+            extraction_on(&w, &p);
+            w.turn("A", &[ago(200, user("Start")), ago(199, said("Ready.", None))], "");
+            extracted_to_end(&w, "A");
+            let stated = with_turn(walrus_fact("gotcha", "walrus-utf16", "UTF-16"), json!(turn));
+            finish_walrus_session(&w, "A", stated, (31, 30), 1, json!([utf16(0, action)]));
+            let text = read(&repo, "walrus-encoding");
+            assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "turn {turn}, {action}: {text}");
+        }
+    }
+}
+
+#[test]
 fn a_session_newer_than_the_correction_still_changes_the_memory() {
     // The second turn flagged the memory while it ran, so its start is older than the flag and its end is newer.
     for (i, turn) in [(31, 30), (61, 59)].into_iter().enumerate() {
@@ -3005,6 +3059,69 @@ fn a_raised_rule_is_as_new_as_the_session_that_typed_it_again() {
         session("B", "never keep the old names", 120, "replace");
         assert_eq!(read(&repo, "walrus-encoding"), stored, "{first}");
     }
+}
+
+#[test]
+fn another_spelling_of_an_address_is_no_memory_address() {
+    let w = World::new("spelling");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let mut m = Mcp::start(&w);
+    let args = json!({"text": "The walrus export writes UTF-16.", "description": "The walrus export writes UTF-16", "type": "gotcha", "scope": "repo", "name": "walrus"});
+    assert!(!m.tool("remember", args).1);
+    // Each opens `walrus.md`, the last two on macOS only.
+    let others = ["github.com/someone/app//walrus", "github.com/someone/app/./walrus", "github.com//someone/app/walrus",
+        "github.com/someone/app/Walrus", "github.com/someone/App/walrus"];
+    for address in others {
+        let (text, failed) = m.tool("flag", json!({"address": address, "note": "It writes UTF-8 now."}));
+        assert!(failed, "{address}: {text}");
+        let (text, failed) = m.tool("forget", json!({"id": address}));
+        assert!(failed && repo.join("walrus.md").is_file(), "{address}: {text}");
+    }
+    let (text, failed) = m.tool("flag", json!({"address": format!("{APP}/walrus"), "note": "It writes UTF-8 now."}));
+    assert!(!failed, "{text}");
+    for address in others {
+        let (text, _) = m.tool("recall", json!({"query": address}));
+        assert!(!text.contains("UTF-16"), "{address}: {text}");
+    }
+}
+
+#[test]
+fn the_exact_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
+    let w = World::new("exact-address");
+    fs::create_dir_all(w.root.join("real-home")).unwrap();
+    std::os::unix::fs::symlink(w.root.join("real-home"), &w.home).unwrap();
+    // `git@host:/srv/git/app.git` gives the repo identity `host//srv/git/app`.
+    let ssh = w.repo("ssh", Some("git@host:/srv/git/app.git"));
+    let mut m = Mcp::start(&ssh);
+    let args = json!({"text": "The heron drops nulls.", "description": "The heron drops nulls", "type": "gotcha", "scope": "repo", "name": "heron"});
+    assert!(!m.tool("remember", args).1);
+    let record = |repo: &str| format!("---\nrepo: {repo}\nbranch: feat/x\n---\n\nThe record of {repo}.\n");
+    let repos = w.home.join(".monot/repos");
+    put(&repos.join(APP).join("handoffs/feat--x.md"), &record(APP));
+    put(&repos.join("host/srv/git/app/handoffs/feat--x.md"), &record("host//srv/git/app"));
+    w.memory(&w.home.join(".monot/global"), "kiwi-rule", "preference", OLD, "Kiwi rule", "Kiwi imports run on Mondays.");
+    put(&w.home.join(".claude/projects/-Users-me-app/memory/walrus.md"), "---\nname: walrus\n---\n\nThe finance team asked.\n");
+    for (address, text) in [
+        ("host//srv/git/app/heron", "The heron drops nulls."),
+        ("host//srv/git/app/handoffs/feat--x", "The record of host//srv/git/app."),
+        ("github.com/someone/app/handoffs/feat--x", "The record of github.com/someone/app."),
+        ("global/kiwi-rule", "Kiwi imports run on Mondays."),
+        ("builtin/-Users-me-app/walrus", "The finance team asked."),
+    ] {
+        let (got, failed) = m.tool("recall", json!({"query": address}));
+        assert!(!failed && got.contains(text), "{address}: {got}");
+    }
+    // The memory names its own repo, so the address without the empty part is not its address.
+    for address in ["host/srv/git/app/heron", "host//srv/git/app//heron"] {
+        let (got, failed) = m.tool("flag", json!({"address": address, "note": "It keeps nulls now."}));
+        assert!(failed, "{address}: {got}");
+    }
+    for address in ["host/srv/git/app/handoffs/feat--x", "github.com/someone/app/handoffs//feat--x"] {
+        let (got, _) = m.tool("recall", json!({"query": address}));
+        assert!(!got.contains("The record of"), "{address}: {got}");
+    }
+    let (got, failed) = m.tool("flag", json!({"address": "host//srv/git/app/heron", "note": "It keeps nulls now."}));
+    assert!(!failed, "{got}");
 }
 
 #[test]
