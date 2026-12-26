@@ -1,17 +1,17 @@
 use crate::extract::{self, Fail, Settings};
 use crate::{codex, git, index, scan, turn};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-/// 16,000 tokens at 2.0 characters a token, the system prompt included (spec 3.3).
-const MAX_INPUT: usize = 32_000;
-/// Past this many memories, a request lists only those that best match the prompt and the newest turn (issue #23).
-const MAX_LISTED: usize = 50;
+/// The memory list's cap in a request. With `REST_CHARS`, a request is at most 60,000 characters.
+const LIST_CHARS: usize = 36_000;
+/// The cap of all else in a request: the system prompt, the named files, the branch, the turns and the prompt.
+const REST_CHARS: usize = 24_000;
 /// `PICK_SYSTEM["strict"]` of ticket 07's prototype, quoted in spec 3.4.
 const SYSTEM: &str = "You pick memories for a coding assistant (Claude Code) that is about to act on the user's prompt. \
     You get the list of memories (id, name and description), the session so far, newest turn first, and the prompt. \
@@ -115,28 +115,28 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     let named = named_text(prompt, &folder, &scanner, line);
     let s = crate::load_session(sid)?.1;
     let now = crate::now_ms() as i64;
-    let unseen = |c: &index::Candidate| !crate::seen(&s, &c.address) && index::flag_note(c, now).is_none();
-    let memories = ix.all(&scopes)?;
-    line["memories"] = json!(memories.len());
-    let memories: Vec<_> = memories.into_iter().filter(unseen).collect();
+    let memories = ix.by_change(&scopes)?;
+    let found = memories.len();
+    line["memories"] = json!(found);
+    // A memory that the pick cannot deliver never reaches the model; `take` checks again at delivery.
+    let mut left_out = BTreeMap::new();
+    let memories: Vec<_> = memories
+        .into_iter()
+        .filter(|c| !crate::seen(&s, &c.address) && index::flag_note(c, now).is_none())
+        .filter(|c| {
+            let why = crate::drop_reason(c, sid, repo.as_ref()).or_else(|| index::echo(c, prompt).then_some("echo"));
+            if let Some(why) = why {
+                *left_out.entry(why).or_insert(0) += 1;
+            }
+            why.is_none()
+        })
+        .collect();
+    line["left_out"] = json!(left_out);
     let branch = repo.as_ref().and_then(git::Repo::branch);
-    let memories = if memories.len() <= MAX_LISTED {
-        memories
-    } else {
-        // Later in a session the branch's words would push out memories that match the newest turn.
-        let words = || branch.as_deref().filter(|b| git::is_task(b)).map(branch_words).unwrap_or_default();
-        let newest = turns.last().map_or_else(words, extract::short_form);
-        let held = s["ledger"].as_array().map_or(0, Vec::len);
-        let terms = index::terms(&format!("{prompt}\n{newest}"));
-        let mut best: Vec<_> = ix
-            .search(&terms, &scopes, MAX_LISTED + held)?
-            .into_iter()
-            .filter(unseen)
-            .take(MAX_LISTED)
-            .collect();
-        best.sort_by(|a, b| a.address.cmp(&b.address));
-        best
-    };
+    // Later in a session the branch's words would push out memories that match the newest turn.
+    let words = || branch.as_deref().filter(|b| git::is_task(b)).map(branch_words).unwrap_or_default();
+    let newest = turns.last().map_or_else(words, extract::short_form);
+    let memories = listed(memories, &[prompt, &newest], &ix, &scopes, found)?;
     line["listed"] = json!(memories.len());
     let Some((user, sent)) = message(&memories, &turns, prompt, &named, branch.as_deref(), &scanner) else {
         line["skip"] = json!("too_big");
@@ -178,12 +178,6 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         return Ok(None);
     };
     line["memory"] = json!(c.address);
-    let drop = crate::drop_reason(c, sid, repo.as_ref())
-        .or_else(|| index::echo(c, prompt).then_some("echo"));
-    if let Some(reason) = drop {
-        line["skip"] = json!(reason);
-        return Ok(None);
-    }
     line["identifiers"] = json!(index::identifiers(c, &recall_line(c)));
     Ok(Some(json!({"address": c.address, "file": [c.mtime, c.text_hash], "cwd": input["cwd"]})))
 }
@@ -254,9 +248,53 @@ fn branch_words(branch: &str) -> String {
     format!("{name} {words} {}", words.replace('_', " "))
 }
 
+/// The memories of a request, by address: all of `memories` while their list fits `LIST_CHARS`. Else they are taken until
+/// one does not fit: the matches of each of `texts` in turn, best first, then the rest in the order given. Each text
+/// has a search of its own, so a long newest turn cannot push the prompt's words out of the search terms.
+fn listed(
+    mut memories: Vec<index::Candidate>,
+    texts: &[&str],
+    ix: &index::Index,
+    scopes: &[index::Scope],
+    found: usize,
+) -> crate::Result<Vec<index::Candidate>> {
+    if fitting(&memories) < memories.len() {
+        let mut rank = HashMap::new();
+        for text in texts {
+            for c in ix.search(&index::terms(text), scopes, found)? {
+                let next = rank.len();
+                rank.entry(c.id).or_insert(next);
+            }
+        }
+        memories.sort_by_key(|c| rank.get(&c.id).copied().unwrap_or(usize::MAX));
+        memories.truncate(fitting(&memories));
+    }
+    memories.sort_by(|a, b| a.address.cmp(&b.address));
+    Ok(memories)
+}
+
+/// How many of `memories`, from the first, fit a list of `LIST_CHARS` characters. Their numbers have the same digits in
+/// any order, so the count holds for the list by address too.
+fn fitting(memories: &[index::Candidate]) -> usize {
+    let mut used = 0;
+    memories
+        .iter()
+        .zip(1..)
+        .take_while(|(c, n)| {
+            used += list_line(*n, c).chars().count() + usize::from(*n > 1);
+            used <= LIST_CHARS
+        })
+        .count()
+}
+
+fn list_line(n: usize, c: &index::Candidate) -> String {
+    format!("- m{n}: {}: {}", c.name, c.description)
+}
+
 /// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
-/// prompt (notes call 6), with the characters of named text sent. None when the list, the system prompt, the branch and
-/// the prompt alone pass `MAX_INPUT` characters. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of `NO_TURN`.
+/// prompt (notes call 6), with the characters of named text sent. All but the list share `REST_CHARS`: None when the
+/// system prompt, the branch and the prompt alone pass it. The named text takes at most `NAMED_CHARS` of the room they
+/// leave, and never the room of `NO_TURN`.
 fn message(
     memories: &[index::Candidate],
     turns: &[turn::Turn],
@@ -268,7 +306,7 @@ fn message(
     let list: Vec<String> = memories
         .iter()
         .zip(1..)
-        .map(|(c, n)| format!("- m{n}: {}: {}", c.name, c.description))
+        .map(|(c, n)| list_line(n, c))
         .collect();
     let list = list.join("\n");
     let asked = scanner.redact(prompt).0;
@@ -280,7 +318,7 @@ fn message(
         )
     };
     let room_with = |system: &str, files: &str| {
-        MAX_INPUT
+        (REST_CHARS + list.chars().count())
             .checked_sub(extract::system(system).chars().count() + frame(files, "").chars().count())
             .and_then(|r| r.checked_sub(NO_TURN.chars().count()))
     };
