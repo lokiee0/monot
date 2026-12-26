@@ -60,6 +60,20 @@ A run that stops early or has a pick job that did not end cleanly changes neithe
 
 No CI job runs the set with picks. `cd eval && python3 -m unittest test_public` checks the set and the runner, with no model call; the macOS build job runs it too.
 
+## A crowded store
+
+Each repo of the set has about 21 memories in scope, and a real store can have 200 and more. The crowd shows whether lookup gets worse as the store grows. It is 180 more memories for each repo, in `crowd/<repo>.json`, written for the domain of that repo and useful for no case of the set. About 70 of each 180 are on the same subject as a useful memory (retries, CSV export, VAT, slots, webhooks) and state another fact.
+
+```
+python3 eval/public.py --binary "$(command -v monot)" --no-picks --crowd 180
+```
+
+`--crowd N` adds the first `N` crowd memories of each repo to that repo's scope from the start of the replay. `N` goes from 0, the default, to 180, and each file is in random order, so a smaller `N` is a fair sample. A crowd memory that reaches Claude counts as any memory that is not useful, in precision and in false injections. With a crowd, the table and the JSON say so, and `--codex` writes no file in `eval/public/`. Without `--no-picks` the run makes the model calls of [Run it](#run-it), and each request lists more memories, so it costs more tokens.
+
+`--cases OUT` writes one JSON line for each case: the session, the prompt id, the useful and near-miss labels, and what the gate and the pick delivered. A crowd memory shows as `crowd/<repo>/<name>`. The lines are those of the default install, or of the gate alone with `--no-picks`.
+
+The limit: a model made the crowd up. It is a harder test than unrelated memories, but it is not a real store. A real store has near copies, stale facts and facts that contradict each other, and the crowd was written to have none. One author wrote both the crowd and the judgement that no crowd memory is useful.
+
 ## Question test
 
 Extraction is the step that stores facts from a finished session. The replay above turns it off, and the question test runs it. Extraction reads the made-up sessions, a fixed model gets only the stored facts, and it answers questions about the sessions. When extraction loses a fact or stores it wrong, the model cannot answer the question about it correctly.
@@ -121,6 +135,7 @@ python3 eval/public_extract.py --check
 | `sessions/<repo>/<session>.labels.json` | The labels of that session. |
 | `memories/<repo>/`, `memories/global/` | Memories in the format Monot stores. A memory exists from the date in its `source` line on. |
 | `memories/builtin/<repo>/` | Memories in the format of Claude Code's built-in memory. |
+| `crowd/<repo>.json` | 180 memories that no case needs, for [a crowded store](#a-crowded-store). |
 | `trees/<repo>/` | The few repo files that pointer memories cite. Monot drops a pointer to a file that is gone. |
 | `questions/<repo>.json` | The questions of the question test. |
 | `questions/sessions/<repo>/` | A short session with nothing to save, for the question test. The replay does not read it. |
