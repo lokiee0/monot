@@ -394,7 +394,8 @@ def live(client, case, on, root, login):
     run = subprocess.run(args, input=case["prompt"], env=env, cwd=folder, text=True, capture_output=True, timeout=300)
     if run.returncode:
         raise RuntimeError("client exited %d" % run.returncode)
-    events = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
+    # The clients can print plain-text notices alongside their JSON events.
+    events = [json.loads(line) for line in run.stdout.splitlines() if line.lstrip().startswith("{")]
     if not events:
         raise RuntimeError("client returned no events")
     if on:

@@ -155,6 +155,7 @@ elif "--system-prompt" in sys.argv:
     system = sys.argv[sys.argv.index("--system-prompt") + 1]
     result = json.dumps({"facts" if '"facts"' in system else "decisions": []})
 else:
+    print("notice before the answer")
     result = "TZ=UTC"
     if "codex" in sys.argv[0]:
         auth = os.path.join(os.environ["CODEX_HOME"], "auth.json")
