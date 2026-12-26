@@ -2045,6 +2045,27 @@ fn recall_narrows_by_type_and_local_day() {
         let (text, err) = m.tool("recall", args);
         assert!(err && text == what, "{text}");
     }
+
+    let flag = |m: &mut Mcp, address: String| {
+        let (text, err) = m.tool("flag", json!({"address": address, "note": "It is out of date."}));
+        assert!(!err, "{text}");
+    };
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    flag(&mut m, app("heron-cap"));
+    assert_eq!(m.tool("recall", week.clone()).0, [&old, &late, own].join("\n"));
+    let mut one = week.clone();
+    one["k"] = json!(1);
+    let more = "1 more match. To see them, narrow the days or the type, add words, or raise `k` (at most 20).";
+    assert_eq!(m.tool("recall", one.clone()).0, [&old, more, own].join("\n"), "a flagged memory is not counted");
+    flag(&mut m, app("heron-old"));
+    assert_eq!(m.tool("recall", one).0, [&late, own].join("\n"), "the next match takes the place");
+    let slug = builtin.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    flag(&mut m, format!("builtin/{slug}/heron-map"));
+    assert_eq!(m.tool("recall", week.clone()).0, late, "nor is it counted as one of Claude Code's own");
+    flag(&mut m, app("heron-late"));
+    assert_eq!(m.tool("recall", week).0, "No memory matches.");
+    let (text, _) = m.tool("recall", json!({"query": "heron cap", "type": "decision", "from": "2026-12-16"}));
+    assert_eq!(text, "No memory matches.");
     m.close();
 }
 
@@ -2603,8 +2624,14 @@ fn a_flag_hides_a_memory_until_reconcile_rewrites_it_from_the_note() {
         (line["injected"].as_array().unwrap().iter().any(|a| *a == json!(address)), line["dropped"]["flagged"].clone())
     };
     assert_eq!(injected("S0"), (true, Value::Null));
+    w.memory(&repo, "walrus-delimiter", "gotcha", OLD, "The walrus export separates columns with tabs", "The walrus export separates columns with tabs.");
 
     let mut m = Mcp::start(&w);
+    let stored = |text: &str| format!("{}\n\n{text}", repo.join("walrus-encoding.md").display());
+    let before = stored(&read(&repo, "walrus-encoding"));
+    assert_eq!(m.tool("recall", json!({"query": address})).0, before);
+    let search = json!({"query": "walrus export writes UTF-16", "k": 1});
+    assert!(m.tool("recall", search.clone()).0.contains("/walrus-encoding: "));
     let token = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
     let (text, err) = m.tool("flag", json!({"address": address, "note": format!("It writes UTF-8 now, see {token}")}));
     assert!(!err && text.starts_with(&format!("Flagged {address}: ")), "{text}");
@@ -2618,6 +2645,14 @@ fn a_flag_hides_a_memory_until_reconcile_rewrites_it_from_the_note() {
         let (text, err) = m.tool("flag", args);
         assert!(err && text.contains(what), "{text}");
     }
+    let (text, _) = m.tool("recall", search.clone());
+    assert!(text.lines().count() == 1 && text.contains("/walrus-delimiter: "), "the next match takes the place: {text}");
+    for args in [json!({"query": "walrus export"}), json!({"type": "gotcha"})] {
+        let (text, _) = m.tool("recall", args);
+        assert!(text.contains("/walrus-delimiter: ") && !text.contains("/walrus-encoding"), "{text}");
+    }
+    let warning = "Warning: this memory is flagged as wrong or out of date. Note of the flag: It writes UTF-8 now, see [REDACTED:github-pat]";
+    assert_eq!(m.tool("recall", json!({"query": address})).0, format!("{warning}\n\n{before}"));
     m.close();
     let flags = fs::read_to_string(home.join("flags.jsonl")).unwrap();
     assert_eq!(flags.lines().count(), 1, "{flags}");
@@ -2645,6 +2680,57 @@ fn a_flag_hides_a_memory_until_reconcile_rewrites_it_from_the_note() {
     assert_eq!((&line["flag"], &line["flagged"], &line["why"]), (&json!(address), &json!(true), &Value::Null), "{line}");
     assert!(fs::read_to_string(repo.join("walrus-encoding.md")).unwrap().ends_with("\n\nThe walrus export writes UTF-8 files.\n"));
     assert!(injected("S3").0, "the rewrite clears the flag");
+    let mut m = Mcp::start(&w);
+    assert_eq!(m.tool("recall", json!({"query": address})).0, stored(&read(&repo, "walrus-encoding")));
+    assert!(m.tool("recall", json!({"query": "walrus export writes UTF-8", "k": 1})).0.contains("/walrus-encoding: "));
+    m.close();
+}
+
+#[test]
+fn a_flag_on_any_kind_of_memory_hides_it_from_recall_until_its_file_changes_or_14_days_pass() {
+    let w = World::new("flag-recall-ends");
+    let home = w.home.join(".monot");
+    let repo = home.join("repos").join(APP);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let (day, fortnight) = (86_400_000, 14 * 86_400_000);
+    let file_time = |ms: u64| UNIX_EPOCH + Duration::from_millis(ms);
+    // Each memory with its flag's time and its file's.
+    let cases = [
+        (format!("{APP}/heron-live"), repo.clone(), now - fortnight + 60_000, now - 20 * day, true),
+        (format!("{APP}/heron-expired"), repo.clone(), now - fortnight - 1, now - 20 * day, false),
+        (format!("{APP}/heron-same"), repo.clone(), now - day, now - day, true),
+        (format!("{APP}/heron-changed"), repo.clone(), now - day, now - day + 1, false),
+        ("global/heron-global".to_string(), home.join("global"), now - day, now - 2 * day, true),
+        (format!("builtin/{}/heron-own", w.builtin_dir().parent().unwrap().file_name().unwrap().to_string_lossy()), w.builtin_dir(), now - day, now - 2 * day, true),
+        ("github.com/acme/other/heron-far".to_string(), home.join("repos/github.com/acme/other"), now - day, now - 2 * day, true),
+    ];
+    let mut flags = String::new();
+    for (address, dir, at, changed, _) in &cases {
+        let stem = address.rsplit('/').next().unwrap();
+        w.memory(dir, stem, "gotcha", OLD, &format!("The {stem} drops nulls"), &format!("The {stem} drops nulls."));
+        fs::File::options().write(true).open(dir.join(format!("{stem}.md"))).unwrap().set_modified(file_time(*changed)).unwrap();
+        flags += &format!("{}\n", json!({"address": address, "note": "It keeps nulls now.", "session": "F", "at": at}));
+    }
+    put(&home.join("flags.jsonl"), &flags);
+
+    let mut m = Mcp::start(&w);
+    let searched = m.tool("recall", json!({"query": "heron drops nulls", "k": 20})).0;
+    let listed = m.tool("recall", json!({"type": "gotcha"})).0;
+    for (address, dir, _, _, hidden) in &cases {
+        let stem = address.rsplit('/').next().unwrap();
+        let shown = !hidden && !address.contains("/acme/");
+        for text in [&searched, &listed] {
+            assert_eq!(text.contains(&format!("{address}: ")), shown, "{address}: {text}");
+        }
+        let path = dir.join(format!("{stem}.md"));
+        let original = format!("{}\n\n{}", path.display(), fs::read_to_string(&path).unwrap());
+        let expected = match hidden {
+            true => format!("Warning: this memory is flagged as wrong or out of date. Note of the flag: It keeps nulls now.\n\n{original}"),
+            false => original,
+        };
+        assert_eq!(m.tool("recall", json!({"query": address})).0, expected, "{address}");
+    }
+    m.close();
 }
 
 #[test]
@@ -2685,6 +2771,132 @@ fn flags_are_numbered_after_the_facts_and_only_the_repos_own_reach_dedupe() {
     let line = &dedupe_lines(&w, "reconcile")[0];
     assert_eq!((&line["flag"], &line["name"], &line["why"]), (&json!(address), &Value::Null, &Value::Null), "{line}");
     assert!(fs::read_to_string(repo.join("walrus-encoding.md")).unwrap().ends_with("\n\nThe walrus export writes UTF-8 files.\n"));
+}
+
+/// The time `mins` minutes ago, as a transcript and a memory file write it.
+fn mins_ago(mins: u64) -> String {
+    ago(mins, json!({}))["timestamp"].as_str().unwrap().to_string()
+}
+
+/// A world whose `walrus-encoding` memory holds `text` since `changed` minutes ago.
+fn corrected_world(name: &str, text: &str, changed: u64) -> (World, PathBuf) {
+    let w = World::new(name);
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos").join(APP);
+    w.memory(&repo, "walrus-encoding", "gotcha", &format!("{OLD}updated: B {}\n", mins_ago(changed)), text, &format!("{text} files."));
+    (w, repo)
+}
+
+/// A flag on `walrus-encoding` from `mins` minutes ago, in a home with no index yet.
+fn flag_walrus(w: &World, mins: u64) {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - mins * 60_000;
+    let flag = json!({"address": format!("{APP}/walrus-encoding"), "note": "It writes UTF-8 now.", "session": "F", "at": at});
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{flag}\n"));
+}
+
+/// Extracts session A, which said UTF-16 in a turn that started `from` and ended `to` minutes ago and which ends a
+/// minute ago. `kind` is its fact's type, and the merge call answers `decisions`.
+fn finish_utf16_session(w: &World, kind: &str, (from, to): (u64, u64), decisions: Value) {
+    let mut said_it = with_turn(fact(kind, "walrus-utf16", "The walrus export writes UTF-16", "The walrus export writes UTF-16 files."), json!(0));
+    said_it["seen"] = json!(0);
+    let p = Provider::start(vec![answer(json!({"facts": [said_it]})), answer(json!({"decisions": decisions}))]);
+    extraction_on(w, &p);
+    w.turn("A", &[ago(from, user("The walrus export writes UTF-16")), ago(to, said("Noted.", None)),
+                  ago(1, user("Thanks")), ago(1, said("Sure.", None))], "");
+    extracted_to_end(w, "A");
+}
+
+fn utf16(fact: usize, action: &str) -> Value {
+    json!({"fact": fact, "action": action, "address": format!("{APP}/walrus-encoding"),
+        "description": "The walrus export writes UTF-16", "body": "The walrus export writes UTF-16 files."})
+}
+
+#[test]
+fn an_older_session_does_not_undo_a_newer_memory() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("older-newer-{action}"), "The walrus export writes UTF-8", 60);
+        let stored = read(&repo, "walrus-encoding");
+        finish_utf16_session(&w, "gotcha", (121, 120), json!([utf16(0, action)]));
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{action}");
+        let line = log_of(&w, "dedupe").into_iter().find(|e| e["address"] == format!("{APP}/walrus-encoding")).unwrap();
+        assert_eq!(line["why"], "older", "{action}: {line}");
+    }
+}
+
+#[test]
+fn an_older_session_does_not_undo_a_flagged_correction() {
+    // The rewrite that stored the correction ended the flag, and its run's time is older than the statement.
+    for (action, kind) in [("replace", "gotcha"), ("reconcile", "gotcha"), ("replace", "state")] {
+        let (w, repo) = corrected_world(&format!("older-flag-{action}-{kind}"), "The walrus export writes UTF-8", 180);
+        flag_walrus(&w, 60);
+        let stored = read(&repo, "walrus-encoding");
+        finish_utf16_session(&w, kind, (121, 120), json!([utf16(0, action)]));
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{action} by a {kind}");
+    }
+}
+
+#[test]
+fn an_older_session_does_not_end_an_active_flag() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("older-active-{action}"), "The walrus export writes UTF-16", 180);
+        let yesterday = SystemTime::now() - Duration::from_secs(86_400);
+        fs::File::options().write(true).open(repo.join("walrus-encoding.md")).unwrap().set_modified(yesterday).unwrap();
+        flag_walrus(&w, 60);
+        let mut fix = utf16(1, "reconcile");
+        fix["description"] = json!("The walrus export writes UTF-8");
+        fix["body"] = json!("The walrus export writes UTF-8 files.");
+        finish_utf16_session(&w, "gotcha", (121, 120), json!([utf16(0, action), fix]));
+        let text = read(&repo, "walrus-encoding");
+        assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{action}: {text}");
+    }
+}
+
+#[test]
+fn a_session_newer_than_the_correction_still_changes_the_memory() {
+    // The second turn flagged the memory while it ran, so its start is older than the flag and its end is newer.
+    for (i, turn) in [(31, 30), (61, 59)].into_iter().enumerate() {
+        for action in ["replace", "reconcile"] {
+            let (w, repo) = corrected_world(&format!("newer-{action}-{i}"), "The walrus export writes UTF-8", 180);
+            flag_walrus(&w, 60);
+            finish_utf16_session(&w, "gotcha", turn, json!([utf16(0, action)]));
+            let text = read(&repo, "walrus-encoding");
+            assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "{action} {turn:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_remembered_fact_from_before_the_correction_does_not_undo_it() {
+    let (w, repo) = corrected_world("older-remembered", "The walrus export writes UTF-8", 60);
+    w.memory(&repo, "walrus-said", "gotcha", &format!("source: A {}\n", mins_ago(120)), "The walrus export writes UTF-16", "The walrus export writes UTF-16 files.");
+    let stored = read(&repo, "walrus-encoding");
+    let p = Provider::start(vec![answer(json!({"facts": []})), answer(json!({"decisions": [utf16(0, "reconcile")]}))]);
+    extraction_on(&w, &p);
+    let remember = json!({"type": "tool_use", "id": "r", "name": "mcp__plugin_monot_monot__remember", "input": {}});
+    w.turn("A", &[ago(121, user("Remember that the walrus export writes UTF-16")), ago(120, said("Stored.", Some(remember))),
+                  ago(1, user("Thanks")), ago(1, said("Sure.", None))], "");
+    extracted_to_end(&w, "A");
+    assert_eq!(read(&repo, "walrus-encoding"), stored);
+}
+
+#[test]
+fn a_rule_that_was_flagged_is_not_raised_by_an_older_session() {
+    let (w, repo) = rules_world("raise-flagged");
+    stored_rule(&w, &repo, "walrus-encoding", "brief");
+    let file = repo.join("walrus-encoding.md");
+    let yesterday = SystemTime::now() - Duration::from_secs(86_400);
+    fs::File::options().write(true).open(&file).unwrap().set_modified(yesterday).unwrap();
+    flag_walrus(&w, 60);
+    let stored = read(&repo, "walrus-encoding");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [with_turn(a_rule("same", "keep the old names"), json!(0))]})),
+        answer(json!({"decisions": [verdict(0, "skip", &format!("{APP}/walrus-encoding"))]})),
+    ]);
+    extraction_on(&w, &p);
+    w.turn("A", &[ago(121, user("Please keep the old names.")), ago(120, said("Done.", None))], "");
+    extracted_to_end(&w, "A");
+    assert_eq!(read(&repo, "walrus-encoding"), stored);
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), yesterday, "a write would end the flag");
 }
 
 fn with_turn(mut fact: Value, turn: Value) -> Value {
@@ -2859,7 +3071,7 @@ fn dedupe_sees_the_runs_time_and_each_candidates_to_the_second_and_writes_the_ru
     w.branch("feat/x");
     let home = w.home.join(".monot");
     let repo = home.join("repos").join(APP);
-    w.memory(&repo, "export-notes", "gotcha", &format!("{OLD}updated: E1 2026-10-26T17:05:09.123Z\n"), "Exports read src/export.py", "Exports read src/export.py.");
+    w.memory(&repo, "export-notes", "gotcha", &format!("{OLD}updated: E1 2026-10-26T16:05:09.123Z\n"), "Exports read src/export.py", "Exports read src/export.py.");
     w.memory(&repo, "export-owner", "pointer", OLD, "src/export.py owns the export", "src/export.py owns the export.");
     w.memory(&home.join("global"), "export-tip", "gotcha", "", "src/export.py is slow", "src/export.py is slow.");
     w.memory(&w.builtin_dir(), "export-plan", "project", "", "The export plan", "src/export.py moves to a worker.");
@@ -2884,7 +3096,7 @@ fn dedupe_sees_the_runs_time_and_each_candidates_to_the_second_and_writes_the_ru
     let input = p.requests()[1].1["messages"][1]["content"].as_str().unwrap().to_string();
     assert!(input.starts_with(&format!("Repository: {APP}\nLast new turn ended: 2026-10-26T16:22:47Z\n\nExisting memories:\n\n")), "{input}");
     for header in [
-        format!("\n{APP}/export-notes [gotcha] 2026-10-26T17:05:09Z\n"),
+        format!("\n{APP}/export-notes [gotcha] 2026-10-26T16:05:09Z\n"),
         format!("\n{APP}/export-owner [pointer] 2026-01-01T00:00:00Z\n"),
         "/export-plan [project] 2026-10-26T16:35:15Z\n".to_string(),
         "\nglobal/export-tip [gotcha]\n".to_string(),

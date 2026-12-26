@@ -114,6 +114,18 @@ pub(crate) enum Kind {
 }
 
 impl Server {
+    /// What a read by address starts with while a flag holds, or else nothing.
+    fn flag_warning(&self, address: &str, path: &Path) -> Result<String, String> {
+        let flag = index::Index::open(&self.home).and_then(|ix| ix.flag_of(address)).map_err(|e| e.to_string())?;
+        let changed = fs::metadata(path).and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+        let changed_ms = changed.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        Ok(flag
+            .filter(|(at, _)| index::flag_holds(*at, changed_ms, crate::now_ms() as i64))
+            .map_or_else(String::new, |(_, note)| {
+                format!("Warning: this memory is flagged as wrong or out of date. Note of the flag: {note}\n\n")
+            }))
+    }
+
     /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
     fn reaches_builtin(&self, path: &Path) -> bool {
         if !crate::codex() {
@@ -131,7 +143,7 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A whole memory has a `source` line with the session id and the time that it came from, and may have a `turn` line for the turn that states it; give `history` the `turn` line when there is one, and else `source`.",
+        description = "Search Monot's memories for this repository and the global ones, or read one whole memory by its address. Use it for \"what did we decide about X\", for \"what did we decide last week\" (with `type`, `from` and `to`, without `query`) and to expand a recalled line. A flagged memory is left out of searches and lists, and a read by its address starts with a warning. A whole memory has a `source` line with the session id and the time that it came from, and may have a `turn` line for the turn that states it; give `history` the `turn` line when there is one, and else `source`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn recall(&self, Parameters(p): Parameters<RecallParams>) -> Result<String, String> {
@@ -141,8 +153,9 @@ impl Server {
             && (!matches!(kind, Kind::Builtin) || self.reaches_builtin(&path))
         {
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let warning = self.flag_warning(query, &path)?;
             self.log("recall", json!({"address": query}));
-            return Ok(format!("{}\n\n{text}", path.display()));
+            return Ok(format!("{warning}{}\n\n{text}", path.display()));
         }
         let (kind, from, to) = (given(&p.kind), given(&p.from), given(&p.to));
         if kind.is_some() || from.is_some() || to.is_some() {
@@ -155,9 +168,13 @@ impl Server {
         let (ix, scopes) =
             index::open_for(&self.home, &self.user_home, repo.as_ref()).map_err(|e| e.to_string())?;
         let k = p.k.unwrap_or(DEFAULT_K).clamp(1, MAX_K);
-        let found = ix
-            .search(&index::terms(query), &scopes, k)
+        let now = crate::now_ms() as i64;
+        let mut found = ix
+            .search(&index::terms(query), &scopes, usize::MAX)
             .map_err(|e| e.to_string())?;
+        // Flagged memories go before the limit, so the next match takes the place.
+        found.retain(|c| index::flag_note(c, now).is_none());
+        found.truncate(k);
         let addresses: Vec<&str> = found.iter().map(|c| c.address.as_str()).collect();
         self.log(
             "recall",
@@ -276,7 +293,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go.",
+        description = "Report that a memory Monot injected or picked is wrong or out of date, by its address, with a short note on what is true now. Monot stops injecting and picking it, and recall searches and lists leave it out, until its file changes, or for 14 days. The next extraction run can rewrite a memory of this repository from the note. It never rewrites a global memory or a Claude Code memory file from a flag, so correct that file too if the note should last. A handoff record cannot be flagged. Use forget when the whole memory should go.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     fn flag(&self, Parameters(p): Parameters<FlagParams>) -> Result<String, String> {
@@ -316,10 +333,10 @@ impl Server {
         self.log("flag", json!({"address": address}));
         Ok(match kind {
             Kind::Fact if !address.starts_with("global/") => format!(
-                "Flagged {address}: Monot stops injecting and picking it until extraction rewrites it from the note, or for 14 days."
+                "Flagged {address}: Monot stops injecting and picking it, and recall searches leave it out, until extraction rewrites it from the note, or for 14 days."
             ),
             _ => format!(
-                "Flagged {address}: Monot stops injecting and picking it for 14 days or until its file changes. Extraction never rewrites it, so fix {} yourself if the note should last.",
+                "Flagged {address}: Monot stops injecting and picking it, and recall searches leave it out, for 14 days or until its file changes. Extraction never rewrites it, so fix {} yourself if the note should last.",
                 path.display()
             ),
         })
@@ -411,10 +428,12 @@ impl Server {
             index::open_for(&self.home, &self.user_home, repo.as_ref()).map_err(|e| e.to_string())?;
         let terms = (!query.is_empty()).then(|| index::terms(query));
         let k = k.unwrap_or(if terms.is_none() { MAX_K } else { DEFAULT_K }).clamp(1, MAX_K);
+        let now = crate::now_ms() as i64;
         let (mut found, others): (Vec<_>, Vec<_>) = ix
             .in_days(terms.as_deref(), &scopes, &first, &last)
             .map_err(|e| e.to_string())?
             .into_iter()
+            .filter(|c| index::flag_note(c, now).is_none())
             .partition(|c| kind.as_ref().is_none_or(|k| *k == c.kind));
         let more = found.len().saturating_sub(k);
         found.truncate(k);

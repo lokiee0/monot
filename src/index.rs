@@ -1,6 +1,6 @@
 use crate::{git, record, turn};
 use regex::Regex;
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -328,6 +328,13 @@ impl Index {
     /// Records a flag where recall's query sees it; `flags.jsonl` keeps it for a rebuilt index.
     pub fn flag(&self, address: &str, at: i64, note: &str) -> rusqlite::Result<()> {
         put_flag(&self.conn, address, at, note)
+    }
+
+    /// The newest flag on an address, its time in milliseconds and its note, also once a rewrite or time ended it.
+    pub fn flag_of(&self, address: &str) -> rusqlite::Result<Option<(i64, String)>> {
+        self.conn
+            .query_row("SELECT at, note FROM flags WHERE address = ?1", [address], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
     }
 
     /// Ticket 10: the index is a cache. Reindex files whose mtime or size changed, drop rows for files that are gone.
