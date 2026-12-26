@@ -62,7 +62,7 @@ No CI job runs the set with picks. `cd eval && python3 -m unittest test_public` 
 
 ## A crowded store
 
-Each repo of the set has about 21 memories in scope, and a real store can have 200 and more. The crowd shows whether lookup gets worse as the store grows. It is 180 more memories for each repo, in `crowd/<repo>.json`, written for the domain of that repo and useful for no case of the set. By the author's count about 70 of each 180 are on the same subject as a useful memory (retries, CSV export, VAT, slots, webhooks) and state another fact, and an independent audit, which counted only direct neighbours of a case, found 34 to 36 per repo.
+Each repo of the set has about 29 memories in scope, and a real store can have 200 and more. The crowd shows whether lookup gets worse as the store grows. It is 180 more memories for each repo, in `crowd/<repo>.json`, written for the domain of that repo and useful for no case of the set. By the author's count about 70 of each 180 are on the same subject as a useful memory (retries, CSV export, VAT, slots, webhooks) and state another fact, and an independent audit, which counted only direct neighbours of a case, found 34 to 36 per repo.
 
 ```
 python3 eval/public.py --binary "$(command -v monot)" --no-picks --crowd 180
@@ -72,9 +72,9 @@ python3 eval/public.py --binary "$(command -v monot)" --no-picks --crowd 180
 
 `--cases OUT` writes one JSON line for each case: the session, the prompt id, the useful and near-miss labels, and what the gate and the pick delivered. A crowd memory shows as `crowd/<repo>/<name>`. The lines are those of the default install, or of the gate alone with `--no-picks`.
 
-With 180 crowd memories, the list of a pick stays below its budget of 36,000 characters (about 16,000 at most), so the set does not test what happens when the list is too long.
+With 180 crowd memories, the list of a pick stays below its budget of 36,000 characters (about 17,000 at most), so the set does not test what happens when the list is too long.
 
-The limit: a model made the crowd up. It is a harder test than unrelated memories, but it is not a real store. A real store has near copies, stale facts and facts that contradict each other, and the crowd was written to have none. One author wrote both the crowd and the judgement that no crowd memory is useful. An independent review by another model then found three memories that helped a case, which were replaced, and it marked others as possibly useful under a condition that the case does not state; those stay in the crowd and count as not useful.
+The limit: a model made the crowd up. It is a harder test than unrelated memories, but it is not a real store. A real store has near copies, stale facts and facts that contradict each other, and the crowd was written to have none. One author wrote both the crowd and the judgement that no crowd memory is useful. An independent review by another model then found three memories that helped a case, which were replaced, and it marked others as possibly useful under a condition that the case does not state; those stay in the crowd and count as not useful. The crowd was written and reviewed for the 65 cases of the set before the briefs, not for the 28 cases that came later.
 
 ## Question test
 
