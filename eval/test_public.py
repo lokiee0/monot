@@ -272,7 +272,7 @@ class PublicSetTest(unittest.TestCase):
         self.assertEqual({k: x["pick"] for k, x in r["got"].items() if x["pick"]}, {("one", 0): ["global/small-prs"]},
                          "the pick reaches the one turn that has a tool call")
         self.assertEqual(r["jobs"], dict(jobs=4, model_calls=4, model=r["jobs"]["model"], tokens_in=3600, tokens_out=48,
-                                         delivered=1, chose_none=0, dropped=dict(no_tool_call=3), errors={}),
+                                         delivered=1, chose_none=0, ms=r["jobs"]["ms"], dropped=dict(no_tool_call=3), errors={}),
                          "a job for each real prompt, none for the task notification")
         self.assertTrue(r["jobs"]["model"], "the model that the binary asked the Plan provider for")
         requests = [x for x in sent if x]
@@ -333,6 +333,11 @@ class PublicSetTest(unittest.TestCase):
                     unittest.mock.patch.object(tempfile, "gettempdir", return_value="/tmp"), \
                     unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/tmp"):
                 self.assertNotIn("/tmp/", public.scratch_dir())
+
+    def test_the_time_of_a_pick_leaves_out_the_jobs_with_no_model_call(self):
+        events = [dict(event="pick", session="s", prompt_id="t%d" % i, tokens_in=9, ms=100 * i) for i in range(1, 11)]
+        events += [dict(event="pick", session="s", prompt_id="t11", skip="cap", ms=1), dict(event="recall", ms=9000)]
+        self.assertEqual(public.pick_jobs([], events, [], {})["ms"], dict(p50=600, p90=1000))
 
     def test_pick_jobs_count_each_job_that_did_not_end_cleanly(self):
         job = lambda sid, **more: dict(dict(event="pick", session=sid, prompt_id="t0", memory=None, skip=None), **more)

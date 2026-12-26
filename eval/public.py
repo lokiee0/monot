@@ -406,7 +406,8 @@ def pick_jobs(sessions, events, models, waits):
     `waits` holds what the replay got when it waited for the job of each case, and `errors` counts the jobs that did
     not end cleanly, by kind: `failed` when the job logged an error, `timed_out` when it logged nothing in
     `harness.PICK_WAIT` seconds, and `missing` when the prompt hook logged nothing, so no job began. A job's error
-    text can hold a path, so it goes to stderr and not into the result."""
+    text can hold a path, so it goes to stderr and not into the result. `ms` is the median and the 90th percentile of
+    the time of a job that called the model, from its start to its result."""
     jobs = [e for e in events if e.get("event") == "pick"]
     with_tool = {(s["sid"], "t%d" % i) for s in sessions for i, t in enumerate(s["turns"]) if t.get("tool_at")}
     ready = [j for j in jobs if j.get("memory") and not j.get("skip")]
@@ -420,10 +421,12 @@ def pick_jobs(sessions, events, models, waits):
         if kind:
             errors[kind] += 1
             print("pick job %s %s %s: %s" % (sid, prompt, kind, (line or {}).get("error", "no log line")), file=sys.stderr)
+    ms = [j["ms"] for j in jobs if j.get("tokens_in")]
     return dict(jobs=len(jobs), model_calls=len(models), model=", ".join(sorted(set(models))),
                 tokens_in=sum(j.get("tokens_in", 0) for j in jobs), tokens_out=sum(j.get("tokens_out", 0) for j in jobs),
                 delivered=sum(e.get("event") == "deliver" for e in events),
                 chose_none=sum(not j.get("memory") and not j.get("skip") for j in jobs),
+                ms=dict(p50=harness.pct(ms, 0.5), p90=harness.pct(ms, 0.9)),
                 dropped={k: n for k, n in sorted(dropped.items()) if n}, errors=dict(sorted(errors.items())))
 
 
