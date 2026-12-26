@@ -181,6 +181,8 @@ class HarnessTest(unittest.TestCase):
         ids = ["ABC-12", "src/a.py", "x/y", "src/b.py", "ABC-123", "aa/aa"]
         self.assertEqual(harness.lacked(ids, prompt), ["ABC-12", "src/a.py", "x/y"])
         self.assertEqual(harness.lacked(["aa/aa"], "aa/aa/aa."), [], "an overlapping occurrence holds it")
+        self.assertEqual(harness.lacked(["`drop_empty`", "src/a.py.", "`kiwi.mode`"], "drop_empty in src/a.py, kiwi.mode"), [],
+                         "the line's backticks and the dot of its sentence are no part of the identifier")
 
     def test_level_two_metrics(self):
         cases = [dict(id="C1", session="new", at="2026-01-05T10:40:00Z", prompt="check src/export.py again", repo="github.com/x/app"),
@@ -223,6 +225,8 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue(harness.used_signal(cases[0], by_sid["new"], mem, "builtin/-w-app/m") is False)
         self.assertTrue(harness.used_signal(cases[0], by_sid["new"], mem, "builtin/-w-app/Done"), "the turn names the file name")
         self.assertTrue(harness.used_signal(cases[0], by_sid["new"], mem, "builtin/-w-app/Don") is False, "a part of a word")
+        self.assertTrue(harness.repeats(["src/export.rs."], "read /w/src/export.rs"), "the dot of the line's sentence")
+        self.assertFalse(harness.repeats(["_/.", "`...`"], "__pycache__/ and `...`"), "no letter or digit is left")
         lines, best_threshold = harness.level2_lines(cases, results, labels, by_sid, (5.5, 10))
         text = "\n".join(lines)
         for row in ("Searched: 2.", "Candidates: 4 over 2 cases", "Labels: useful 1, partly 0, noise 3, unlabeled 0.",

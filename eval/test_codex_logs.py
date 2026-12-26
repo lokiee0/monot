@@ -71,7 +71,7 @@ class StatsCheck(unittest.TestCase):
     """stats_check.py on a home where both coding agents ran: the count of test_stats_check.py plus Codex lines."""
 
     def setUp(self):
-        case = test_stats_check.StatsCheck("test_an_identifier_the_prompt_holds_is_not_a_use")
+        case = test_stats_check.StatsCheck("test_a_line_whose_identifiers_the_prompt_holds_is_not_judged")
         case.setUp()
         self.addCleanup(case.doCleanups)
         self.case = case
@@ -79,7 +79,7 @@ class StatsCheck(unittest.TestCase):
     def check(self, codex_lines=(), codex_block=None, uses=(), row_total=(90, 100), sessions=1):
         case, prompt = self.case, test_stats_check.PROMPT
         lines = [test_stats_check.user(1, prompt), test_stats_check.said(2, "m1", "opening /pull/345 now")]
-        case.run_check(lines, dict(delivered=1, used=0, sessions_used=0))
+        case.run_check(lines, dict(delivered=1, judged=0, used=0, sessions_used=0))
         with open(os.path.join(case.home, "log", "monot.jsonl"), "a") as fh:
             fh.writelines(json.dumps(e) + "\n" for e in codex_lines)
         row = dict(day="2026-01-05", written_at=test_stats_check.at(0, "2026-01-07"),
@@ -88,14 +88,14 @@ class StatsCheck(unittest.TestCase):
             row["codex"] = codex_block
         case.put(os.path.join(case.home, "stats", "daily.jsonl"), [row])
         case.put(os.path.join(case.home, "uses.jsonl"),
-                 [dict(address=test_stats_check.ADDRESS, delivered=1, used=0, sessions_used=0), *uses])
+                 [dict(address=test_stats_check.ADDRESS, delivered=1, judged=0, used=0, sessions_used=0), *uses])
         with contextlib.redirect_stderr(io.StringIO()):
             r = stats_check.run(case.home, case.projects)
         return r, stats_check.render(r, 0)
 
     def test_it_compares_with_the_row_minus_the_codex_block_and_says_what_it_left_out(self):
-        theirs = dict(address="global/from-codex", delivered=2, used=1, sessions_used=1)
-        picked = dict(address="global/picked-in-codex", delivered=1, used=0, sessions_used=0)
+        theirs = dict(address="global/from-codex", delivered=2, judged=1, used=1, sessions_used=1)
+        picked = dict(address="global/picked-in-codex", delivered=1, judged=0, used=0, sessions_used=0)
         codex = [dict(event="recall", session="cx1", at=test_stats_check.at(3), coding_agent=CODEX,
                       candidates=[dict(address=theirs["address"])], injected=[theirs["address"], "a/pushed/record"]),
                  dict(event="deliver", session="cx2", at=test_stats_check.at(4), coding_agent=CODEX,
