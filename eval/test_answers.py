@@ -114,6 +114,7 @@ class Score(unittest.TestCase):
         self.assertEqual({name.split("__")[-1] for name in hidden}, {"remember", "forget", "flag", "stats", "history"})
         self.assertNotIn(answers.harness.MCP_RECALL, hidden)
         settings = json.loads(args[args.index("--settings") + 1])
+        self.assertIn("--include-hook-events", args)
         self.assertIn("UserPromptSubmit", settings["hooks"])
         self.assertNotIn("--append-system-prompt", args)
         self.assertFalse(any("developer_instructions" in arg for arg in answers.command("codex", True, "context")))
@@ -202,15 +203,18 @@ if "--json-schema" in sys.argv and os.path.exists(%r):
 if "--output-schema" in sys.argv and os.path.exists(%r):
     del usage["input_tokens"]
 if "claude" in sys.argv[0]:
+    models = {}
+    if "--json-schema" in sys.argv and os.path.exists(%r):
+        models = dict(main=dict(inputTokens=20, outputTokens=5, cacheReadInputTokens=3, cacheCreationInputTokens=2))
     print(json.dumps(dict(type="result", result=result, structured_output=json.loads(result) if result.startswith("{") else None,
-                          is_error=False, usage=usage)))
+                          is_error=False, usage=usage, modelUsage=models)))
 else:
     print(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=result))))
     print(json.dumps(dict(type="turn.completed", usage=usage)))
 if os.path.exists(%r):
     sys.exit(1)
 """ % (str(self.calls), str(self.root / "malformed"), str(self.root / "refresh"), str(self.root / "missing"),
-       str(self.root / "partial"), str(self.root / "codex-partial"), str(self.root / "failure")))
+       str(self.root / "partial"), str(self.root / "codex-partial"), str(self.root / "auxiliary"), str(self.root / "failure")))
             program.chmod(0o755)
 
     def invoke(self, *args):
@@ -286,6 +290,19 @@ if os.path.exists(%r):
         self.assertEqual(report["stopped"], "pick failed")
         self.assertEqual(report["rows"][0]["error"], "pick failed")
 
+    def test_failed_pick_keeps_usage_from_the_provider(self):
+        def fail_after_pick(client, case, on, root, login):
+            if not on:
+                return dict(total_tokens=20, answer="TZ=UTC")
+            (root / "home").mkdir()
+            (root / "home/usage.jsonl").write_text("15\n")
+            raise RuntimeError("pick failed")
+
+        with patch.object(answers, "live", fail_after_pick):
+            report = answers.compare(10000, self.root / "auth.json")
+        self.assertEqual(report["stopped"], "pick failed")
+        self.assertEqual(report["measured_tokens"], 35)
+
     def test_cleanup_failure_keeps_measured_totals(self):
         def cleanup(tmp, *args):
             tmp.cleanup()
@@ -313,7 +330,7 @@ if os.path.exists(%r):
         run = self.invoke("--budget", "10000")
         self.assertEqual(run.returncode, 1, run.stderr)
         report = json.loads(run.stdout)
-        self.assertEqual(report["measured_tokens"], 40)
+        self.assertEqual(report["measured_tokens"], 60)
         rows = report["rows"]
         self.assertEqual(rows[1]["client_tokens"], 20)
         self.assertEqual(rows[1]["monot_tokens"], "unknown")
@@ -328,6 +345,30 @@ if os.path.exists(%r):
             row = answers.live("codex", answers.CASES["useful"], True, self.root / "case", login)
         self.assertEqual(row["client_tokens"], 15)
         self.assertEqual(row["total_tokens"], "unknown")
+
+    def test_claude_pick_counts_auxiliary_usage(self):
+        (self.root / "auxiliary").touch()
+        run = self.invoke("--budget", "21")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        row = json.loads(run.stdout)["rows"][1]
+        self.assertEqual(row["monot_tokens"], 50)
+
+    def test_hook_errors_stop_the_comparison(self):
+        error = dict(event="error", error="delivery failed")
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]), \
+                patch.object(answers, "wait_extraction", return_value=[error]):
+            report = answers.compare(10000, self.root / "auth.json")
+        self.assertEqual(report["stopped"], "delivery failed")
+        self.assertEqual(report["rows"][1]["monot_tokens"], 20)
+        self.assertEqual(report["rows"][2]["total_tokens"], "unmeasured")
+
+    def test_claude_delivery_failure_preserves_the_pick(self):
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]), \
+                patch.object(answers, "claude_delivery", return_value=False):
+            report = answers.compare(10000, self.root / "auth.json")
+        self.assertEqual(report["stopped"], "Claude hook delivery failed")
+        self.assertEqual(report["rows"][1]["monot_tokens"], 20)
+        self.assertEqual(report["measured_tokens"], 60)
 
     def test_meter_forwards_empty_stdout_and_failure_status(self):
         program = self.root / "claude"
@@ -345,6 +386,7 @@ if os.path.exists(%r):
         row = report["rows"][1]
         self.assertEqual((row["answer"], row["correct"], row["client_tokens"]), ("TZ=UTC", True, 20))
         self.assertEqual(row["total_tokens"], "unknown")
+        self.assertEqual(report["measured_tokens"], 60)
         self.assertEqual(report["rows"][2]["total_tokens"], "unmeasured")
 
     def test_both_clients_with_the_binary_and_fake_models(self):

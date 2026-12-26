@@ -239,15 +239,15 @@ def codex(events):
 
 
 def meter(client, home, env):
-    """Check the fields Monot would turn into zeros. Forward stdout unchanged and keep only a missing-usage mark."""
+    """Record only each call's token count. Forward the original response to Monot."""
     program = shutil.which(client, path=env["PATH"])
     if not program:
         raise RuntimeError("missing " + client)
     shim = home / "bin" / client
     shim.parent.mkdir()
-    mark = home / "missing-usage"
+    mark = home / "usage.jsonl"
     shim.write_text("#!" + sys.executable + "\n" + """
-import json, pathlib, subprocess, sys
+import json, subprocess, sys
 reply = subprocess.run([%r, *sys.argv[1:]], stdout=subprocess.PIPE, timeout=295)
 def event(line):
     try:
@@ -256,17 +256,27 @@ def event(line):
         return {}
 if sys.argv[1:3] != ["login", "status"]:
     if %r == "claude":
-        turns = [event(reply.stdout).get("usage") or {}]
+        result = event(reply.stdout)
+        turns = [result.get("usage") or {}]
         keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
     else:
         events = [event(line) for line in reply.stdout.splitlines() if line.strip()]
         turns = [e.get("usage") or {} for e in events if e.get("type") == "turn.completed"]
         keys = ("input_tokens", "output_tokens")
-    if not turns or not all(type(u.get(k)) is int and u[k] >= 0 for u in turns for k in keys):
-        pathlib.Path(%r).touch()
+    complete = turns and all(type(u.get(k)) is int and u[k] >= 0 for u in turns for k in keys)
+    count = sum(u[k] for u in turns for k in keys) if complete else None
+    if %r == "claude" and result.get("modelUsage"):
+        models = result["modelUsage"].values()
+        keys = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
+        if complete and all(type(u.get(k)) is int and u[k] >= 0 for u in models for k in keys):
+            count = max(count, sum(u[k] for u in models for k in keys))
+        else:
+            count = None
+    with open(%r, "a") as f:
+        print(json.dumps(count), file=f)
 sys.stdout.buffer.write(reply.stdout)
 sys.exit(reply.returncode)
-""" % (program, client, str(mark)))
+""" % (program, client, client, str(mark)))
     shim.chmod(0o700)
     if client == "codex":
         env["MONOT_CODEX"] = str(shim)
@@ -294,17 +304,32 @@ def monot_tokens(log):
     return total
 
 
-def score(client, case, events, log, injection="", pick=""):
+def read_usage(path):
+    try:
+        return harness.read(path)
+    except (OSError, ValueError):
+        return [None]
+
+
+def score(client, case, events, log, injection="", pick="", usage=()):
     answer, used, calls = (claude if client == "claude" else codex)(events)
     own = monot_tokens(log)
+    known = sum(n for n in usage if n is not None)
+    if None in usage:
+        own = UNKNOWN
+    elif own != UNKNOWN:
+        own = max(own, known)
     total = used + own if UNKNOWN not in (used, own) else UNKNOWN
     wrappers = " \t\r\n`'\""
     value = (answer or "").strip(wrappers).removesuffix(".").strip(wrappers)
     correct = value.casefold() == case["expected"].casefold()
     unnecessary = sum(any(term in arg.lower() for term in case["unnecessary"]["queries" if name == "recall" else "files"])
                       for name, arg, _ in calls)
-    return dict(answer=answer, correct=correct, unnecessary_calls=unnecessary, client_tokens=used,
-                monot_tokens=own, total_tokens=total, old_memory=routes(case, injection, pick, calls))
+    row = dict(answer=answer, correct=correct, unnecessary_calls=unnecessary, client_tokens=used,
+               monot_tokens=own, total_tokens=total, old_memory=routes(case, injection, pick, calls))
+    if own == UNKNOWN:
+        row["known_monot_tokens"] = known
+    return row
 
 
 def command(client, on, context_file):
@@ -321,7 +346,7 @@ def command(client, on, context_file):
             # Use the same UserPromptSubmit context as clbench, outside the instructions.
             hook = dict(type="command", command="cat " + shlex.quote(str(context_file)))
             config_hooks = dict(hooks=dict(UserPromptSubmit=[dict(hooks=[hook])]))
-            args += ["--mcp-config", json.dumps(config), "--disallowed-tools", ",".join(hidden),
+            args += ["--include-hook-events", "--mcp-config", json.dumps(config), "--disallowed-tools", ",".join(hidden),
                      "--settings", json.dumps(config_hooks)]
     else:
         args = ["codex", "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
@@ -411,7 +436,7 @@ def live(client, case, on, root, login):
         transcript(path, folder, case, client, account=account)
 
         hook_env = env.copy()
-        missing = meter(client, home, hook_env)
+        usage_file = meter(client, home, hook_env)
 
         def hook(*args, **kw):
             return public.hook(harness.BINARY, hook_env, str(folder), sid, *args, transcript_path=str(path), **kw)
@@ -448,15 +473,15 @@ def live(client, case, on, root, login):
         error = error or "client returned no events"
     if on and client == "claude" and context:
         delivered = claude_delivery(events, context)
+        if delivered is False:
+            error = error or "Claude hook delivery failed"
         if delivered is not True:
             absent = None if delivered is None else ""
             injection = absent if injection else ""
             pick = absent if pick else ""
-    if error:
-        if on:
-            log = None if missing.exists() else [job]
-        return dict(score(client, case, events, log, injection, pick), error=error)
-    if on:
+    if on and error:
+        log = [job]
+    elif on:
         answer = (claude if client == "claude" else codex)(events)[0]
         try:
             transcript(path, folder, case, client, assistant_blocks(client, events, answer), account)
@@ -464,17 +489,24 @@ def live(client, case, on, root, login):
                  last_assistant_message=answer or "")
             hook("extract", hook_event_name="SessionEnd", reason="other")
             log = wait_extraction(log_path, sid, client)
-            if missing.exists():
-                log = None
         except RUN_ERRORS as e:
-            return dict(score(client, case, events, None, injection, pick), error=str(e))
-    row = score(client, case, events, log, injection, pick)
+            log = None
+            error = str(e)
+    usage = []
+    if on:
+        usage = read_usage(usage_file)
+        for item in log or ():
+            if item.get("event") == "error":
+                error = error or item.get("error") or "Monot hook failed"
+    row = score(client, case, events, log, injection, pick, usage)
+    if error:
+        row["error"] = error
     if client == "codex" and login.exists():
         # Keep a refreshed login for the next scratch home, only for this comparison.
         try:
             shutil.copyfile(auth, login)
         except OSError as e:
-            row["error"] = str(e)
+            row.setdefault("error", str(e))
     return row
 
 
@@ -505,7 +537,13 @@ def compare(budget, login):
                     continue
                 try:
                     with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
-                        row.update(live(client, case, on, Path(tmp), login))
+                        try:
+                            row.update(live(client, case, on, Path(tmp), login))
+                        except RUN_ERRORS:
+                            if on:
+                                usage = read_usage(Path(tmp) / "home/usage.jsonl")
+                                row["known_monot_tokens"] = sum(n for n in usage if n is not None)
+                            raise
                 except RUN_ERRORS as e:
                     row["error"] = str(e)
                     if row["total_tokens"] == UNMEASURED:
@@ -513,6 +551,7 @@ def compare(budget, login):
                                    old_memory=UNKNOWN, monot_tokens=UNKNOWN if on else 0, total_tokens=UNKNOWN)
                 if row["total_tokens"] == UNKNOWN:
                     used += sum(n for n in (row["client_tokens"], row["monot_tokens"]) if type(n) is int)
+                    used += row.get("known_monot_tokens", 0)
                     reason = row.get("error", "unknown token usage")
                 elif type(row["total_tokens"]) is int:
                     used += row["total_tokens"]

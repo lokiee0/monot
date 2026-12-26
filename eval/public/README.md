@@ -227,6 +227,7 @@ Use `claude` and `codex` on PATH. Supply a separate test login for each client.
 Set `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code and `MONOT_EVAL_CODEX_AUTH` to the JSON of a test Codex login.
 The runner creates a temporary home per session. It does not copy a login from your home.
 If Codex refreshes the test login, the next session gets the refreshed copy. The runner deletes it after the comparison.
+For a retry, get a current test login. A refresh can invalidate the original export even if the session failed.
 
 WARNING: The live command sends the invented cases to the models and spends tokens.
 Set `BUDGET` to the approved positive token count before the run. There is no default.
