@@ -174,7 +174,7 @@ class Runner(unittest.TestCase):
         for client in answers.CLIENTS:
             program = self.root / client
             program.write_text("#!%s\n" % sys.executable + """
-import json, os, sys
+import json, os, shlex, sys
 with open(%r, "a") as f:
     print(os.environ["HOME"], file=f)
 if "login" in sys.argv:
@@ -193,6 +193,13 @@ elif "--system-prompt" in sys.argv:
     result = json.dumps({"facts" if '"facts"' in system else "decisions": []})
 else:
     print("notice before the answer")
+    print(json.dumps(dict(diagnostic="notice")))
+    if "--include-hook-events" in sys.argv:
+        settings = json.loads(sys.argv[sys.argv.index("--settings") + 1])
+        cmd = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        output = open(shlex.split(cmd)[1]).read()
+        print(json.dumps(dict(type="system", subtype="hook_response", hook_event="UserPromptSubmit",
+                              outcome="success", output=output)))
     if os.path.exists(%r):
         print("{incomplete")
     result = "TZ=UTC"
@@ -378,6 +385,14 @@ if os.path.exists(%r):
             report = answers.compare(10000, self.root / "auth.json")
         self.assertEqual(report["stopped"], "Claude hook delivery failed")
         self.assertEqual(report["rows"][1]["monot_tokens"], 20)
+        self.assertEqual(report["measured_tokens"], 60)
+
+    def test_unconfirmed_claude_delivery_stops_the_run(self):
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]), \
+                patch.object(answers, "claude_delivery", return_value=None):
+            report = answers.compare(10000, self.root / "auth.json")
+        self.assertEqual(report["stopped"], "Claude hook delivery unconfirmed")
+        self.assertEqual(report["rows"][1]["context_delivered"], "unknown")
         self.assertEqual(report["measured_tokens"], 60)
 
     def test_meter_forwards_empty_stdout_and_failure_status(self):

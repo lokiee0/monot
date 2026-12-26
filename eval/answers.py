@@ -196,7 +196,7 @@ def claude(events):
     """Use the result's aggregate usage once, not the repeated snapshots on assistant messages."""
     calls, results, final = {}, {}, {}
     for e in events:
-        if e["type"] == "result":
+        if e.get("type") == "result":
             final = e
         content = (e.get("message") or {}).get("content")
         if not isinstance(content, list):
@@ -222,9 +222,9 @@ def codex(events):
     """A completed turn includes cached input and reasoning in its input and output totals."""
     calls, answer, used = [], None, UNKNOWN
     for e in events:
-        if e["type"] == "turn.completed":
+        if e.get("type") == "turn.completed":
             used = tokens(e.get("usage", {}), "input_tokens", "output_tokens")
-        if e["type"] != "item.completed":
+        if e.get("type") != "item.completed":
             continue
         item = e["item"]
         if item["type"] == "agent_message":
@@ -472,15 +472,20 @@ def live(client, case, on, root, login):
     for line in run.stdout.splitlines():
         if line.lstrip().startswith("{"):
             try:
-                events.append(json.loads(line))
+                event = json.loads(line)
+                if isinstance(event, dict) and "type" in event:
+                    events.append(event)
             except ValueError:
                 error = error or "invalid client event"
     if not events:
         error = error or "client returned no events"
+    delivered = None
     if on and client == "claude" and context:
         delivered = claude_delivery(events, context)
         if delivered is False:
             error = error or "Claude hook delivery failed"
+        if delivered is None:
+            error = error or "Claude hook delivery unconfirmed"
         if delivered is not True:
             absent = None if delivered is None else ""
             injection = absent if injection else ""
@@ -505,6 +510,8 @@ def live(client, case, on, root, login):
             if item.get("event") == "error":
                 error = error or item.get("error") or "Monot hook failed"
     row = score(client, case, events, log, injection, pick, usage)
+    if on and client == "claude" and context:
+        row["context_delivered"] = UNKNOWN if delivered is None else delivered
     if error:
         row["error"] = error
     if client == "codex" and login.exists():
