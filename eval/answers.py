@@ -1,27 +1,37 @@
 #!/usr/bin/env python3
 """Three made-up tasks, once per client and arm. See public/README.md."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
 
 import harness
 import public
+from clbench import sha256
 
 FIXTURES = Path(__file__).with_name("answers")
 CASES = json.loads((FIXTURES / "cases.json").read_text())
 BACKGROUND = json.loads((FIXTURES / "background.json").read_text())
 CLIENTS = {"claude": dict(model="claude-sonnet-5-5", effort="low", tools=["Read"]),
            "codex": dict(model="gpt-6-luna", effort="high", tools=["read-only shell"])}
-BASE = "a6a9c63e0a406a1ac25c6eba98eb5f27ef576b50"
 UNKNOWN, UNMEASURED = "unknown", "unmeasured"
 ADDRESS = "github.com/replay/garden/export"
 ROUTES = ("injection", "pick", "search", "exact_warned", "exact_unmarked")
+RUN_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired)
+
+
+def binary_info():
+    with tempfile.TemporaryDirectory() as home:
+        version = subprocess.check_output([harness.BINARY, "version"], text=True, env=dict(HOME=home)).strip()
+    return dict(version=version, sha256=sha256(harness.BINARY))
 
 
 def mcp(env, folder, calls):
@@ -85,7 +95,7 @@ def routes(case, injection, pick, calls):
     return seen
 
 
-def transcript(path, folder, case, client, answer=None):
+def transcript(path, folder, case, client, answer=None, account=None):
     """A single prompt for the replay and the hooks, in the interactive form each client uses."""
     fields = dict(timestamp="2026-01-05T10:00:00Z", cwd=str(folder), gitBranch="main")
     rows = [dict(fields, type="user", entrypoint="cli", promptId="p1",
@@ -97,7 +107,7 @@ def transcript(path, folder, case, client, answer=None):
     s = harness.scan(path)
     s.update(repo="garden", real=s["turns"])
     if client == "codex":
-        lines, turns = public.codex_transcript(s, None)
+        lines, turns = public.codex_transcript(s, account)
         path.write_text("".join(json.dumps(line) + "\n" for line in lines))
         s.update(turns=turns, real=turns, end_line=len(lines))
     return s
@@ -167,10 +177,13 @@ def claude(events):
     for e in events:
         if e["type"] == "result":
             final = e
-        for b in e.get("message", {}).get("content", []):
+        content = (e.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for b in content:
             if b["type"] == "tool_use":
-                args = b["input"]
-                calls[b["id"]] = (b["name"].split("__")[-1], args.get("query", args.get("file_path", "")))
+                args = b["input"] or {}
+                calls[b["id"]] = (b["name"].split("__")[-1], args.get("query") or args.get("file_path") or "")
             elif b["type"] == "tool_result":
                 results[b["tool_use_id"]] = text(b["content"])
     used = tokens(final.get("usage", {}), "input_tokens", "cache_creation_input_tokens",
@@ -194,20 +207,57 @@ def codex(events):
             calls.append(("shell", item["command"], item.get("aggregated_output")))
         elif item["type"] == "mcp_tool_call":
             result = item.get("result") or {}
-            calls.append((item["tool"], item["arguments"].get("query", ""), text(result.get("content"))))
+            args = item.get("arguments") or {}
+            calls.append((item["tool"], args.get("query") or "", text(result.get("content"))))
     return answer, used, calls
+
+
+def meter(client, home, env):
+    """Check the fields Monot would turn into zeros. Forward stdout unchanged and keep only a missing-usage mark."""
+    program = shutil.which(client, path=env["PATH"])
+    if not program:
+        raise RuntimeError("missing " + client)
+    shim = home / "bin" / client
+    shim.parent.mkdir()
+    mark = home / "missing-usage"
+    shim.write_text("#!" + sys.executable + "\n" + """
+import json, pathlib, subprocess, sys
+reply = subprocess.run([%r, *sys.argv[1:]], stdout=subprocess.PIPE, timeout=295)
+if sys.argv[1:3] != ["login", "status"]:
+    if %r == "claude":
+        turns = [json.loads(reply.stdout).get("usage") or {}]
+        keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+    else:
+        events = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
+        turns = [e.get("usage") or {} for e in events if e.get("type") == "turn.completed"]
+        keys = ("input_tokens", "output_tokens")
+    if not turns or not all(type(u.get(k)) is int and u[k] >= 0 for u in turns for k in keys):
+        pathlib.Path(%r).touch()
+sys.stdout.buffer.write(reply.stdout)
+sys.exit(reply.returncode)
+""" % (program, client, str(mark)))
+    shim.chmod(0o700)
+    if client == "codex":
+        env["MONOT_CODEX"] = str(shim)
+    else:
+        env["PATH"] = str(shim.parent) + os.pathsep + env["PATH"]
+    return mark
 
 
 def monot_tokens(log):
     """The log has one usage line per pick job or extraction run, separate from delivery."""
+    if log is None:
+        return UNKNOWN
     total = 0
     for e in log:
         if e.get("event") not in ("pick", "extract", "import", "waiting_rules"):
             continue
-        if e.get("skip") and "tokens_in" not in e and "tokens_out" not in e:
+        if e.get("error") or e.get("strike") or e.get("stop"):
+            return UNKNOWN
+        if e.get("skip") and not e.get("memory") and not e.get("tokens_in") and not e.get("tokens_out"):
             continue
         n = tokens(e, "tokens_in", "tokens_out")
-        if n == UNKNOWN or e.get("error") or e.get("strike") or e.get("stop"):
+        if n == UNKNOWN:
             return UNKNOWN
         total += n
     return total
@@ -217,7 +267,9 @@ def score(client, case, events, log, injection="", pick=""):
     answer, used, calls = (claude if client == "claude" else codex)(events)
     own = monot_tokens(log)
     total = used + own if UNKNOWN not in (used, own) else UNKNOWN
-    correct = bool(answer and answer.strip().casefold() == case["expected"].casefold())
+    wrappers = " \t\r\n`'\""
+    value = (answer or "").strip(wrappers).removesuffix(".").strip(wrappers)
+    correct = value.casefold() == case["expected"].casefold()
     unnecessary = sum(any(term in arg.lower() for term in case["unnecessary"]["queries" if name == "recall" else "files"])
                       for name, arg, _ in calls)
     return dict(answer=answer, correct=correct, unnecessary_calls=unnecessary, client_tokens=used,
@@ -230,9 +282,9 @@ def command(client, on, context):
     if client == "claude":
         args = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--effort", effort,
                 "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--tools", "Read",
-                "--allowed-tools", "Read" + (",mcp__monot__recall" if on else "")]
+                "--allowed-tools", "Read" + ("," + harness.MCP_RECALL if on else "")]
         if on:
-            config = dict(mcpServers=dict(monot=dict(command=harness.BINARY, args=["mcp"])))
+            config = dict(mcpServers=dict(plugin_monot_monot=dict(command=harness.BINARY, args=["mcp"])))
             args += ["--mcp-config", json.dumps(config), "--append-system-prompt", context]
     else:
         args = ["codex", "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
@@ -246,7 +298,28 @@ def command(client, on, context):
     return args + ["-"] if client == "codex" else args
 
 
-def live(client, case, on, root):
+def wait_extraction(log_path, sid, client):
+    """SessionEnd starts a detached worker. It can still be writing the last log line."""
+    end = time.monotonic() + 310
+    while time.monotonic() < end:
+        try:
+            log = harness.read(log_path)
+        except (OSError, ValueError):
+            log = []
+        if any(e.get("event") == "extract" and e.get("session") == sid for e in log):
+            break
+        time.sleep(0.1)
+    # The worker holds this lock through retries, log writes and the final queue update.
+    lock = log_path.parents[1] / "extract" / ("lock-codex" if client == "codex" else "lock")
+    with lock.open("rb") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        log = harness.read(log_path)
+    if any(e.get("event") == "extract" and e.get("session") == sid for e in log):
+        return log
+    raise RuntimeError("extraction did not finish")
+
+
+def live(client, case, on, root, login):
     """As in clbench, drive the hooks outside the headless client. Each arm gets its own home and folder."""
     home, folder, sid = root / "home", root / "garden", str(uuid.uuid4())
     git = folder / ".git"
@@ -256,13 +329,15 @@ def live(client, case, on, root):
     home.mkdir()
     env = dict(HOME=str(home), PATH=os.environ["PATH"], MONOT_HOME=str(home / ".monot"),
                MONOT_UPDATE="0", MONOT_POLL="0")
+    account = None
     if client == "codex":
         # Never let a hook find a parent Codex instead of the same program on PATH.
         env.update(CODEX_HOME=str(home / ".codex"), MONOT_CODEX="codex")
-        if "MONOT_EVAL_CODEX_AUTH" in os.environ:
+        if login.exists():
             auth = home / ".codex/auth.json"
             auth.parent.mkdir()
-            auth.write_text(os.environ["MONOT_EVAL_CODEX_AUTH"])
+            shutil.copyfile(login, auth)
+            account = public.codex_account(auth)
     else:
         env.update(CLAUDE_CODE_ENTRYPOINT="cli")
         if "CLAUDE_CODE_OAUTH_TOKEN" in os.environ:
@@ -275,10 +350,13 @@ def live(client, case, on, root):
         flag(case, env, folder)
         harness.pick_home(env["MONOT_HOME"], 'model = "%s"\ncodex_model = "%s"\n' %
                           (CLIENTS["claude"]["model"], CLIENTS["codex"]["model"]))
-        transcript(path, folder, case, client)
+        transcript(path, folder, case, client, account=account)
+
+        hook_env = env.copy()
+        missing = meter(client, home, hook_env)
 
         def hook(*args, **kw):
-            return public.hook(harness.BINARY, env, str(folder), sid, *args, transcript_path=str(path), **kw)
+            return public.hook(harness.BINARY, hook_env, str(folder), sid, *args, transcript_path=str(path), **kw)
 
         hook("handoff", hook_event_name="SessionStart", source="startup")
         injection = hook("recall", hook_event_name="UserPromptSubmit", prompt_id="p1", prompt=case["prompt"])
@@ -297,23 +375,23 @@ def live(client, case, on, root):
         raise RuntimeError("client returned no events")
     if on:
         answer = (claude if client == "claude" else codex)(events)[0]
-        transcript(path, folder, case, client, answer)
-        hook("capture", "--job", hook_event_name="Stop", transcript_len=path.stat().st_size,
-             last_assistant_message=answer or "")
-        hook("extract", hook_event_name="SessionEnd", reason="other")
-        # SessionEnd starts a detached worker. Wait for its line before counting or removing the home.
-        end = time.monotonic() + 310
-        while time.monotonic() < end:
-            log = harness.read(log_path)
-            if any(e.get("event") == "extract" and e.get("session") == sid for e in log):
-                break
-            time.sleep(0.1)
-        else:
-            raise RuntimeError("extraction did not finish")
+        try:
+            transcript(path, folder, case, client, answer, account)
+            hook("capture", "--job", hook_event_name="Stop", transcript_len=path.stat().st_size,
+                 last_assistant_message=answer or "")
+            hook("extract", hook_event_name="SessionEnd", reason="other")
+            log = wait_extraction(log_path, sid, client)
+            if missing.exists():
+                log = None
+        except RUN_ERRORS as e:
+            return dict(score(client, case, events, None, injection, pick), error=str(e))
+    if client == "codex" and login.exists():
+        # Keep a refreshed login for the next scratch home, only for this comparison.
+        shutil.copyfile(auth, login)
     return score(client, case, events, log, injection, pick)
 
 
-def compare(budget):
+def compare(budget, login):
     rows, used, reason = [], 0, None
     for client, settings in CLIENTS.items():
         for name, case in CASES.items():
@@ -329,20 +407,21 @@ def compare(budget):
                     continue
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
-                        row.update(live(client, case, on, Path(tmp)))
-                except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as e:
+                        row.update(live(client, case, on, Path(tmp), login))
+                except RUN_ERRORS as e:
                     reason = str(e)
+                    row["monot_tokens"] = UNKNOWN if on else 0
                     row["total_tokens"] = UNKNOWN
                     continue
                 if row["total_tokens"] == UNKNOWN:
-                    reason = "unknown token usage"
+                    reason = row.get("error", "unknown token usage")
                 else:
                     used += row["total_tokens"]
                     if not row["answer"]:
                         reason = "no answer"
                     elif used >= budget:
                         reason = "token budget reached"
-    return dict(base=BASE, budget=budget, measured_tokens=used, stopped=reason, rows=rows)
+    return dict(budget=budget, measured_tokens=used, stopped=reason, rows=rows)
 
 
 def main(argv=None):
@@ -351,18 +430,24 @@ def main(argv=None):
     mode.add_argument("--delivery", action="store_true", help="binary only, no model or network")
     mode.add_argument("--budget", type=int, help="live token budget across all cases, clients and arms")
     args = p.parse_args(argv)
+    if args.budget is not None and args.budget <= 0:
+        p.error("--budget must be a positive token count")
+    binary = binary_info()
     if args.delivery:
         rows = []
         for client in CLIENTS:
             for name, case in CASES.items():
                 with tempfile.TemporaryDirectory() as tmp:
                     rows.append(delivery(client, name, case, Path(tmp)))
-        print(json.dumps(dict(base=BASE, note="Delivery alone does not show answer quality. Live results are unmeasured.",
+        print(json.dumps(dict(binary=binary, note="Delivery alone does not show answer quality. Live results are unmeasured.",
                               rows=rows), indent=2))
         return 0
-    if args.budget <= 0:
-        p.error("--budget must be a positive token count")
-    report = compare(args.budget)
+    with tempfile.TemporaryDirectory() as home:
+        login = Path(home) / "auth.json"
+        if "MONOT_EVAL_CODEX_AUTH" in os.environ:
+            login.write_text(os.environ["MONOT_EVAL_CODEX_AUTH"])
+        report = compare(args.budget, login)
+    report["binary"] = binary
     print(json.dumps(report, indent=2))
     return int(any(row["total_tokens"] in (UNKNOWN, UNMEASURED) or not row["answer"] for row in report["rows"]))
 

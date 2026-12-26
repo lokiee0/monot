@@ -213,6 +213,9 @@ python3 eval/answers.py --delivery
 ```
 
 The delivery check uses only the binary. It makes no model call or network request.
+Both commands report `binary.version` from `monot version` and `binary.sha256` from the binary file.
+To compare two builds, run the same command once for each build with `MONOT_BINARY` set to its absolute path.
+The default path is `target/release/monot`.
 The JSON has a row for each client and case. `gate` lists the injected addresses.
 `useful` and `false` count useful and false injections. Picks are off.
 For the outdated case, the runner flags the UTF-16 memory and probes `recall` twice.
@@ -220,11 +223,10 @@ It searches for the export and reads the exact address. Delivery alone does not 
 
 ### Live comparison
 
-The comparison uses the binary built from `a6a9c63e0a406a1ac25c6eba98eb5f27ef576b50`.
-Set `MONOT_BINARY` to its absolute path if it is outside `target/release/monot`.
 Use `claude` and `codex` on PATH. Supply a separate test login for each client.
 Set `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code and `MONOT_EVAL_CODEX_AUTH` to the JSON of a test Codex login.
 The runner creates a temporary home per session. It does not copy a login from your home.
+If Codex refreshes the test login, the next session gets the refreshed copy. The runner deletes it after the comparison.
 
 WARNING: The live command sends the invented cases to the models and spends tokens.
 Set `BUDGET` to the approved positive token count before the run. There is no default.
@@ -240,13 +242,16 @@ As in `clbench.py`, it waits for the pick and simulates a first Read to deliver 
 This can give the model a pick earlier than a person would see it. Extraction reads the prompt and final answer after the session.
 
 The JSON has 12 rows under `rows`. Each row names the client, case, arm, model, effort, tools and starting files.
-The answer must match `expected` except for case and surrounding space. Both encodings together count as wrong.
+The runner strips surrounding space, backticks, quotes and one final period, then compares the answer with `expected` without regard to case.
+Both encodings together or extra words count as wrong.
 `unnecessary_calls` counts each tool call once if its file or query matches a term in `unnecessary`.
 The useful case counts repeated diagnosis. The irrelevant case counts calls about the export even if the answer is right.
 
 For the outdated case, `old_memory` records `injection`, `pick`, `search`, `exact_warned` and `exact_unmarked`.
 `reached` means at least one route delivered the old memory. A query alone does not count.
 `client_tokens` includes cached input and output. `monot_tokens` counts pick and extraction usage from the log once.
+The runner checks each Monot model reply for missing usage fields before Monot adds the counts.
+It waits for the extraction worker to release its lock before it removes the temporary home.
 `total_tokens` adds the two. Compare the totals for each pair to see the extra tokens.
 
 The budget applies across all rows. A session can exceed the remaining budget.

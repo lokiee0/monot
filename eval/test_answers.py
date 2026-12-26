@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -5,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import answers
 
@@ -35,10 +37,14 @@ class Score(unittest.TestCase):
         log = [dict(event="pick", tokens_in=3, tokens_out=2), dict(event="deliver", tokens_in=3, tokens_out=2),
                dict(event="extract", tokens_in=8, tokens_out=1, reasoning=1)]
         for client, events in (("claude", claude), ("codex", codex)):
-            for answer, right in [("UTF-8", True), ("UTF-16", False), ("UTF-16 and UTF-8", False), (None, False)]:
+            for answer, right in [("UTF-8", True), ("UTF-8.", True), (' "UTF-8." ', True), ("'utf-8'.", True),
+                                  ("UTF-16", False), ("UTF-16 and UTF-8", False), ("Use UTF-8.", False),
+                                  ("UTF-8..", False), (None, False)]:
                 row = answers.score(client, case, events(answer, []), log)
                 self.assertEqual(row["correct"], right)
                 self.assertEqual((row["client_tokens"], row["monot_tokens"], row["total_tokens"]), (20, 14, 34))
+            wrapped = answers.score(client, answers.CASES["useful"], events("`TZ=UTC`", []), log)
+            self.assertTrue(wrapped["correct"])
             for missing in ("input_tokens", "output_tokens"):
                 data = events("UTF-8", [])
                 del data[-1]["usage"][missing]
@@ -63,6 +69,27 @@ class Score(unittest.TestCase):
             self.assertTrue(marked["exact_warned"])
             self.assertFalse(marked["exact_unmarked"])
             self.assertTrue(seen([(address, "/scratch/export.md\n---\n" + old)])["exact_unmarked"])
+
+    def test_missing_query_or_arguments(self):
+        case = answers.CASES["outdated"]
+        for client, events in (("claude", claude), ("codex", codex)):
+            data = events("UTF-8", [(None, case["memory"])])
+            if client == "claude":
+                data.insert(0, dict(type="user", message=dict(content="text")))
+            row = answers.score(client, case, data, [])
+            self.assertTrue(row["old_memory"]["search"])
+        data[0]["item"]["arguments"] = None
+        self.assertTrue(answers.score("codex", case, data, [])["old_memory"]["search"])
+
+    def test_explicit_zero_usage(self):
+        self.assertEqual(answers.monot_tokens([dict(event="pick", tokens_in=0, tokens_out=0)]), 0)
+        self.assertEqual(answers.monot_tokens([dict(event="pick", skip="cap", tokens_in=0, tokens_out=0)]), 0)
+
+    def test_claude_has_the_recall_tool_named_in_the_hook(self):
+        args = answers.command("claude", True, "context")
+        servers = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]
+        self.assertIn("plugin_monot_monot", servers)
+        self.assertIn(answers.harness.MCP_RECALL, args[args.index("--allowed-tools") + 1])
 
     def test_unnecessary_calls_count_even_on_a_right_answer(self):
         for name, path in [("useful", "diagnosis.txt"), ("irrelevant", "export.txt")]:
@@ -104,22 +131,42 @@ elif "--system-prompt" in sys.argv:
     result = json.dumps({"facts" if '"facts"' in system else "decisions": []})
 else:
     result = "TZ=UTC"
+    if "codex" in sys.argv[0]:
+        auth = os.path.join(os.environ["CODEX_HOME"], "auth.json")
+        login = json.load(open(auth))
+        with open(%r, "a") as f:
+            print(login["refresh"], file=f)
+        login["refresh"] += 1
+        with open(auth, "w") as f:
+            json.dump(login, f)
 usage = dict(input_tokens=10, output_tokens=5, cache_creation_input_tokens=2, cache_read_input_tokens=3)
 if os.path.exists(%r):
     del usage["output_tokens"]
+if "--json-schema" in sys.argv and os.path.exists(%r):
+    del usage["cache_read_input_tokens"]
+if "--output-schema" in sys.argv and os.path.exists(%r):
+    del usage["input_tokens"]
 if "claude" in sys.argv[0]:
     print(json.dumps(dict(type="result", result=result, structured_output=json.loads(result) if result.startswith("{") else None,
                           is_error=False, usage=usage)))
 else:
     print(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=result))))
     print(json.dumps(dict(type="turn.completed", usage=usage)))
-""" % (str(self.calls), str(self.root / "missing")))
+""" % (str(self.calls), str(self.root / "refresh"), str(self.root / "missing"), str(self.root / "partial"),
+       str(self.root / "codex-partial")))
             program.chmod(0o755)
 
     def invoke(self, *args):
         env = dict(HOME=str(self.root), PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                   MONOT_BINARY=answers.harness.BINARY)
+                   MONOT_BINARY=answers.harness.BINARY,
+                   MONOT_EVAL_CODEX_AUTH=json.dumps(dict(tokens=dict(account_id="made-up-account"), refresh=0)))
         return subprocess.run([sys.executable, answers.__file__, *args], env=env, text=True, capture_output=True, timeout=30)
+
+    def check_binary(self, report):
+        path = answers.harness.BINARY
+        version = subprocess.check_output([path, "version"], text=True, env=dict(HOME=str(self.root))).strip()
+        self.assertEqual(report["binary"], dict(version=version, sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest()))
+        self.assertNotIn("base", report)
 
     def test_no_budget_or_delivery_never_calls_a_client(self):
         for args in ([], ["--budget", "0"]):
@@ -128,7 +175,9 @@ else:
             self.assertIn("--budget", run.stderr)
         run = self.invoke("--delivery")
         self.assertEqual(run.returncode, 0, run.stderr)
-        rows = json.loads(run.stdout)["rows"]
+        report = json.loads(run.stdout)
+        self.check_binary(report)
+        rows = report["rows"]
         self.assertEqual(len(rows), 6)
         for row in rows:
             if row["case"] == "useful":
@@ -141,6 +190,7 @@ else:
         run = self.invoke("--budget", "20")
         self.assertEqual(run.returncode, 1, run.stderr)
         report = json.loads(run.stdout)
+        self.check_binary(report)
         self.assertEqual(report["stopped"], "token budget reached")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
         self.assertEqual(len(report["rows"]), 12)
@@ -156,6 +206,43 @@ else:
         self.assertEqual(report["rows"][1]["total_tokens"], "unmeasured")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
 
+    def test_partial_log_retries_before_reading_the_final_log(self):
+        log = self.root / "log/monot.jsonl"
+        lock = self.root / "extract/lock"
+        lock.parent.mkdir()
+        lock.touch()
+        done = [dict(event="extract", session="s1")]
+        with patch.object(answers.harness, "read", side_effect=[ValueError, done, done]):
+            self.assertEqual(answers.wait_extraction(log, "s1", "claude"), done)
+
+    def test_missing_cached_input_in_a_pick_stops_the_run(self):
+        (self.root / "partial").touch()
+        run = self.invoke("--budget", "10000")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        rows = json.loads(run.stdout)["rows"]
+        self.assertEqual(rows[1]["client_tokens"], 20)
+        self.assertEqual(rows[1]["monot_tokens"], "unknown")
+        self.assertEqual(rows[1]["total_tokens"], "unknown")
+        self.assertEqual(rows[2]["total_tokens"], "unmeasured")
+
+    def test_missing_codex_input_in_a_pick_is_unknown(self):
+        (self.root / "codex-partial").touch()
+        login = self.root / "auth.json"
+        login.write_text(json.dumps(dict(tokens=dict(account_id="made-up-account"), refresh=0)))
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]):
+            row = answers.live("codex", answers.CASES["useful"], True, self.root / "case", login)
+        self.assertEqual(row["client_tokens"], 15)
+        self.assertEqual(row["total_tokens"], "unknown")
+
+    def test_extraction_failure_preserves_the_answer(self):
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]), \
+                patch.object(answers, "wait_extraction", side_effect=RuntimeError("extraction failed")):
+            report = answers.compare(10000, self.root / "auth.json")
+        row = report["rows"][1]
+        self.assertEqual((row["answer"], row["correct"], row["client_tokens"]), ("TZ=UTC", True, 20))
+        self.assertEqual(row["total_tokens"], "unknown")
+        self.assertEqual(report["rows"][2]["total_tokens"], "unmeasured")
+
     def test_both_clients_with_the_binary_and_fake_models(self):
         run = self.invoke("--budget", "10000")
         self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
@@ -166,3 +253,4 @@ else:
             self.assertEqual(off["monot_tokens"], 0)
             self.assertGreater(on["monot_tokens"], 0)
         self.assertEqual(len(set(self.calls.read_text().splitlines())), 12)
+        self.assertEqual((self.root / "refresh").read_text().splitlines(), list("012345"))
