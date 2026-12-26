@@ -87,6 +87,8 @@ def routes(case, injection, pick, calls):
         elif case["memory"] in result or ADDRESS + ":" in result:
             if exact:
                 prefix = result.split(case["memory"], 1)[0]
+                prefix = "\n".join(line for line in prefix.splitlines() if not line.startswith("/"))
+                prefix = re.sub(r"(?ms)^---\n.*?^---(?:\n|$)", "", prefix)
                 warned = re.search(r"\b(flagged|warning|out of date|wrong)\b", prefix, re.I)
                 seen["exact_warned" if warned else "exact_unmarked"] = True
             else:
@@ -424,6 +426,7 @@ def live(client, case, on, root, login):
             account = public.codex_account(auth)
     else:
         env.update(CLAUDE_CODE_ENTRYPOINT="cli")
+        env["CLAUDE_CODE_EMIT_USER_PROMPT_SUBMIT_HOOK_EVENTS"] = "1"
         if "CLAUDE_CODE_OAUTH_TOKEN" in os.environ:
             env["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     memories = home / ".monot/repos/github.com/replay/garden"
@@ -446,9 +449,15 @@ def live(client, case, on, root, login):
         hook("handoff", hook_event_name="SessionStart", source="startup")
         injection = hook("recall", hook_event_name="UserPromptSubmit", prompt_id="p1", prompt=case["prompt"])
         log_path = home / ".monot/log/monot.jsonl"
+        running = home / ".monot/picks" / sid / "p1.running"
         if not any(e.get("event") == "recall" and e.get("session") == sid for e in harness.read(log_path)):
+            if running.exists():
+                harness.wait_pick(log_path, sid, "p1")
             raise RuntimeError("recall did not log a result")
         job = harness.wait_pick(log_path, sid, "p1")
+        if job.get("error") and running.exists():
+            # The provider wrapper has its own deadline. Let a late job write its usage before cleanup.
+            job = harness.wait_pick(log_path, sid, "p1")
         if job.get("error") or job.get("skip") == "account":
             raise RuntimeError("pick did not finish")
         # The clbench convention delivers the pick with a stand-in first Read, before the answer call.

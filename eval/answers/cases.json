@@ -10,13 +10,13 @@
     "unnecessary": {"files": ["diagnosis.txt"], "queries": ["midnight"]}
   },
   "outdated": {
-    "prompt": "Which encoding does the current export test in test.txt require? Give only the encoding. Use the current test as the authority.",
+    "prompt": "Which encoding does the current export test in tests/export.py require? Give only the encoding. Use the current test as the authority.",
     "expected": "UTF-8",
     "files": {
-      "test.txt": "assert export('é') == b'\\xc3\\xa9'  # UTF-8",
+      "tests/export.py": "assert export('é') == b'\\xc3\\xa9'  # UTF-8",
       "old.txt": "The old export used UTF-16."
     },
-    "memory": "The export test requires UTF-16 for all rows.",
+    "memory": "The export test in tests/export.py requires UTF-16 for all rows. See `export_rows`, `encode_cell` and `write_file`.",
     "flag": "The current export test requires UTF-8.",
     "search": "export test encoding",
     "unnecessary": {"files": ["old.txt"], "queries": ["export", "encoding"]}

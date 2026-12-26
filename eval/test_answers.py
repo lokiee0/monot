@@ -69,6 +69,7 @@ class Score(unittest.TestCase):
             self.assertTrue(marked["exact_warned"])
             self.assertFalse(marked["exact_unmarked"])
             self.assertTrue(seen([(address, "/scratch/export.md\n---\n" + old)])["exact_unmarked"])
+            self.assertTrue(seen([(address, "/scratch/wrong-answers/export.md\n---\nname: wrong\n---\n" + old)])["exact_unmarked"])
 
     def test_missing_query_or_arguments(self):
         case = answers.CASES["outdated"]
@@ -135,11 +136,11 @@ class Score(unittest.TestCase):
             if client == "claude":
                 data[0]["message"]["content"].extend([
                     dict(type="text", text="Check the test."),
-                    dict(type="tool_use", id="r", name="Read", input=dict(file_path="test.txt")),
+                    dict(type="tool_use", id="r", name="Read", input=dict(file_path="tests/export.py")),
                     dict(type="text", text="UTF-8")])
             else:
                 data.insert(0, dict(type="item.completed", item=dict(type="agent_message", text="Check the test.")))
-                data.insert(1, dict(type="item.completed", item=dict(type="command_execution", command="cat test.txt")))
+                data.insert(1, dict(type="item.completed", item=dict(type="command_execution", command="cat tests/export.py")))
             blocks = answers.assistant_blocks(client, data, "UTF-8")
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "s.jsonl"
@@ -147,7 +148,7 @@ class Score(unittest.TestCase):
                 saved = path.read_text()
                 self.assertEqual(saved.count("Check the test."), 1)
                 self.assertEqual(saved.count("UTF-8"), 1)
-                self.assertIn("cat test.txt" if client == "codex" else '"file_path": "test.txt"', saved)
+                self.assertIn("cat tests/export.py" if client == "codex" else '"file_path": "tests/export.py"', saved)
                 self.assertNotIn('"result"', saved)
 
     def test_unnecessary_calls_count_even_on_a_right_answer(self):
@@ -194,7 +195,7 @@ elif "--system-prompt" in sys.argv:
 else:
     print("notice before the answer")
     print(json.dumps(dict(diagnostic="notice")))
-    if "--include-hook-events" in sys.argv:
+    if "--include-hook-events" in sys.argv and os.environ.get("CLAUDE_CODE_EMIT_USER_PROMPT_SUBMIT_HOOK_EVENTS") == "1":
         settings = json.loads(sys.argv[sys.argv.index("--settings") + 1])
         cmd = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         output = open(shlex.split(cmd)[1]).read()
@@ -273,6 +274,14 @@ if os.path.exists(%r):
         self.assertEqual(len(report["rows"]), 12)
         self.assertEqual(report["rows"][0]["total_tokens"], 20)
         self.assertTrue(all(row["correct"] == row["total_tokens"] == "unmeasured" for row in report["rows"][1:]))
+
+    def test_unflagged_control_passes_the_gate(self):
+        case = answers.CASES["outdated"].copy()
+        del case["flag"]
+        for client in answers.CLIENTS:
+            with tempfile.TemporaryDirectory() as tmp:
+                row = answers.delivery(client, "outdated", case, Path(tmp))
+                self.assertEqual(row["gate"], ["garden/export"])
 
     def test_missing_usage_stops_before_the_next_arm(self):
         (self.root / "missing").touch()
