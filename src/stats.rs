@@ -167,6 +167,8 @@ pub(crate) struct Row {
     models: BTreeMap<String, ByModel>,
     hot_delivered: u64,
     hot_used: Used,
+    grep_delivered: u64,
+    grep_used: Used,
     model_tokens: ModelTokens,
     typed: Typed,
     /// The same fields once more, over only the Codex sessions; a day without one has no such field.
@@ -341,6 +343,7 @@ pub(crate) fn rebuild() -> crate::Result<(Vec<u8>, Read)> {
 struct Uses<'a> {
     address: &'a str,
     delivered: u64,
+    judged: u64,
     used: u64,
     sessions_used: usize,
     last_used: Option<&'a str>,
@@ -350,6 +353,9 @@ struct Uses<'a> {
 #[derive(Serialize, Deserialize, Default)]
 struct DayUses {
     delivered: u64,
+    /// The deliveries that the used signal judged. A line of 0.36.1 has none.
+    #[serde(default)]
+    judged: u64,
     used: u64,
     sessions: std::collections::BTreeSet<String>,
 }
@@ -367,8 +373,9 @@ fn uses_days_file() -> PathBuf {
     dir().join("uses-days.jsonl")
 }
 
-/// The uses file from the whole log: each memory the gate injected or a pick delivered, how often the used signal said
-/// yes, in how many sessions, and the local day of the last yes. Every other kind of line, a push included, is left out.
+/// The uses file from the whole log: each memory the gate injected or a pick delivered, how often the used signal could
+/// judge it and said yes, in how many sessions, and the local day of the last yes. Every other kind of line, a push and a
+/// grep match included, is left out.
 /// Only the job writes it, after it lets go of the stats lock, and then loads it into the index for demotion and the hot cache.
 fn write_uses(lines: &[(String, Value)], files: &Files, unread: &HashSet<&str>) -> crate::Result<()> {
     let mut finals: UsesByDay = String::from_utf8_lossy(&read_or_empty(&uses_days_file())?)
@@ -380,8 +387,8 @@ fn write_uses(lines: &[(String, Value)], files: &Files, unread: &HashSet<&str>) 
     let mut open: UsesByDay = BTreeMap::new();
     let mut given: HashMap<&str, Vec<(&str, &Value)>> = HashMap::new();
     // Nobody can judge a delivery in a transcript that Monot cannot read, so it is no delivery without a use.
-    let judged = |e: &Value| e["session"].as_str().is_none_or(|sid| !unread.contains(sid));
-    for (day, e) in lines.iter().filter(|(day, e)| !finals.contains_key(day) && judged(e)) {
+    let readable = |e: &Value| e["session"].as_str().is_none_or(|sid| !unread.contains(sid));
+    for (day, e) in lines.iter().filter(|(day, e)| !finals.contains_key(day) && readable(e)) {
         let counts = open.entry(day.clone()).or_default();
         let memories = match e["event"].as_str() {
             Some("recall") => gate_injections(e),
@@ -400,16 +407,19 @@ fn write_uses(lines: &[(String, Value)], files: &Files, unread: &HashSet<&str>) 
             continue;
         };
         for (day, e) in items {
-            let yes: Vec<&str> = if e["event"] == "recall" {
+            let verdicts: Vec<(&str, bool)> = if e["event"] == "recall" {
                 let verdicts = injections_used(&s, e).map(|(_, v)| v).unwrap_or_default();
-                verdicts.into_iter().filter(|(_, v)| *v == Some(true)).map(|(a, _)| a).collect()
+                verdicts.into_iter().filter_map(|(a, v)| Some((a, v?))).collect()
             } else {
-                e["memory"].as_str().filter(|_| pick_used(&s, e, &picks) == Some(true)).into_iter().collect()
+                e["memory"].as_str().zip(pick_used(&s, e, &picks)).into_iter().collect()
             };
-            for address in yes {
+            for (address, used) in verdicts {
                 let u = open.get_mut(day).and_then(|c| c.get_mut(address)).expect("counted as delivered above");
-                u.used += 1;
-                u.sessions.insert(sid.to_string());
+                u.judged += 1;
+                if used {
+                    u.used += 1;
+                    u.sessions.insert(sid.to_string());
+                }
             }
         }
     }
@@ -438,6 +448,7 @@ fn write_uses(lines: &[(String, Value)], files: &Files, unread: &HashSet<&str>) 
         for (address, c) in counts {
             let u = uses.entry(address).or_insert_with(|| Uses { address, ..Default::default() });
             u.delivered += c.delivered;
+            u.judged += c.judged;
             u.used += c.used;
             if c.used > 0 {
                 u.last_used = u.last_used.max(Some(day));
@@ -568,6 +579,7 @@ pub(crate) fn count(lines: &[&Value]) -> Row {
                 r.hot_delivered += 1;
                 chars.hot += n(&e["chars"]);
             }
+            "grep_match" => r.grep_delivered += addresses(&e["memories"]).count() as u64,
             "pushed" => {
                 bump(&mut r.pushes, &e["how"]);
                 chars.pushes += n(&e["chars"]);
@@ -637,7 +649,7 @@ fn check_transcripts(
         }
         let check = match event {
             "recall" => !gate_injections(e).is_empty(),
-            "pushed" | "deliver" | "hot" => true,
+            "pushed" | "deliver" | "hot" | "grep_match" => true,
             _ => false,
         };
         if check {
@@ -718,12 +730,21 @@ fn check_transcripts(
                         row.late_pushes.judged += 1;
                         row.late_pushes.late += u64::from(s.late(t, &branch));
                     }
-                    if let Some(ids) = e.get("identifiers").filter(|_| s.turns[t].answered) {
-                        let v = used(&s.turns[t], &strings(ids), e["address"].as_str().unwrap_or(""));
+                    let ids = e.get("identifiers").filter(|_| s.turns[t].answered);
+                    if let Some(v) = ids.and_then(|ids| used(&s.turns[t], &strings(ids), e["address"].as_str().unwrap_or(""))) {
                         let how = e["how"].as_str().unwrap_or("");
                         let typed = typed_by_person(&s.turns[t]).then_some(&mut row.typed.push_used);
                         for routes in [Some(&mut row.push_used), typed].into_iter().flatten() {
                             routes.entry(how.to_string()).or_default().add(v);
+                        }
+                    }
+                }
+                "grep_match" => {
+                    let id = e["prompt_id"].as_str().unwrap_or("");
+                    let Some(t) = s.prompted(id).filter(|t| t.answered) else { continue };
+                    for address in addresses(&e["memories"]) {
+                        if let Some(v) = used(t, &strings(&e["unsearched"][address]), address) {
+                            row.grep_used.add(v);
                         }
                     }
                 }
@@ -790,8 +811,8 @@ fn picks_of(lines: &[(String, Value)]) -> Picks<'_> {
         .collect()
 }
 
-/// The turn that answered a recall line, and the used signal of each memory its gate injected: None for a memory with
-/// no identifiers on the line and no file. None when no answered turn is found.
+/// The turn that answered a recall line, and the used signal of each memory its gate injected: None for a memory that
+/// `used` cannot judge. None when no answered turn is found.
 fn injections_used<'a>(s: &Session, e: &'a Value) -> Option<(usize, Judged<'a>)> {
     let t = s.turn_of(e).filter(|&t| s.turns[t].answered)?;
     let verdicts = gate_injections(e)
@@ -801,14 +822,14 @@ fn injections_used<'a>(s: &Session, e: &'a Value) -> Option<(usize, Judged<'a>)>
                 Some(map) => Some(strings(&map[address])),
                 None => memory_idents(address),
             };
-            (address, ids.map(|ids| used(&s.turns[t], &ids, address)))
+            (address, ids.and_then(|ids| used(&s.turns[t], &ids, address)))
         })
         .collect();
     Some((t, verdicts))
 }
 
 /// The used signal of a delivered pick: its prompt by `promptId`, its identifiers from its pick line, else its file.
-/// None when the turn is not found or not answered, or the memory has neither.
+/// None when the turn is not found or not answered, or `used` cannot judge the memory.
 fn pick_used(s: &Session, e: &Value, picks: &Picks) -> Option<bool> {
     let id = e["prompt_id"].as_str().unwrap_or("");
     let memory = e["memory"].as_str().unwrap_or("");
@@ -817,20 +838,19 @@ fn pick_used(s: &Session, e: &Value, picks: &Picks) -> Option<bool> {
         Some(list) => strings(list),
         None => memory_idents(memory)?,
     };
-    Some(used(t, &ids, memory))
+    used(t, &ids, memory)
 }
 
 /// The used signal of a hot-cache memory: yes when an answered turn of its context window, after the hot line and before
-/// the next compaction cleared the ledger, uses it. None with no such turn, or with neither identifiers nor a file.
+/// the next compaction cleared the ledger, uses it. None when no such turn can judge it.
 fn hot_used(s: &Session, e: &Value, at: i64, end: Option<i64>) -> Option<bool> {
     let memory = e["memory"].as_str().unwrap_or("");
     let ids = match e.get("identifiers") {
         Some(list) => strings(list),
         None => memory_idents(memory)?,
     };
-    let mut turns = s.turns.iter().filter(|t| t.answered && t.at > at && end.is_none_or(|end| t.at < end)).peekable();
-    turns.peek()?;
-    Some(turns.any(|t| used(t, &ids, memory)))
+    let turns = s.turns.iter().filter(|t| t.answered && t.at > at && end.is_none_or(|end| t.at < end));
+    turns.filter_map(|t| used(t, &ids, memory)).reduce(|a, b| a || b)
 }
 
 /// The addresses the gate injected: injected and a candidate, so not a pushed record.
@@ -1008,10 +1028,20 @@ impl Session {
     }
 }
 
-/// The harness's `used_signal`: the turn's assistant text or tool inputs name the memory's file name, the end of its
-/// address, as a whole word (issue 37), or hold an identifier of the line that the prompt lacks: its text nowhere holds it
-/// with no letter, digit, `_` or `-` right after it.
-fn used(t: &Turn, ids: &[String], address: &str) -> bool {
+/// The harness's `used_signal`. It judges a memory whose line has an identifier that the prompt lacks: the prompt's text
+/// nowhere holds it with no letter, digit, `_` or `-` right after it. Yes when the turn's assistant text or tool inputs
+/// hold such an identifier, or name the memory's file name, the end of its address, as a whole word (issue 37). None for
+/// any other line, also when the turn names the file: a yes that can never be a no would make the share too high.
+fn used(t: &Turn, ids: &[String], address: &str) -> Option<bool> {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    // every start, as `match_indices` skips an occurrence that overlaps the one before
+    let held = |i: &str| {
+        t.ask.char_indices().any(|(at, _)| t.ask[at..].strip_prefix(i).is_some_and(|rest| !word(rest.chars().next())))
+    };
+    let lacked: Vec<&String> = ids.iter().filter(|i| !held(i)).collect();
+    if lacked.is_empty() {
+        return None;
+    }
     let mut texts = vec![];
     let mut inputs = vec![];
     for e in &t.events {
@@ -1023,14 +1053,9 @@ fn used(t: &Turn, ids: &[String], address: &str) -> bool {
     }
     let after = format!("{}\n{}", texts.join("\n"), inputs.join("\n"));
     let stem = address.rsplit('/').next().unwrap_or("");
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     let named = !stem.is_empty()
         && after.match_indices(stem).any(|(i, _)| !word(after[..i].chars().next_back()) && !word(after[i + stem.len()..].chars().next()));
-    // every start, as `match_indices` skips an occurrence that overlaps the one before
-    let held = |i: &str| {
-        t.ask.char_indices().any(|(at, _)| t.ask[at..].strip_prefix(i).is_some_and(|rest| !word(rest.chars().next())))
-    };
-    named || ids.iter().any(|i| after.contains(i.as_str()) && !held(i))
+    Some(named || lacked.iter().any(|i| after.contains(i.as_str())))
 }
 
 /// The fallback for a line from before 0.10.0: the identifiers of the memory's file as it stands now, by the harness's
@@ -1155,7 +1180,7 @@ fn table(from: &str, to: &str, rows: &[u8]) -> crate::Result<String> {
 }
 
 /// The lines after the totals: extraction cost per used memory, the model tokens, the tokens Monot added, the hot cache,
-/// and the split by model.
+/// the grep matches and the split by model.
 fn summary(rows: &[&Value]) -> Vec<String> {
     let sum = |p: &str| rows.iter().filter_map(|r| r.pointer(p).and_then(Value::as_u64)).sum::<u64>();
     let cost: f64 = rows.iter().filter_map(|r| r["extraction_cost"].as_f64()).sum();
@@ -1242,6 +1267,12 @@ fn summary(rows: &[&Value]) -> Vec<String> {
             sum("/hot_used/yes"),
             sum("/hot_used/judged")
         ),
+        format!(
+            "Grep matches: {} memories delivered, used signal {}/{}.",
+            sum("/grep_delivered"),
+            sum("/grep_used/yes"),
+            sum("/grep_used/judged")
+        ),
         match by_model.is_empty() {
             true => "By model: no transcript named a model.".to_string(),
             false => format!("By model, sessions counted once a day: {}.", by_model.join("; ")),
@@ -1250,8 +1281,8 @@ fn summary(rows: &[&Value]) -> Vec<String> {
     lines
 }
 
-/// The memory lists of the uses file: the 10 memories the used signal said yes to most, then each memory delivered 5 or
-/// more times that it never said yes to, most delivered first.
+/// The memory lists of the uses file: the 10 memories the used signal said yes to most, then each memory that it judged 5
+/// or more times and never said yes to, most delivered first.
 fn memories() -> crate::Result<String> {
     let text = read_or_empty(&uses_file())?;
     let mut uses: Vec<Value> = String::from_utf8_lossy(&text).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -1272,9 +1303,9 @@ fn memories() -> crate::Result<String> {
     uses.sort_by_key(|u| std::cmp::Reverse((n(u, "used"), n(u, "delivered"))));
     let mut out = vec![format!("Most used memories, over every day of {}:", uses_file().display())];
     out.extend(uses.iter().filter(|u| n(u, "used") > 0).take(10).map(line));
-    out.push("Delivered 5 or more times and never used:".to_string());
+    out.push("Judged 5 or more times and never used:".to_string());
     uses.sort_by_key(|u| std::cmp::Reverse(n(u, "delivered")));
-    let unused: Vec<&Value> = uses.iter().filter(|u| n(u, "used") == 0 && n(u, "delivered") >= 5).collect();
+    let unused: Vec<&Value> = uses.iter().filter(|u| n(u, "used") == 0 && n(u, "judged") >= 5).collect();
     out.extend(unused.iter().take(20).map(|u| line(u)));
     if unused.len() > 20 {
         out.push(format!("and {} more", unused.len() - 20));
@@ -1305,10 +1336,11 @@ Usage: monot stats [--memories] [FROM [TO]]
 
 Prints the daily stats from FROM to TO, local days as YYYY-MM-DD, both included: the
 7 days up to today when left out. After the totals come the cost per used memory, the
-model tokens of Monot's own claude calls, the added tokens, the cached input share and
-the split by model.
---memories adds the memories used most and those delivered 5 or more times and never
-used, from uses.jsonl.
+model tokens of Monot's own claude calls, the added tokens, the cached input share, the
+hot cache, the grep matches and the split by model.
+--memories adds the memories used most and those judged 5 or more times and never
+used, from uses.jsonl. The used signal judges a delivery when the memory's line has an
+identifier that the prompt lacks.
 ";
 
 /// `monot stats [--memories] [FROM [TO]]`: the `stats` tool's text.

@@ -96,7 +96,7 @@ struct StatsParams {
     from: Option<String>,
     /// The last local day, YYYY-MM-DD; today when left out.
     to: Option<String>,
-    /// True adds the memories used most and those delivered 5 or more times and never used, over every logged day.
+    /// True adds the memories used most and those judged 5 or more times and never used, over every logged day.
     memories: Option<bool>,
 }
 

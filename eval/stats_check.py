@@ -148,13 +148,16 @@ def queued_of(lines):
 def was_used(turn, address, idents):
     """The used signal: Claude's text or tool inputs quote the address or its file name, or repeat an identifier of
     the memory that the prompt lacks. The prompt lacks it unless its text holds it with no letter, digit, _ or - right
-    after it."""
+    after it. None, so not judged, when the prompt lacks no identifier of the memory."""
+    held = lambda i: re.search(re.escape(i) + r"(?![A-Za-z0-9_-])", turn["ask"])
+    lacked = [i for i in idents if not held(i)]
+    if not lacked:
+        return None
     after = "\n".join(turn["said"])
     stem = re.escape(address.rsplit("/", 1)[-1])
     if re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % stem, after):
         return True
-    held = lambda i: re.search(re.escape(i) + r"(?![A-Za-z0-9_-])", turn["ask"])
-    return any(i in after and not held(i) for i in idents)
+    return any(i in after for i in lacked)
 
 
 def logged_idents(listed, address, home):
@@ -185,12 +188,11 @@ def claude_of(row):
                 models={m: dict(sessions=n) for m, n in models.items() if n})
 
 
-def uses(log, transcripts, queued, home, odd, need_file=False, guard=True):
-    """address -> delivered, used, sessions_used over the whole log: the gate's injections and the delivered picks.
-    With `need_file`, a line without identifiers whose memory file is gone is not judged. Without `guard`, a queued
-    prompt's recall line takes the nearest turn."""
+def uses(log, transcripts, queued, home, odd, guard=True):
+    """address -> delivered, judged, used, sessions_used over the whole log: the gate's injections and the delivered
+    picks. Without `guard`, a queued prompt's recall line takes the nearest turn."""
     picks = {(e.get("prompt_id"), e.get("memory")): e for e in log if e.get("event") == "pick"}
-    count = defaultdict(lambda: dict(delivered=0, used=0, sessions=set()))
+    count = defaultdict(lambda: dict(delivered=0, judged=0, used=0, sessions=set()))
     for e in log:
         turns = transcripts.get(e.get("session"), [])
         given = given_of(e)
@@ -215,13 +217,13 @@ def uses(log, transcripts, queued, home, odd, need_file=False, guard=True):
             c["delivered"] += 1
             if not (turn and turn["messages"]):
                 continue
-            idents = logged_idents(listed.get(address), address, home)
-            if idents is None and need_file:
-                continue
-            if was_used(turn, address, idents or []):
+            used = was_used(turn, address, logged_idents(listed.get(address), address, home) or [])
+            c["judged"] += used is not None
+            if used:
                 c["used"] += 1
                 c["sessions"].add(e.get("session"))
-    return {a: dict(delivered=c["delivered"], used=c["used"], sessions_used=len(c["sessions"])) for a, c in count.items()}
+    return {a: dict(delivered=c["delivered"], judged=c["judged"], used=c["used"], sessions_used=len(c["sessions"]))
+            for a, c in count.items()}
 
 
 def differs(mine, theirs, count):
@@ -232,10 +234,7 @@ def differs(mine, theirs, count):
 
 
 CAUSES = (
-    ("the line has no identifiers and the memory file is gone, so the binary does not judge it",
-     dict(need_file=True)),
-    ("the binary gives a queued prompt's recall line the nearest turn, which the harness does not",
-     dict(need_file=True, guard=False)),
+    ("the binary gives a queued prompt's recall line the nearest turn, which the harness does not", dict(guard=False)),
 )
 
 
@@ -265,7 +264,7 @@ def compare(rows, uses_lines, mine_days, mine_uses, variants, sample, seed):
         for field in ("delivered", "sessions_used"):
             table.append((address, field, uses_lines[address][field], mine_uses.get(address, {}).get(field, 0), True))
     for address in sorted(set(uses_lines) | set(mine_uses)):
-        a, b = ({k: u.get(address, {}).get(k, 0) for k in ("delivered", "used", "sessions_used")}
+        a, b = ({k: u.get(address, {}).get(k, 0) for k in ("delivered", "judged", "used", "sessions_used")}
                 for u in (uses_lines, mine_uses))
         for field in a:
             if a[field] != b[field]:
@@ -290,7 +289,7 @@ def run(home, projects, days=3, sample=10, seed=0):
         odd["sessions with a transcript in two project folders"] += len(paths[sid]) > 1
         lines = jsonl(paths[sid][-1])
         transcripts[sid], queued[sid] = turns_of(lines, until, odd), queued_of(lines)
-    uses_lines = {u["address"]: {k: u[k] for k in ("delivered", "used", "sessions_used")}
+    uses_lines = {u["address"]: {k: u[k] for k in ("delivered", "judged", "used", "sessions_used")}
                   for u in jsonl(os.path.join(home, "uses.jsonl"))}
     mine_days = shares(log, transcripts, complete)
     mine = uses(log, transcripts, queued, home, odd)

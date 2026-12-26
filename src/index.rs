@@ -85,7 +85,7 @@ pub struct Candidate {
     pub mtime: i64,
     /// The newest flag on the address: its time in milliseconds and its note.
     pub flag: Option<(i64, String)>,
-    /// The uses file counts 5 or more deliveries and no used-signal yes: demotion drops it.
+    /// The uses file counts 5 or more judged deliveries and no used-signal yes: demotion drops it.
     pub never_used: bool,
     /// The GitHub status that the recall line ends with, or empty.
     pub github: String,
@@ -680,6 +680,12 @@ fn create_tables(db: &Connection) -> rusqlite::Result<(bool, bool)> {
          CREATE VIRTUAL TABLE IF NOT EXISTS ft USING fts5(name, description, body, idents,
              tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");",
     )?;
+    // Not a schema change: an older version that runs beside this one writes its own columns and leaves this one NULL.
+    let judged: bool =
+        db.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('uses') WHERE name = 'judged')", [], |r| r.get(0))?;
+    if !judged {
+        db.execute_batch("ALTER TABLE uses ADD COLUMN judged INTEGER")?;
+    }
     db.pragma_update(None, "user_version", SCHEMA)?;
     Ok((!flags_known, !uses_known))
 }
@@ -705,8 +711,10 @@ fn put_uses(db: &Connection, text: &str) -> rusqlite::Result<()> {
     for v in text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
         let Some(address) = v["address"].as_str() else { continue };
         db.execute(
-            "INSERT OR REPLACE INTO uses (address, delivered, used, sessions_used, last_used) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![address, v["delivered"].as_i64(), v["used"].as_i64(), v["sessions_used"].as_i64(), v["last_used"].as_str()],
+            "INSERT OR REPLACE INTO uses (address, delivered, judged, used, sessions_used, last_used)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![address, v["delivered"].as_i64(), v["judged"].as_i64(), v["used"].as_i64(), v["sessions_used"].as_i64(),
+                    v["last_used"].as_str()],
         )?;
     }
     Ok(())
@@ -746,7 +754,7 @@ fn candidate(r: &rusqlite::Row) -> rusqlite::Result<Candidate> {
 }
 
 /// The `never_used` column of the queries that join the uses table as `u`.
-const NEVER_USED: &str = "COALESCE(u.delivered >= 5 AND u.used = 0, 0)";
+const NEVER_USED: &str = "COALESCE(u.judged >= 5 AND u.used = 0, 0)";
 
 /// The seconds since 1970 of a `<session id> <time>` column, NULL when it holds no time, and of the file.
 const SOURCE_AT: &str = "unixepoch(substr(source, instr(source, ' ') + 1))";
@@ -1642,7 +1650,7 @@ mod tests {
             fs::write(tmp.join(format!("global/{stem}.md")), "---\nname: n\ndescription: d\nmetadata:\n  type: decision\n---\n\nThe queue drains.\n").unwrap();
         }
         let line = |address: &str, delivered: u64, used: u64, sessions: u64, last: Option<&str>| {
-            serde_json::json!({"address": address, "delivered": delivered, "used": used, "sessions_used": sessions, "last_used": last}).to_string()
+            serde_json::json!({"address": address, "delivered": delivered, "judged": delivered, "used": used, "sessions_used": sessions, "last_used": last}).to_string()
         };
         let lines = [
             line("global/a", 9, 3, 3, Some("2026-11-10")),
@@ -1662,6 +1670,29 @@ mod tests {
         assert_eq!(never, ["global/e"], "4 deliveries are too few");
         ix.set_uses("").unwrap();
         assert!(hot(&ix).is_empty() && ix.all(&scopes).unwrap().iter().all(|c| !c.never_used), "the stats job replaces the table");
+
+        // The table as 0.36.1 made it, with a flag: the column comes, and an unknown judged count demotes nothing.
+        drop(ix);
+        let db = Connection::open(tmp.join("index.db")).unwrap();
+        db.execute_batch(
+            "DROP TABLE uses;
+             CREATE TABLE uses (address TEXT PRIMARY KEY, delivered INTEGER, used INTEGER, sessions_used INTEGER, last_used TEXT);
+             INSERT INTO flags VALUES ('global/a', 1, 'wrong');",
+        )
+        .unwrap();
+        // 0.36.1 writes its five columns, also after this version added one.
+        let older = "INSERT OR REPLACE INTO uses (address, delivered, used, sessions_used, last_used) VALUES ('global/e', 9, 0, 0, NULL)";
+        db.execute_batch(older).unwrap();
+        let mut ix = Index::open(&tmp).unwrap();
+        let demoted = |ix: &Index| ix.all(&scopes).unwrap().iter().any(|c| c.never_used);
+        assert!(!demoted(&ix));
+        assert_eq!(ix.flag_of("global/a").unwrap(), Some((1, "wrong".into())));
+        db.execute_batch(older).unwrap();
+        assert!(!demoted(&ix));
+        ix.set_uses(r#"{"address":"global/e","delivered":9,"used":0,"sessions_used":0,"last_used":null}"#).unwrap();
+        assert!(!demoted(&ix), "a uses file that 0.36.1 wrote");
+        ix.set_uses(&line("global/e", 9, 0, 0, None)).unwrap();
+        assert!(demoted(&ix));
         fs::remove_dir_all(tmp).unwrap();
     }
 }

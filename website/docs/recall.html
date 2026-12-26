@@ -79,7 +79,7 @@ grep -l "report.export" ~/.claude/projects/*/*.jsonl
 <span class="c"># with the result, it sees</span>
 Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: mcp__plugin_monot_monot__recall with `query` set to the address.
 - decision 2026-09-28 github.com/acme/exporter/report-export-admins: Only admins get the report.export permission.</code></pre></div>
-<details class="more"><summary>Details</summary><p>A memory must pass the gate and hold at least half of the searched words as searched, upper or lower case. Monot sees <code>grep</code>, <code>rg</code> and Claude Code's <code>Grep</code> tool, not a search inside a Python or <code>jq</code> script. A search of the session's own transcript, or one inside a subagent, brings nothing.</p></details>
+<details class="more"><summary>Details</summary><p>A memory must pass the gate and hold at least half of the searched words as searched, upper or lower case. Monot sees <code>grep</code>, <code>rg</code> and Claude Code's <code>Grep</code> tool, not a search inside a Python or <code>jq</code> script. A search of the session's own transcript, or one inside a subagent, brings nothing. <code>monot stats</code> counts grep matches on their own line. A path or ticket ID that the search held does not count as a use.</p></details>
 <h2 id="the-hot-cache">The hot cache</h2>
 <p>Experimental and off by default. When on, Monot adds up to 3 memories that the assistant used in 3 or more sessions, before your first prompt.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>
@@ -99,7 +99,7 @@ when: file:web/**
 Monot: the user's rule for this repo, for work on `web/**`: Web code never imports the payments code. Follow it now and for the rest of this session, also in what you changed before you saw this. (github.com/acme/exporter/web-payments)</code></pre></div>
 <p>In Codex, a file read is seen only as a shell command. A rule that names no file or command and does not fit the list is found only by search.</p>
 <h2 id="demotion">Demotion</h2>
-<p>Off by default. When on, the gate drops a memory that Monot gave 5 or more times and the assistant never used. The identifier rule still lets it through.</p>
+<p>Off by default. When on, the gate drops a memory that Monot judged 5 or more times and the assistant never used. Monot judges a delivery only when the memory holds an identifier, such as a path or a ticket ID, that the prompt lacks. The identifier rule still lets the memory through.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>toml</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># in ~/.monot/extract.toml</span>
 <span class="k">demote</span> = true</code></pre></div>
 <details class="more"><summary>Details</summary><p>The counts come from <code>~/.monot/uses.jsonl</code>, which Monot copies into the index at most once a day.</p></details>

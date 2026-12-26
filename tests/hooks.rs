@@ -1364,7 +1364,7 @@ handoff handoffs/feat--x a pushed handoff record
 injected by-ticket shares a ticket, PR number or path with the prompt
 injected global/short-docs score 1.51
 left out echoed the prompt already names its path
-left out demoted delivered 5 or more times and never used
+left out demoted judged 5 or more times and never used
 left out crowded no room, a prompt gets at most 3 memories in 1040 characters
 left out close score 1.49, below the threshold of 1.5
 dropped mine this session wrote it
@@ -2185,6 +2185,7 @@ fn the_stats_tool_prints_the_ranges_rows_and_their_totals() {
          90000 in, 11000 out.\n\
          Added tokens, estimated as characters / 4: injections 100, picks 50, pushes 300. Cached input share: 900/1000 tokens (90%).\n\
          Hot cache: 3 memories delivered, 120 added tokens, used signal 1/2.\n\
+         Grep matches: 0 memories delivered, used signal 0/0.\n\
          By model, sessions counted once a day: claude-x: sessions 3, injections 3, used_signal 2/3; claude-y: sessions 1, \
          injections 3, used_signal 0/2.",
         rows.display()
@@ -2247,7 +2248,7 @@ fn the_stats_tool_counts_the_open_days_without_the_lock_or_a_write() {
     assert!(waited < Duration::from_secs(2), "{waited:?}");
     let lines: Vec<&str> = text.lines().collect();
     assert!(!err, "{text}");
-    assert_eq!(lines.len(), 10, "6 days back is in the range, 7 days back is not, then 5 summary lines: {text}");
+    assert_eq!(lines.len(), 11, "6 days back is in the range, 7 days back is not, then 6 summary lines: {text}");
     assert_eq!((prompts(lines[3]), prompts(lines[4])), ("2", "3"), "{text}");
     assert_eq!(fs::read(&rows).unwrap(), before);
     m.close();
@@ -5533,7 +5534,7 @@ fn user_commands_print_their_result_even_when_monot_is_off() {
 fn uses(w: &World, lines: &[(&str, u64, u64, u64, Option<&str>)]) {
     let text: String = lines
         .iter()
-        .map(|(a, d, u, s, l)| json!({"address": a, "delivered": d, "used": u, "sessions_used": s, "last_used": l}).to_string() + "\n")
+        .map(|(a, d, u, s, l)| json!({"address": a, "delivered": d, "judged": d, "used": u, "sessions_used": s, "last_used": l}).to_string() + "\n")
         .collect();
     fs::create_dir_all(w.home.join(".monot/stats")).unwrap();
     fs::write(w.home.join(".monot/uses.jsonl"), text).unwrap();
@@ -5674,7 +5675,72 @@ fn demotion_drops_a_never_used_memory_unless_the_identifier_rule_passes_it() {
     assert_eq!((&b["dropped"]["demoted"], &b["via"][app("ledger-cents")]), (&json!(1), &json!("identifier")), "{b}");
     assert_eq!(b["dropped_addresses"]["demoted"], json!([app("ledger-rounding")]), "{b}");
     let (out, _) = why(&w, &["1"]);
-    assert!(squeezed(&out).contains("left out ledger-rounding delivered 5 or more times and never used\n"), "{out}");
+    assert!(squeezed(&out).contains("left out ledger-rounding judged 5 or more times and never used\n"), "{out}");
+}
+
+/// Five deliveries of a memory whose line has no identifier cannot be judged, so demotion does not count them. Five
+/// judged deliveries with no use do count.
+#[test]
+fn demotion_counts_only_the_deliveries_that_the_used_signal_judged() {
+    let w = World::new("demote-judged");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    w.fillers(&repo);
+    let src = "source: E 2026-01-02T03:04:05Z\n";
+    w.memory(&repo, "ledger-rounding", "decision", src, "Ledger totals round half-even", "Ledger totals round half-even since the drift.");
+    w.memory(&repo, "ledger-cents", "decision", src, "The ledger cents column stays an integer", "The ledger cents column stays an integer.");
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 60_000;
+    let mut log = vec![];
+    for (stem, ids) in [("ledger-rounding", json!([])), ("ledger-cents", json!(["ABC-77"]))] {
+        log.push(json!({"event": "pick", "session": "E", "prompt_id": "p1", "memory": app(stem), "identifiers": ids, "at": at}));
+        let deliver = json!({"event": "deliver", "session": "E", "prompt_id": "p1", "memory": app(stem), "at": at});
+        log.extend(std::iter::repeat_n(deliver, 5));
+    }
+    put(&w.home.join(".monot/log/monot.jsonl"), &log.iter().map(|l| format!("{l}\n")).collect::<String>());
+    let turn = [
+        json!({"type": "user", "timestamp": "2026-01-10T08:00:00Z", "promptId": "p1", "message": {"content": "go"}}),
+        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content": [{"type": "text", "text": "Done."}]}}),
+    ];
+    put(&w.home.join(".claude/projects/-w/E.jsonl"), &turn.map(|l| format!("{l}\n")).concat());
+    w.run(&["stats", "--job"], "");
+
+    fs::write(w.home.join(".monot/extract.toml"), "demote = true\n").unwrap();
+    let ctx = w.pushed("A", "do the ledger totals round half-even and does the cents column stay an integer").expect("an injection");
+    assert!(ctx.contains("ledger-rounding") && !ctx.contains("ledger-cents"), "{ctx}");
+}
+
+/// The assistant's own search holds the path, so the path in its tool input is no use of the memory that names it.
+#[test]
+fn an_identifier_that_a_grep_searched_for_is_no_use_of_its_match() {
+    let w = walrus_world("grep-used");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let source = "source: E 2026-01-02T03:04:05Z\n";
+    let app = |stem: &str| format!("github.com/someone/app/{stem}");
+    put(&w.folder.join("src/export.rs"), "");
+    // three identifiers beside the path, or the match of a path search is an echo and is left out
+    w.memory(&repo, "export-both", "pointer", source, "The export", "src/export.rs drops empty rows, see ABC-12, ABC-13 and ABC-14.");
+    w.memory(&repo, "export-ticket", "pointer", source, "The export ticket", "ABC-99 is about the empty rows.");
+    let command = format!("rg 'src/export\\.rs' {PAST}");
+    let out = ran(&w, "S", &command);
+    assert!(out.contains("/export-both:"), "{out}");
+    let out = ran(&w, "S", &format!("rg ABC-99 {PAST}"));
+    assert!(out.contains("/export-ticket:"), "{out}");
+    let lines = log_of(&w, "grep_match");
+    assert_eq!(lines[0]["unsearched"], json!({app("export-both"): ["ABC-12", "ABC-13", "ABC-14"]}), "{}", lines[0]);
+    assert_eq!(lines[1]["unsearched"], json!({app("export-ticket"): []}), "{}", lines[1]);
+
+    let turn = [
+        json!({"type": "user", "timestamp": "2026-01-10T08:00:00Z", "promptId": "p1", "message": {"content": "why are rows gone"}}),
+        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content":
+            [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}},
+             {"type": "text", "text": "No past session says why src/export.rs does that, also not for ABC-99."}]}}),
+    ];
+    put(&w.home.join(".claude/projects/-w/S.jsonl"), &turn.map(|l| format!("{l}\n")).concat());
+    w.run(&["stats", "--job"], "");
+    let rows = fs::read_to_string(w.home.join(".monot/stats/daily.jsonl")).unwrap();
+    let row: Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();
+    assert_eq!((&row["grep_delivered"], &row["grep_used"]), (&json!(2), &json!({"yes": 0, "judged": 1})), "{row}");
 }
 
 fn habit_list(w: &World, sid: &str, source: &str) -> Option<String> {

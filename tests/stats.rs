@@ -9,14 +9,14 @@ use std::process::{Command, Stdio};
 /// UTC+05:30 all year, so a line at 20:00 UTC counts on the next local day.
 const TZ: &str = "Asia/Kolkata";
 
-const FIELDS: [&str; 44] = [
+const FIELDS: [&str; 46] = [
     "day", "written_at", "versions", "sessions", "prompts", "searched", "prompt_skips", "injections",
     "identifier_rule", "echoes", "used_signal", "hook_ms", "index_size", "pick_jobs", "picks", "pick_skips",
     "picks_delivered", "pick_drops", "picks_used", "pick_cost", "pick_ms", "pushes", "right_pushes", "late_pushes",
     "push_used",
     "extraction_runs", "facts", "suggestions", "strikes", "failed_sessions", "stops", "extraction_cost",
     "extraction_ms", "redactions", "own_tool_calls", "update_check", "errors", "added_tokens", "cached_input", "models",
-    "hot_delivered", "hot_used", "model_tokens", "typed",
+    "hot_delivered", "hot_used", "grep_delivered", "grep_used", "model_tokens", "typed",
 ];
 
 /// A made-up user home: `HOME` is `root`, the Monot home is `root/.monot`.
@@ -276,6 +276,7 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "own_tool_calls": {"recall": 2, "forget": 1}, "update_check": {"binary_updated": 1, "plugin_updated": 1},
                "errors": 1, "added_tokens": {"injections": 0, "picks": 0, "pushes": 0, "hot": 0},
                "cached_input": {"read": 0, "total": 0}, "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0},
+               "grep_delivered": 0, "grep_used": {"yes": 0, "judged": 0},
                "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}},
                "typed": no_typed()})
     );
@@ -292,6 +293,7 @@ fn each_local_day_with_log_lines_gets_one_row_of_counts() {
                "extraction_ms": 0, "redactions": 0, "own_tool_calls": {}, "update_check": {}, "errors": 0,
                "added_tokens": {"injections": 0, "picks": 0, "pushes": 0, "hot": 0}, "cached_input": {"read": 0, "total": 0},
                "models": {}, "hot_delivered": 0, "hot_used": {"yes": 0, "judged": 0},
+               "grep_delivered": 0, "grep_used": {"yes": 0, "judged": 0},
                "model_tokens": {"picks": {"runs": 0, "input": 0, "output": 0}, "extraction": {"runs": 0, "input": 0, "output": 0}},
                "typed": no_typed()}),
         "a day before any update line has no version"
@@ -432,14 +434,17 @@ fn the_uses_file_counts_each_memorys_deliveries_and_used_signal_over_the_whole_l
         user("2026-01-11T05:19:59Z", "next", json!({"promptId": "q1"})),
         said("2026-01-11T05:20:05Z", "KEY-42 is not the pick's"),
     ]);
+    // A final day that 0.36.1 counted: it has no judged count.
+    h.put(".monot/stats/uses-days.jsonl", "{\"day\":\"2026-01-01\",\"uses\":{\"app/old\":{\"delivered\":9,\"used\":0,\"sessions\":[]}}}\n");
     let final_row = format!(r#"{{"day":"2026-01-10","written_at":{},"versions":[]}}"#, ms("2026-01-20T00:00:00Z"));
     h.put(".monot/stats/daily.jsonl", format!("{final_row}\n"));
     h.job();
-    let want = "{\"address\":\"app/m1\",\"delivered\":3,\"used\":3,\"sessions_used\":2,\"last_used\":\"2026-01-11\"}\n\
-                {\"address\":\"app/m2\",\"delivered\":1,\"used\":0,\"sessions_used\":0,\"last_used\":null}\n";
+    let want = "{\"address\":\"app/m1\",\"delivered\":3,\"judged\":3,\"used\":3,\"sessions_used\":2,\"last_used\":\"2026-01-11\"}\n\
+                {\"address\":\"app/m2\",\"delivered\":1,\"judged\":1,\"used\":0,\"sessions_used\":0,\"last_used\":null}\n\
+                {\"address\":\"app/old\",\"delivered\":9,\"judged\":0,\"used\":0,\"sessions_used\":0,\"last_used\":null}\n";
     assert_eq!(uses_text(&h), want);
     assert!(h.text().starts_with(&final_row), "the final day's row stays: {}", h.text());
-    assert_eq!(fs::read_to_string(h.path(".monot/stats/uses-days.jsonl")).unwrap().lines().count(), 2, "both days are final");
+    assert_eq!(fs::read_to_string(h.path(".monot/stats/uses-days.jsonl")).unwrap().lines().count(), 3, "both days are final");
     fs::remove_file(h.path(".claude/projects/-w-app/S1.jsonl")).unwrap();
     h.again();
     h.job();
@@ -462,19 +467,22 @@ fn the_uses_file_counts_an_open_days_later_lines() {
     assert!(!h.path(".monot/stats/uses-days.jsonl").exists());
 }
 
-/// With `memories`, the `stats` tool and `monot stats --memories` add the most used memories and those delivered 5 or
-/// more times and never used.
+/// With `memories`, the `stats` tool and `monot stats --memories` add the most used memories and those never used in 5
+/// or more judged deliveries.
 #[test]
 fn the_stats_tool_and_command_show_the_memory_lists_of_the_uses_file() {
     let h = Home::new("memories");
     let line = |a: &str, delivered: u64, used: u64, sessions: u64, last: Value| {
-        json!({"address": a, "delivered": delivered, "used": used, "sessions_used": sessions, "last_used": last})
+        json!({"address": a, "delivered": delivered, "judged": delivered, "used": used, "sessions_used": sessions, "last_used": last})
     };
     h.append(".monot/uses.jsonl", &[
         line("app/b", 7, 0, 0, Value::Null),
         line("app/c", 4, 0, 0, Value::Null),
         line("app/d", 1, 1, 1, json!("2026-01-08")),
         line("app/a", 6, 5, 2, json!("2026-01-09")),
+        // 4 judged deliveries of 8, and a line of 0.36.1 without the count: neither is listed as never used.
+        json!({"address": "app/e", "delivered": 8, "judged": 4, "used": 0, "sessions_used": 0, "last_used": null}),
+        json!({"address": "app/f", "delivered": 8, "used": 0, "sessions_used": 0, "last_used": null}),
     ]);
     let args = json!({"from": "2026-01-10", "to": "2026-01-10", "memories": true});
     let text = h.stats_text(args);
@@ -482,7 +490,7 @@ fn the_stats_tool_and_command_show_the_memory_lists_of_the_uses_file() {
         "Most used memories, over every day of {}:\n\
          app/a used 5 of 6 delivered, in 2 sessions, last used 2026-01-09\n\
          app/d used 1 of 1 delivered, in 1 sessions, last used 2026-01-08\n\
-         Delivered 5 or more times and never used:\n\
+         Judged 5 or more times and never used:\n\
          app/b used 0 of 7 delivered, in 0 sessions, last used never",
         h.path(".monot/uses.jsonl").display()
     );
@@ -583,8 +591,8 @@ fn an_identifier_inside_a_longer_one_of_the_prompt_is_one_it_lacks() {
         h.transcript(&sid, &[user("2026-01-10T05:00:01Z", prompt, json!({})), said("2026-01-10T05:00:09Z", id)]);
     }
     h.job();
-    // yes: the first three, where a letter, `_` or `-` follows
-    assert_eq!(h.row("2026-01-10")["used_signal"], json!({"yes": 3, "judged": 6}));
+    // judged and used: the first three, where a letter, `_` or `-` follows; the prompt holds the other three
+    assert_eq!(h.row("2026-01-10")["used_signal"], json!({"yes": 3, "judged": 3}));
 }
 
 #[test]
@@ -620,12 +628,12 @@ fn a_queued_prompts_recall_line_gets_no_turn() {
     assert_eq!(h.row("2026-01-10")["used_signal"], json!({"yes": 3, "judged": 3}));
 }
 
-/// Issue 37: a turn that names the memory's address or its file name uses it, even when its line has no identifier. A
+/// Issue 37: a turn that names the memory's address or its file name uses it, even when it repeats no identifier. A
 /// turn that names another memory's address does not.
 #[test]
 fn an_injection_is_used_when_its_turn_names_its_address_or_file_name() {
     let h = Home::new("used-address");
-    let none = json!({"identifiers": {"app/export-rules": []}});
+    let none = json!({"identifiers": {"app/export-rules": ["KEY-42"]}});
     let ask = "how do exports work";
     h.log(&[
         recall("2026-01-10T05:00:00Z", "S1", 30, injected(ask, "app/export-rules", none.clone())),
@@ -804,6 +812,65 @@ fn a_push_is_used_by_route_and_a_compact_push_is_never_late() {
     let row = h.row("2026-01-10");
     assert_eq!(row["push_used"], json!({"compact": {"yes": 1, "judged": 1}, "settle": {"yes": 1, "judged": 2}}));
     assert_eq!(row["late_pushes"], json!({"late": 0, "judged": 4}));
+}
+
+/// The log lines and the transcript of one session whose prompt is `fix src/held.rs`: the memory `app/m`, with these
+/// identifiers on its line, comes by each of the five routes, and `answer` is what the turn says.
+fn every_route(h: &Home, sid: &str, ids: Value, answer: &str) {
+    let (start, id) = ("2026-01-10T05:00:00Z", format!("p-{sid}"));
+    let line = injected("fix src/held.rs", "app/m", json!({"identifiers": {"app/m": ids}}));
+    let event = |event: &str, extra: Value| at(start, with(json!({"event": event, "session": sid, "prompt_id": id}), extra));
+    h.log(&[
+        recall(start, sid, 30, line),
+        event("pick", json!({"memory": "app/m", "identifiers": ids})),
+        event("deliver", json!({"memory": "app/m"})),
+        event("hot", json!({"memory": "app/m", "identifiers": ids})),
+        event("pushed", json!({"address": "app/handoffs/m", "how": "settle", "branch": "a", "aliases": [], "identifiers": ids})),
+        event("grep_match", json!({"memories": ["app/m"], "unsearched": {"app/m": ids}})),
+    ]);
+    h.transcript(sid, &[
+        user("2026-01-10T05:00:01Z", "fix src/held.rs", json!({"promptId": id})),
+        said("2026-01-10T05:00:05Z", answer),
+    ]);
+}
+
+#[test]
+fn every_route_judges_a_memory_only_when_its_line_has_an_identifier_the_prompt_lacks() {
+    let h = Home::new("judged");
+    let both = || json!(["src/held.rs", "KEY-42"]);
+    // not judged: no identifier, or the prompt holds every one, and the answer names the file
+    every_route(&h, "none", json!([]), "see app/m");
+    every_route(&h, "held", json!(["src/held.rs"]), "see app/m for src/held.rs");
+    // judged: the file name or the lacked identifier is a use, the held identifier is not
+    every_route(&h, "file", both(), "see app/m");
+    every_route(&h, "used", both(), "KEY-42 it is");
+    every_route(&h, "unused", both(), "src/held.rs is done");
+    // the hot cache looks at each turn of the window: the first cannot judge, a later one can
+    for (sid, later) in [("later-used", "KEY-42 it is"), ("later-unused", "done")] {
+        h.log(&[at("2026-01-10T05:00:00Z", json!({"event": "hot", "session": sid, "memory": "app/m", "identifiers": ["src/held.rs", "KEY-9"]}))]);
+        h.transcript(sid, &[
+            user("2026-01-10T05:00:01Z", "fix src/held.rs for KEY-9", json!({})),
+            said("2026-01-10T05:00:05Z", "see app/m"),
+            user("2026-01-10T05:10:01Z", "go on", json!({})),
+            said("2026-01-10T05:10:05Z", &later.replace("KEY-42", "KEY-9")),
+        ]);
+    }
+    // a grep line of 0.36.1 names every identifier, the searched ones too, so it is not judged
+    h.log(&[at("2026-01-10T05:00:00Z", json!({"event": "grep_match", "session": "used", "prompt_id": "p-used",
+                                              "memories": ["app/old"], "identifiers": {"app/old": ["KEY-42"]}}))]);
+    h.job();
+
+    let row = h.row("2026-01-10");
+    let share = |yes: u64, judged: u64| json!({"yes": yes, "judged": judged});
+    assert_eq!((&row["injections"], &row["used_signal"]), (&json!(5), &share(2, 3)), "{row}");
+    assert_eq!((&row["picks_delivered"], &row["picks_used"]), (&json!(5), &share(2, 3)), "{row}");
+    assert_eq!((&row["hot_delivered"], &row["hot_used"]), (&json!(7), &share(3, 5)), "{row}");
+    assert_eq!(row["push_used"], json!({"settle": share(2, 3)}), "{row}");
+    assert_eq!((&row["grep_delivered"], &row["grep_used"]), (&json!(6), &share(2, 3)), "{row}");
+    assert!(uses_text(&h).contains(r#""address":"app/m","delivered":10,"judged":6,"used":4,"#), "{}", uses_text(&h));
+    assert!(!uses_text(&h).contains("app/old"), "a grep match is not in the uses file");
+    let text = h.stats_text(json!({"from": "2026-01-10", "to": "2026-01-10"}));
+    assert!(text.contains("\nGrep matches: 6 memories delivered, used signal 2/3.\n"), "{text}");
 }
 
 /// Spec tests 1 and 4, against the harness's `daily` on the same made-up home: some of the home's lines lack the 0.10.0
@@ -1018,7 +1085,7 @@ fn a_transcript_read_that_fails_leaves_every_count_for_the_next_run() {
         h.again();
         h.job();
         assert_eq!(h.row(day)["used_signal"], json!({"yes": 1, "judged": 1}), "{name}");
-        assert!(uses_text(&h).contains(r#""delivered":1,"used":1,"#), "{name}");
+        assert!(uses_text(&h).contains(r#""delivered":1,"judged":1,"used":1,"#), "{name}");
         assert!(h.path(".monot/stats/uses-days.jsonl").exists(), "{name}");
     }
 }
@@ -1051,7 +1118,7 @@ fn a_transcript_without_read_permission_is_left_out() {
     fs::set_permissions(h.path(".claude/projects/-w-app/A.jsonl"), fs::Permissions::from_mode(0o000)).unwrap();
     h.job();
     assert_eq!(h.rows()[0]["used_signal"], json!({"yes": 1, "judged": 1}));
-    assert!(uses_text(&h).contains(r#""delivered":2,"used":1,"#), "{}", uses_text(&h));
+    assert!(uses_text(&h).contains(r#""delivered":2,"judged":1,"used":1,"#), "{}", uses_text(&h));
 }
 
 /// Spec test 9, the job's half: a second job within 24 hours of `attempted_at` changes nothing.
