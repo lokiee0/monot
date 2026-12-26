@@ -84,6 +84,15 @@ class Score(unittest.TestCase):
     def test_explicit_zero_usage(self):
         self.assertEqual(answers.monot_tokens([dict(event="pick", tokens_in=0, tokens_out=0)]), 0)
         self.assertEqual(answers.monot_tokens([dict(event="pick", skip="cap", tokens_in=0, tokens_out=0)]), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(PATH="/usr/bin:/bin")
+            count = answers.meter("true", Path(tmp), env)
+            self.assertEqual(answers.read_usage(count), [])
+
+    def test_failed_hook_is_not_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(subprocess.CalledProcessError):
+                answers.public.hook("/usr/bin/false", dict(HOME=tmp), tmp, "s", "recall", check=True)
 
     def test_hook_delivery_needs_confirmation(self):
         context = "Old memory\n" + answers.ADDRESS
@@ -355,11 +364,12 @@ if os.path.exists(%r):
 
     def test_hook_errors_stop_the_comparison(self):
         error = dict(event="error", error="delivery failed")
+        wait = answers.wait_extraction
         with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]), \
-                patch.object(answers, "wait_extraction", return_value=[error]):
+                patch.object(answers, "wait_extraction", side_effect=lambda *args: wait(*args) + [error]):
             report = answers.compare(10000, self.root / "auth.json")
         self.assertEqual(report["stopped"], "delivery failed")
-        self.assertEqual(report["rows"][1]["monot_tokens"], 20)
+        self.assertEqual(report["rows"][1]["monot_tokens"], 40)
         self.assertEqual(report["rows"][2]["total_tokens"], "unmeasured")
 
     def test_claude_delivery_failure_preserves_the_pick(self):
@@ -380,13 +390,19 @@ if os.path.exists(%r):
         self.assertTrue(missing.exists())
 
     def test_extraction_failure_preserves_the_answer(self):
+        wait = answers.wait_extraction
+
+        def fail_after_worker(*args):
+            wait(*args)
+            raise RuntimeError("extraction failed")
+
         with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]), \
-                patch.object(answers, "wait_extraction", side_effect=RuntimeError("extraction failed")):
+                patch.object(answers, "wait_extraction", side_effect=fail_after_worker):
             report = answers.compare(10000, self.root / "auth.json")
         row = report["rows"][1]
         self.assertEqual((row["answer"], row["correct"], row["client_tokens"]), ("TZ=UTC", True, 20))
         self.assertEqual(row["total_tokens"], "unknown")
-        self.assertEqual(report["measured_tokens"], 60)
+        self.assertEqual(report["measured_tokens"], 80)
         self.assertEqual(report["rows"][2]["total_tokens"], "unmeasured")
 
     def test_both_clients_with_the_binary_and_fake_models(self):

@@ -178,10 +178,10 @@ def lines_in(path):
         return 0
 
 
-def hook(binary, env, folder, sid, *args, **payload):
+def hook(binary, env, folder, sid, *args, check=False, **payload):
     """One hook of plugin/hooks/hooks.json through the binary, as the coding agent of `env` calls it for session `sid`
     in `folder`. Returns the text that the hook adds to the model's context."""
-    out = harness.run_hook(binary, env, folder, args, dict(payload, session_id=sid))
+    out = harness.run_hook(binary, env, folder, args, dict(payload, session_id=sid), check=check)
     return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out.strip() else ""
 
 

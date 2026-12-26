@@ -26,7 +26,7 @@ CLIENTS = {"claude": dict(model="claude-sonnet-5-5", effort="low", tools=["Read"
 UNKNOWN, UNMEASURED = "unknown", "unmeasured"
 ADDRESS = "github.com/replay/garden/export"
 ROUTES = ("injection", "pick", "search", "exact_warned", "exact_unmarked")
-RUN_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired)
+RUN_ERRORS = (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError)
 
 
 def binary_info():
@@ -56,7 +56,7 @@ def mcp(env, folder, calls):
         results = []
         for i, (name, arguments) in enumerate(calls, 1):
             result = send("tools/call", dict(name=name, arguments=arguments), i)
-            if result.get("isError"):
+            if result.get("isError") or not result.get("content"):
                 raise RuntimeError("MCP " + name + " failed")
             results.append(result["content"][0]["text"])
         p.stdin.close()
@@ -246,6 +246,7 @@ def meter(client, home, env):
     shim = home / "bin" / client
     shim.parent.mkdir()
     mark = home / "usage.jsonl"
+    mark.touch()
     shim.write_text("#!" + sys.executable + "\n" + """
 import json, subprocess, sys
 reply = subprocess.run([%r, *sys.argv[1:]], stdout=subprocess.PIPE, timeout=295)
@@ -439,16 +440,21 @@ def live(client, case, on, root, login):
         usage_file = meter(client, home, hook_env)
 
         def hook(*args, **kw):
-            return public.hook(harness.BINARY, hook_env, str(folder), sid, *args, transcript_path=str(path), **kw)
+            return public.hook(harness.BINARY, hook_env, str(folder), sid, *args, check=True,
+                               transcript_path=str(path), **kw)
 
         hook("handoff", hook_event_name="SessionStart", source="startup")
         injection = hook("recall", hook_event_name="UserPromptSubmit", prompt_id="p1", prompt=case["prompt"])
         log_path = home / ".monot/log/monot.jsonl"
+        if not any(e.get("event") == "recall" and e.get("session") == sid for e in harness.read(log_path)):
+            raise RuntimeError("recall did not log a result")
         job = harness.wait_pick(log_path, sid, "p1")
         if job.get("error") or job.get("skip") == "account":
             raise RuntimeError("pick did not finish")
         # The clbench convention delivers the pick with a stand-in first Read, before the answer call.
         pick = hook("deliver", hook_event_name="PostToolUse", tool_name="Read", prompt_id="p1")
+        if job.get("memory") and not job.get("skip") and not pick:
+            raise RuntimeError("deliver did not return the pick")
     prompt = case["prompt"]
     context_file = root / "context.json"
     if on:
