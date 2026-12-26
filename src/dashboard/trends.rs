@@ -258,7 +258,7 @@ impl Dash {
             let sum = |k: &str| {
                 let one = |used: &Value| used[k].as_u64().unwrap_or(0);
                 let pushed = row["push_used"].as_object().into_iter().flat_map(|routes| routes.values());
-                ["used_signal", "picks_used", "hot_used"].map(|field| one(&row[field])).iter().sum::<u64>()
+                ["used_signal", "picks_used", "hot_used", "grep_used"].map(|field| one(&row[field])).iter().sum::<u64>()
                     + pushed.map(one).sum::<u64>()
             };
             let (y, j) = (sum("yes"), sum("judged"));

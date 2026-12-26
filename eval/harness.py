@@ -1185,22 +1185,31 @@ def line_idents(path):
 
 
 def lacked(idents, prompt):
-    """The identifiers the prompt lacks: its text nowhere holds one with no letter, digit, `_` or `-` right after it."""
-    return [i for i in idents if not re.search(re.escape(i) + r"(?![A-Za-z0-9_-])", prompt)]
+    """The identifiers the prompt lacks: its text nowhere holds one, without its backticks and last dot, with no letter,
+    digit, `_` or `-` right after it."""
+    return [i for i in idents if not re.search(re.escape(i.strip("`").rstrip(".")) + r"(?![A-Za-z0-9_-])", prompt)]
+
+
+def repeats(idents, after):
+    """Whether `after` holds one of the identifiers without its last dots, the end of the line's sentence. One with no
+    letter or digit left, such as `_/.`, counts in no answer."""
+    return any(re.search(r"[^\W_]", i) and i in after for i in (i.rstrip(".") for i in idents))
 
 
 def used_signal(case, s, path, address, idents=None):
     """Ticket 19 item 5 and issue 37: the next assistant turn names the memory's file name, the end of its address, as
     a whole word, or an identifier of the recall line (`idents`, else from `path`) the prompt lacks (`lacked`). None with
-    no transcript."""
+    no transcript, and when the prompt lacks no identifier of the line, also when the turn names the file."""
     t = next((t for t in s["turns"] if t["at"] == case["at"]), None) if s else None
     if not t:
         return None
-    after = "\n".join(x for g in t["groups"] for x in g["text"]) + "\n" + "\n".join(json.dumps(i, ensure_ascii=False) for _, i in t["tools"])
     ids = lacked(line_idents(path) if idents is None else idents, case["prompt"])
+    if not ids:
+        return None
+    after = "\n".join(x for g in t["groups"] for x in g["text"]) + "\n" + "\n".join(json.dumps(i, ensure_ascii=False) for _, i in t["tools"])
     stem = re.escape(address.rsplit("/", 1)[-1])
     named = bool(stem) and re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % stem, after)
-    return bool(named) or any(i in after for i in ids)
+    return bool(named) or repeats(ids, after)
 
 
 def fnv(text):
@@ -1402,7 +1411,7 @@ def level2_lines(cases, results, labels, by_sid, gate, label_fn=None, picks=Fals
                                                   got["useful"], got["partly"], got["noise"], got[None]),
         "- Jev calibration: %s" % (agreement(read(calibration)[-len(HAND):]) if os.path.exists(calibration)
                                    else "not run (`python3 eval/judge.py calibrate`)."),
-        "- Used signal over the injected line's identifiers (ticket 19): fired %d, silent %d, no transcript %d. To confirm by hand "
+        "- Used signal over the injected line's identifiers (ticket 19): fired %d, silent %d, not judged %d. To confirm by hand "
         "(injected, or Jev says partly, or noise while the signal fired): %d%s" % (used[True], used[False], used[None], len(confirm),
                                                                        ": " + "; ".join(confirm[:15]) + (" …" if len(confirm) > 15 else "") if confirm else "."),
         "- Live, from the recall log: %d prompts got an injection, and in %d of them the model then called `recall` on "
@@ -1570,6 +1579,12 @@ def daily(orhome):
             return None
         return used_signal(dict(at=t["at"], prompt=t["ask"]), s, path, address, idents)
 
+    def prompted(e):
+        """The session and the turn that the line's prompt id opened, each None when there is none."""
+        s = by_sid.get(e.get("session"))
+        pid = e.get("prompt_id")
+        return s, next((t for t in s["turns"] if t["prompt_id"] == pid), None) if s and pid else None
+
     count = lambda values: dict(sorted(Counter(values).items()))
     total = lambda lines, key: sum(e.get(key) or 0 for e in lines)
     model_of = lambda t: next((g["model"] for g in t["groups"] if g["model"] and g["model"] != "<synthetic>"), None)
@@ -1615,9 +1630,7 @@ def daily(orhome):
                 models[model_of(t)]["sessions"].add(sid)
             typed["prompts"] += typed_by_person(t)
         for e in by["deliver"]:
-            s = by_sid.get(e.get("session"))
-            pid = e.get("prompt_id")
-            t = next((t for t in s["turns"] if t["prompt_id"] == pid), None) if s and pid else None
+            s, t = prompted(e)
             v = signal(s, t, picks.get((e.get("prompt_id"), e.get("memory")), {}).get("identifiers"), e.get("memory") or "")
             picked["judged"] += v is not None
             picked["yes"] += bool(v)
@@ -1649,9 +1662,15 @@ def daily(orhome):
             start_ms = lambda t: t["start"].timestamp() * 1000
             turns = [t for t in (s["turns"] if s else []) if t["groups"] and e["at"] < start_ms(t) and (end is None or start_ms(t) < end)]
             hot_verdicts = [signal(s, t, e.get("identifiers"), e.get("memory") or "") for t in turns]
-            if hot_verdicts and hot_verdicts[0] is not None:
-                hot["judged"] += 1
-                hot["yes"] += any(hot_verdicts)
+            hot["judged"] += any(v is not None for v in hot_verdicts)
+            hot["yes"] += any(hot_verdicts)
+        grep = Counter()
+        for e in by["grep_match"]:
+            s, t = prompted(e)
+            for a in e.get("memories") or []:
+                # only what the search did not hold; a line of an older version names no such list
+                v = signal(s, t, (e.get("unsearched") or {}).get(a, []), a)
+                grep.update(delivered=1, judged=v is not None, yes=bool(v))
         hooks = [e["ended_at"] - e["started_at"] for e in rec if "started_at" in e and "ended_at" in e]
         print(json.dumps(dict(
             day=day, versions=versions, sessions=len({e["session"] for lines in by.values() for e in lines if e.get("session") and e.get("event") != "hot"}),
@@ -1684,6 +1703,7 @@ def daily(orhome):
             models={m: dict(sessions=len(c["sessions"]), injections=c["injections"],
                             used_signal=dict(yes=c["used"]["yes"], judged=c["used"]["judged"])) for m, c in sorted(models.items())},
             hot_delivered=len(by["hot"]), hot_used=dict(yes=hot["yes"], judged=hot["judged"]),
+            grep_delivered=grep["delivered"], grep_used=dict(yes=grep["yes"], judged=grep["judged"]),
             model_tokens={k: dict(runs=sum((e.get("tokens_in") or 0) + (e.get("tokens_out") or 0) > 0 for e in lines),
                                   input=total(lines, "tokens_in"), output=total(lines, "tokens_out"))
                           for k, lines in (("picks", by["pick"]), ("extraction", ex))},

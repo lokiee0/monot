@@ -58,13 +58,16 @@ def answered(t):
 
 def used(t, ids, address):
     """src/stats.rs `used`: the turn's assistant text or tool inputs name the memory's file name as a whole word, or
-    hold an identifier of the line that the turn's prompt lacks (`harness.lacked`)."""
+    hold an identifier of the line that the turn's prompt lacks (`harness.lacked`). None when the prompt lacks none."""
+    ids = harness.lacked(ids, t["ask"])
+    if not ids:
+        return None
     texts = [x for g in t["groups"] for x in g["text"]]
     inputs = [json.dumps(i, separators=(",", ":"), ensure_ascii=False, sort_keys=True) for _, i in t["tools"]]
     after = "\n".join(texts) + "\n" + "\n".join(inputs)
     stem = address.rsplit("/", 1)[-1]
     named = bool(stem) and re.search(r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(stem), after)
-    return bool(named) or any(i in after for i in harness.lacked(ids, t["ask"]))
+    return bool(named) or harness.repeats(ids, after)
 
 
 def gate_injections(e):
@@ -352,12 +355,13 @@ def replay(home=HOME_DIR):
         for c, text in lines:
             prefix_len = len("- %s %s %s: " % (c["kind"], c["date"], c["address"]))
             ids = list(dict.fromkeys(harness.IDENT.findall(text[prefix_len:])))
-            use_turns = [all_turns.index(t) for t in turns if used(t, ids, c["address"])]
+            verdicts = [(all_turns.index(t), used(t, ids, c["address"])) for t in turns]
+            use_turns = [i for i, v in verdicts if v]
             g = given[sid].get(c["address"])
             gi = g[0] if g and g[0] is not None else (
                 next((i for i, t in enumerate(all_turns) if ms(t["start"]) >= g[1] - 15000), len(all_turns)) if g else None)
             deliveries.append(dict(session=sid, day=day, address=c["address"], path=c["path"], sessions_used=c["sessions_used"],
-                                   chars=len(text), judged=bool(turns), outcome=outcome(use_turns, gi)))
+                                   chars=len(text), judged=any(v is not None for _, v in verdicts), outcome=outcome(use_turns, gi)))
     return dict(log=log, sessions=sessions, deliveries=deliveries, drops=drops, bar=bar, bar_days=bar_days, scans=scans)
 
 
@@ -415,7 +419,7 @@ def report(r, jev, now):
            "| Sessions in the window (a recall or skipped line) | %d |" % len(S),
            "| Sessions with a transcript | %d |" % sum(s["transcript"] for s in S),
            "| Sessions with a non-empty hot set | %d |" % len(hot_sessions),
-           "| Hot deliveries | %d (%d with an answered turn to judge) |" % (len(D), len(judged)),
+           "| Hot deliveries | %d (%d with an answered turn that can judge it) |" % (len(D), len(judged)),
            "| Hot hit rate: used before any injection or pick of it in the session | %s |" % share(oc["hit"], len(judged)),
            "| Overlap: injected or picked in the session anyway | %s |" % share(overlap, len(judged)),
            "| Overlap and used after the injection or pick | %s |" % share(oc["overlap_hit"], len(judged)),

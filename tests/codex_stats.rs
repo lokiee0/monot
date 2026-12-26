@@ -313,6 +313,7 @@ fn claude_text() -> Vec<&'static str> {
         "Added tokens, estimated as characters / 4: injections 0, picks 0, pushes 0. Cached input share: 900/1000 \
          tokens (90%).",
         "Hot cache: 0 memories delivered, 0 added tokens, used signal 0/0.",
+        "Grep matches: 0 memories delivered, used signal 0/0.",
         "By model, sessions counted once a day: claude-opus-5-5: sessions 1, injections 1, used_signal 1/1.",
     ]
 }
@@ -480,4 +481,75 @@ fn a_codex_turn_takes_the_branch_that_the_capture_job_noted() {
     );
 }
 
-const CLAUDE_ROW: &str = r#"{"added_tokens":{"hot":0,"injections":0,"picks":0,"pushes":0},"cached_input":{"read":900,"total":1000},"day":"2026-01-10","echoes":0,"errors":0,"extraction_cost":0.2,"extraction_ms":9000,"extraction_runs":1,"facts":{"dropped":0,"new":0,"reconciled":0,"replaced":0,"skipped":0},"failed_sessions":0,"hook_ms":{"median":40,"p95":40},"hot_delivered":0,"hot_used":{"judged":0,"yes":0},"identifier_rule":0,"index_size":0,"injections":1,"late_pushes":{"judged":0,"late":0},"model_tokens":{"extraction":{"input":3000,"output":200,"runs":1},"picks":{"input":500,"output":5,"runs":1}},"models":{"claude-opus-5-5":{"injections":1,"sessions":1,"used_signal":{"judged":1,"yes":1}}},"own_tool_calls":{},"pick_cost":0.0,"pick_drops":{},"pick_jobs":1,"pick_ms":100,"pick_skips":{},"picks":1,"picks_delivered":1,"picks_used":{"judged":1,"yes":1},"prompt_skips":{},"prompts":1,"push_used":{},"pushes":{},"redactions":0,"right_pushes":{"right":0,"unjudged":0,"wrong":0},"searched":1,"sessions":1,"stops":0,"strikes":0,"suggestions":0,"typed":{"injections":1,"picks_delivered":1,"picks_used":{"judged":1,"yes":1},"prompts":1,"push_used":{},"used_signal":{"judged":1,"yes":1}},"update_check":{},"used_signal":{"judged":1,"yes":1},"versions":[]}"#;
+/// The log lines and the rollout of one Codex session whose prompt is `fix src/held.rs`: the memory `app/m`, with these
+/// identifiers on its line, comes by each of the five routes, and `answer` is what the turn says.
+fn every_route(h: &Home, sid: &str, ids: Value, answer: &str) {
+    let start = ms("2026-01-10T09:00:00Z");
+    let line = injected("fix src/held.rs", "app/m", json!({"identifiers": {"app/m": ids}}));
+    let event = |event: &str, extra: Value| {
+        let id = format!("{sid}-q1");
+        with(json!({"event": event, "session": sid, "prompt_id": id, "at": start + 10, "coding_agent": "codex"}), extra)
+    };
+    h.log(&[
+        with(recall_at(start, sid, 40, line), json!({"coding_agent": "codex"})),
+        event("pick", json!({"memory": "app/m", "identifiers": ids})),
+        event("deliver", json!({"memory": "app/m"})),
+        event("hot", json!({"memory": "app/m", "identifiers": ids})),
+        event("pushed", json!({"address": "app/handoffs/m", "how": "settle", "branch": "a", "aliases": [], "identifiers": ids})),
+        event("grep_match", json!({"memories": ["app/m"], "unsearched": {"app/m": ids}})),
+    ]);
+    turns(h, sid, &[("2026-01-10T09:00:01Z", "fix src/held.rs", answer)]);
+}
+
+/// A rollout of turns `<sid>-q1`, `<sid>-q2`, …, each a time, a prompt and the answer.
+fn turns(h: &Home, sid: &str, each: &[(&str, &str, &str)]) {
+    let mut lines = vec![first_line(sid, "paginated")];
+    for ((iso, prompt, answer), n) in each.iter().zip(1..) {
+        for item in [
+            json!({"type": "UserMessage", "content": [{"type": "text", "text": prompt}]}),
+            json!({"type": "AgentMessage", "content": [{"type": "Text", "text": answer}]}),
+        ] {
+            lines.push(json!({"timestamp": iso, "type": "event_msg",
+                "payload": {"type": "item_completed", "turn_id": format!("{sid}-q{n}"), "item": item}}));
+        }
+    }
+    h.append(&rollout(sid), &lines);
+}
+
+/// The same cases as `every_route_judges_a_memory_only_when_its_line_has_an_identifier_the_prompt_lacks` of
+/// `tests/stats.rs`, with the same numbers.
+#[test]
+fn a_codex_memory_is_judged_only_when_its_line_has_an_identifier_the_prompt_lacks() {
+    let h = Home::new("judged");
+    let sid = |n: u64| format!("01a1c000-0000-7000-8000-0000000001{n:02}");
+    let both = || json!(["src/held.rs", "KEY-42"]);
+    every_route(&h, &sid(1), json!([]), "see app/m");
+    every_route(&h, &sid(2), json!(["src/held.rs"]), "see app/m for src/held.rs");
+    every_route(&h, &sid(3), both(), "see app/m");
+    every_route(&h, &sid(4), both(), "KEY-42 it is");
+    every_route(&h, &sid(5), both(), "src/held.rs is done");
+    for (n, later) in [(6, "KEY-9 it is"), (7, "done")] {
+        let hot = json!({"event": "hot", "session": sid(n), "memory": "app/m", "identifiers": ["src/held.rs", "KEY-9"],
+                         "coding_agent": "codex"});
+        h.log(&[at("2026-01-10T09:00:00Z", hot)]);
+        turns(&h, &sid(n), &[
+            ("2026-01-10T09:00:01Z", "fix src/held.rs for KEY-9", "see app/m"),
+            ("2026-01-10T09:10:01Z", "go on", later),
+        ]);
+    }
+    h.job();
+
+    let row = h.row();
+    let share = |yes: u64, judged: u64| json!({"yes": yes, "judged": judged});
+    for row in [&row, &row["codex"]] {
+        assert_eq!((&row["injections"], &row["used_signal"]), (&json!(5), &share(2, 3)), "{row}");
+        assert_eq!((&row["picks_delivered"], &row["picks_used"]), (&json!(5), &share(2, 3)), "{row}");
+        assert_eq!((&row["hot_delivered"], &row["hot_used"]), (&json!(7), &share(3, 5)), "{row}");
+        assert_eq!(row["push_used"], json!({"settle": share(2, 3)}), "{row}");
+        assert_eq!((&row["grep_delivered"], &row["grep_used"]), (&json!(5), &share(2, 3)), "{row}");
+    }
+    let uses = fs::read_to_string(h.path(".monot/uses.jsonl")).unwrap();
+    assert!(uses.contains(r#""address":"app/m","delivered":10,"judged":6,"used":4,"#), "{uses}");
+}
+
+const CLAUDE_ROW: &str = r#"{"added_tokens":{"hot":0,"injections":0,"picks":0,"pushes":0},"cached_input":{"read":900,"total":1000},"day":"2026-01-10","echoes":0,"errors":0,"extraction_cost":0.2,"extraction_ms":9000,"extraction_runs":1,"facts":{"dropped":0,"new":0,"reconciled":0,"replaced":0,"skipped":0},"failed_sessions":0,"grep_delivered":0,"grep_used":{"judged":0,"yes":0},"hook_ms":{"median":40,"p95":40},"hot_delivered":0,"hot_used":{"judged":0,"yes":0},"identifier_rule":0,"index_size":0,"injections":1,"late_pushes":{"judged":0,"late":0},"model_tokens":{"extraction":{"input":3000,"output":200,"runs":1},"picks":{"input":500,"output":5,"runs":1}},"models":{"claude-opus-5-5":{"injections":1,"sessions":1,"used_signal":{"judged":1,"yes":1}}},"own_tool_calls":{},"pick_cost":0.0,"pick_drops":{},"pick_jobs":1,"pick_ms":100,"pick_skips":{},"picks":1,"picks_delivered":1,"picks_used":{"judged":1,"yes":1},"prompt_skips":{},"prompts":1,"push_used":{},"pushes":{},"redactions":0,"right_pushes":{"right":0,"unjudged":0,"wrong":0},"searched":1,"sessions":1,"stops":0,"strikes":0,"suggestions":0,"typed":{"injections":1,"picks_delivered":1,"picks_used":{"judged":1,"yes":1},"prompts":1,"push_used":{},"used_signal":{"judged":1,"yes":1}},"update_check":{},"used_signal":{"judged":1,"yes":1},"versions":[]}"#;

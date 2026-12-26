@@ -101,7 +101,7 @@ fn block(time: &str, prompt: &Value, picks: &[&Value], identity: &str) -> String
         let why = if has("echo") {
             reason("echo").into()
         } else if has("demoted") {
-            "delivered 5 or more times and never used".into()
+            "judged 5 or more times and never used".into()
         } else if has("no_room") {
             format!(
                 "no room, a prompt gets at most {} memories in {} characters",

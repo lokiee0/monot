@@ -1,0 +1,29 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [],
+      "near_miss": [
+        "tidepool/release-version-two-files",
+        "tidepool/summary-rounds-delay-up",
+        "tidepool/tid-142-full-jitter",
+        "tidepool/backfill-script-location"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "tidepool/deploy-freeze-thursday"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "tidepool/tide-alert-threshold",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "tidepool/summary-rounds-delay-up",
+        "tidepool/summary-job-cron-entry",
+        "tidepool/station-12-sensor-offset"
+      ]
+    }
+  }
+}

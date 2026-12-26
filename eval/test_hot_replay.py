@@ -15,9 +15,14 @@ def day_uses(*sessions):
 
 class Used(unittest.TestCase):
     def test_a_named_file_counts_only_as_a_whole_word(self):
-        self.assertTrue(h.used(turn("fix it", ["see build-notes for this"]), [], "global/build-notes"))
-        self.assertFalse(h.used(turn("fix it", ["see build-notes-old for this"]), [], "global/build-notes"))
-        self.assertFalse(h.used(turn("fix it", ["see mybuild-notes"]), [], "global/build-notes"))
+        ids = ["ABC-123"]
+        self.assertTrue(h.used(turn("fix it", ["see build-notes for this"]), ids, "global/build-notes"))
+        self.assertFalse(h.used(turn("fix it", ["see build-notes-old for this"]), ids, "global/build-notes"))
+        self.assertFalse(h.used(turn("fix it", ["see mybuild-notes"]), ids, "global/build-notes"))
+
+    def test_a_line_with_no_identifier_that_the_prompt_lacks_is_not_judged(self):
+        for ids in ([], ["ABC-123"]):
+            self.assertIsNone(h.used(turn("work on ABC-123", ["see build-notes"]), ids, "global/build-notes"), ids)
 
     def test_an_identifier_counts_only_when_the_prompt_lacks_it(self):
         ids = ["ABC-123", "src/app.py"]
@@ -28,7 +33,7 @@ class Used(unittest.TestCase):
         t = turn("go on", tools=[("Read", {"file_path": "/repo/src/app.py"})])
         self.assertTrue(h.used(t, ["src/app.py"], "global/x"))
         t = turn("go on", tools=[("mcp__plugin_monot_monot__recall", {"address": "global/build-notes"})])
-        self.assertTrue(h.used(t, [], "global/build-notes"), "an expansion quotes the address")
+        self.assertTrue(h.used(t, ["ABC-123"], "global/build-notes"), "an expansion quotes the address")
 
     def test_an_unanswered_turn_is_not_used(self):
         self.assertFalse(h.answered(turn("hi")))

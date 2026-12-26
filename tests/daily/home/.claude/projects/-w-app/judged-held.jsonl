@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "2026-01-09T05:01:01Z", "promptId": "p-held", "message": {"content": "fix src/held.rs"}}
+{"type": "assistant", "timestamp": "2026-01-09T05:01:05Z", "message": {"id": "m-p-held-1767934861000", "content": [{"type": "text", "text": "see github.com/acme/app/judged for src/held.rs"}]}}

@@ -70,3 +70,35 @@
 {"event": "ledger_cleared", "session": "gate", "at": 1767587500000}
 {"event": "hot", "session": "gate", "memory": "builtin/-w-app/export-rows", "chars": 400, "identifiers": ["src/export.py"], "at": 1767587399000}
 {"event": "hot", "session": "gate", "memory": "global/release-notes", "chars": 200, "identifiers": ["release branch notes"], "at": 1767587399001}
+{"event": "recall", "session": "judged-none", "started_at": 1767934800000, "ended_at": 1767934800020, "prompt_hash": "e265f050586044ed", "injected": ["github.com/acme/app/judged"], "candidates": [{"address": "github.com/acme/app/judged"}], "identifiers": {"github.com/acme/app/judged": []}, "at": 1767934800020}
+{"event": "pick", "session": "judged-none", "prompt_id": "p-none", "memory": "github.com/acme/app/judged", "identifiers": [], "at": 1767934800030}
+{"event": "deliver", "session": "judged-none", "prompt_id": "p-none", "memory": "github.com/acme/app/judged", "at": 1767934800030}
+{"event": "hot", "session": "judged-none", "prompt_id": "p-none", "memory": "github.com/acme/app/judged", "identifiers": [], "at": 1767934800030}
+{"event": "pushed", "session": "judged-none", "prompt_id": "p-none", "address": "github.com/acme/app/handoffs/judged", "how": "settle", "branch": "feat/held", "aliases": [], "identifiers": [], "at": 1767934800010}
+{"event": "grep_match", "session": "judged-none", "prompt_id": "p-none", "memories": ["github.com/acme/app/judged"], "unsearched": {"github.com/acme/app/judged": []}, "at": 1767934800030}
+{"event": "recall", "session": "judged-held", "started_at": 1767934860000, "ended_at": 1767934860020, "prompt_hash": "e265f050586044ed", "injected": ["github.com/acme/app/judged"], "candidates": [{"address": "github.com/acme/app/judged"}], "identifiers": {"github.com/acme/app/judged": ["src/held.rs"]}, "at": 1767934860020}
+{"event": "pick", "session": "judged-held", "prompt_id": "p-held", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs"], "at": 1767934860030}
+{"event": "deliver", "session": "judged-held", "prompt_id": "p-held", "memory": "github.com/acme/app/judged", "at": 1767934860030}
+{"event": "hot", "session": "judged-held", "prompt_id": "p-held", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs"], "at": 1767934860030}
+{"event": "pushed", "session": "judged-held", "prompt_id": "p-held", "address": "github.com/acme/app/handoffs/judged", "how": "settle", "branch": "feat/held", "aliases": [], "identifiers": ["src/held.rs"], "at": 1767934860010}
+{"event": "grep_match", "session": "judged-held", "prompt_id": "p-held", "memories": ["github.com/acme/app/judged"], "unsearched": {"github.com/acme/app/judged": ["src/held.rs"]}, "at": 1767934860030}
+{"event": "recall", "session": "judged-file", "started_at": 1767934920000, "ended_at": 1767934920020, "prompt_hash": "e265f050586044ed", "injected": ["github.com/acme/app/judged"], "candidates": [{"address": "github.com/acme/app/judged"}], "identifiers": {"github.com/acme/app/judged": ["src/held.rs", "KEY-42"]}, "at": 1767934920020}
+{"event": "pick", "session": "judged-file", "prompt_id": "p-file", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs", "KEY-42"], "at": 1767934920030}
+{"event": "deliver", "session": "judged-file", "prompt_id": "p-file", "memory": "github.com/acme/app/judged", "at": 1767934920030}
+{"event": "hot", "session": "judged-file", "prompt_id": "p-file", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs", "KEY-42"], "at": 1767934920030}
+{"event": "pushed", "session": "judged-file", "prompt_id": "p-file", "address": "github.com/acme/app/handoffs/judged", "how": "settle", "branch": "feat/held", "aliases": [], "identifiers": ["src/held.rs", "KEY-42"], "at": 1767934920010}
+{"event": "grep_match", "session": "judged-file", "prompt_id": "p-file", "memories": ["github.com/acme/app/judged"], "unsearched": {"github.com/acme/app/judged": ["src/held.rs", "KEY-42"]}, "at": 1767934920030}
+{"event": "recall", "session": "judged-used", "started_at": 1767934980000, "ended_at": 1767934980020, "prompt_hash": "e265f050586044ed", "injected": ["github.com/acme/app/judged"], "candidates": [{"address": "github.com/acme/app/judged"}], "identifiers": {"github.com/acme/app/judged": ["src/held.rs", "KEY-42"]}, "at": 1767934980020}
+{"event": "pick", "session": "judged-used", "prompt_id": "p-used", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs", "KEY-42"], "at": 1767934980030}
+{"event": "deliver", "session": "judged-used", "prompt_id": "p-used", "memory": "github.com/acme/app/judged", "at": 1767934980030}
+{"event": "hot", "session": "judged-used", "prompt_id": "p-used", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs", "KEY-42"], "at": 1767934980030}
+{"event": "pushed", "session": "judged-used", "prompt_id": "p-used", "address": "github.com/acme/app/handoffs/judged", "how": "settle", "branch": "feat/held", "aliases": [], "identifiers": ["src/held.rs", "KEY-42"], "at": 1767934980010}
+{"event": "grep_match", "session": "judged-used", "prompt_id": "p-used", "memories": ["github.com/acme/app/judged"], "unsearched": {"github.com/acme/app/judged": ["src/held.rs", "KEY-42"]}, "at": 1767934980030}
+{"event": "recall", "session": "judged-unused", "started_at": 1767935040000, "ended_at": 1767935040020, "prompt_hash": "e265f050586044ed", "injected": ["github.com/acme/app/judged"], "candidates": [{"address": "github.com/acme/app/judged"}], "identifiers": {"github.com/acme/app/judged": ["src/held.rs", "KEY-42"]}, "at": 1767935040020}
+{"event": "pick", "session": "judged-unused", "prompt_id": "p-unused", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs", "KEY-42"], "at": 1767935040030}
+{"event": "deliver", "session": "judged-unused", "prompt_id": "p-unused", "memory": "github.com/acme/app/judged", "at": 1767935040030}
+{"event": "hot", "session": "judged-unused", "prompt_id": "p-unused", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs", "KEY-42"], "at": 1767935040030}
+{"event": "pushed", "session": "judged-unused", "prompt_id": "p-unused", "address": "github.com/acme/app/handoffs/judged", "how": "settle", "branch": "feat/held", "aliases": [], "identifiers": ["src/held.rs", "KEY-42"], "at": 1767935040010}
+{"event": "grep_match", "session": "judged-unused", "prompt_id": "p-unused", "memories": ["github.com/acme/app/judged"], "unsearched": {"github.com/acme/app/judged": ["src/held.rs", "KEY-42"]}, "at": 1767935040030}
+{"event": "hot", "session": "judged-later", "memory": "github.com/acme/app/judged", "identifiers": ["src/held.rs"], "at": 1767935400000}
+{"event": "grep_match", "session": "judged-used", "prompt_id": "p-used", "memories": ["github.com/acme/app/judged"], "identifiers": {"github.com/acme/app/judged": ["KEY-42"]}, "at": 1767935000000}
