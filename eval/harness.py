@@ -452,7 +452,7 @@ def run_hook(binary, env, folder, args, payload, check=False):
                           capture_output=True, check=check).stdout
 
 
-def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False):
+def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False, contexts=None):
     """Every session's hooks through the binary in time order, in a stand-in world (ticket 16): a scratch home, one
     stand-in folder per worktree whose `.git` holds the origin URL, HEAD and refs, and each transcript copied turn by
     turn with its folder and home moved into the world. Returns what each session was pushed (real prompt number, text,
@@ -540,6 +540,8 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False)
                                **(dict(prompt_id="t%d" % i, transcript_path=st["copy"]) if picks or codex else {}))
                 timings += [ms] if t["real"] else []
                 text = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out.strip() else ""
+                if contexts is not None:
+                    contexts[sid, i] = text
                 text = text.split("\n\nRecalled memories from earlier sessions (Monot).")[0]
                 m = FRAME.match(text)
                 if m:

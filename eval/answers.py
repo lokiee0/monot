@@ -170,7 +170,7 @@ def delivery(client, name, case, root):
             calls.extend(("recall", q, text) for q, text in zip(queries, results))
 
     r = public.replay(harness.BINARY, memories, [session], root, codex=client == "codex",
-                      prepare=prepare)
+                      prepare=prepare, check_delivery=True)
     if r["errors"] or r["unread"]:
         raise RuntimeError("replay errors or unread transcript")
     counts = public.measure([session], r)
@@ -322,14 +322,23 @@ def monot_tokens(log):
 def read_usage(path):
     # A failed hook can leave its pick job running. Wait for the provider deadline before cleanup.
     end = time.monotonic() + harness.PICK_WAIT
+    counts = []
     while any((path.parent / ".monot/picks").glob("*/p1.running")):
         if time.monotonic() >= end:
-            return [None]
+            counts.append(None)
+            break
         time.sleep(0.1)
     try:
-        return harness.read(path)
-    except (OSError, ValueError):
-        return [None]
+        with path.open() as fh:
+            for line in fh:
+                try:
+                    value = json.loads(line)
+                except ValueError:
+                    value = None
+                counts.append(value if type(value) is int and value >= 0 else None)
+    except OSError:
+        counts.append(None)
+    return counts
 
 
 def score(client, case, events, log, injection="", pick="", usage=()):
@@ -380,7 +389,7 @@ def command(client, on, context_file):
     return args + ["-"] if client == "codex" else args
 
 
-def wait_extraction(log_path, sid, client):
+def wait_extraction(log_path, sid, client, retry=None):
     """SessionEnd starts a detached worker. It can still be writing the last log line."""
     end = time.monotonic() + 310
     while time.monotonic() < end:
@@ -394,10 +403,21 @@ def wait_extraction(log_path, sid, client):
     # The worker holds this lock through retries, log writes and the final queue update.
     lock = log_path.parents[1] / "extract" / ("lock-codex" if client == "codex" else "lock")
     with lock.open("rb") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+        end = time.monotonic() + 1210
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise RuntimeError("extraction worker did not release its lock")
+                time.sleep(0.1)
         log = harness.read(log_path)
     if any(e.get("event") == "extract" and e.get("session") == sid for e in log):
         return log
+    if retry:
+        retry()
+        return wait_extraction(log_path, sid, client)
     raise RuntimeError("extraction did not finish")
 
 
@@ -526,7 +546,10 @@ def live(client, case, on, root, login):
             hook("capture", "--job", hook_event_name="Stop", transcript_len=path.stat().st_size,
                  last_assistant_message=answer or "")
             hook("extract", hook_event_name="SessionEnd", reason="other")
-            log = wait_extraction(log_path, sid, client)
+            log = wait_extraction(log_path, sid, client, lambda: hook("extract", "--job"))
+        except KeyboardInterrupt:
+            wait_extraction(log_path, sid, client)
+            raise
         except RUN_ERRORS as e:
             log = None
             error = str(e)

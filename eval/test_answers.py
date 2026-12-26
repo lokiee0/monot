@@ -358,6 +358,27 @@ if os.path.exists(%r):
         with patch.object(answers.harness, "read", side_effect=[ValueError, done, done]):
             self.assertEqual(answers.wait_extraction(log, "s1", "claude"), done)
 
+    def test_partial_usage_keeps_known_counts(self):
+        path = self.root / "usage.jsonl"
+        path.write_text("10\npartial\n5\n")
+        counts = answers.read_usage(path)
+        self.assertEqual(counts, [10, None, 5])
+        row = answers.score("claude", answers.CASES["useful"], claude("TZ=UTC", []), [], usage=counts)
+        self.assertEqual(row["known_monot_tokens"], 15)
+        self.assertEqual(row["total_tokens"], "unknown")
+
+    def test_delivery_requires_context_and_recall_log(self):
+        real = answers.harness.replay
+
+        def incomplete(*args, **kw):
+            pushes, times, events, snaps = real(*args, **kw)
+            kw["contexts"]["useful", 0] = ""
+            return pushes, times, events, snaps
+
+        with patch.object(answers.harness, "replay", incomplete):
+            with self.assertRaisesRegex(RuntimeError, "disagree"):
+                answers.delivery("claude", "useful", answers.CASES["useful"], self.root / "case")
+
     def test_missing_cached_input_in_a_pick_stops_the_run(self):
         (self.root / "partial").touch()
         run = self.invoke("--budget", "10000")
