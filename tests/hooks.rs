@@ -4435,9 +4435,11 @@ fn ready(w: &World, sid: &str, id: &str) {
         w.memory(memory.parent().unwrap(), "walrus-header", "decision", "source: E 2026-01-02T03:04:05Z\n", "Header first", "Header first.");
     }
     let changed = fs::metadata(&memory).unwrap().modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
+    let hash = fs::read(&memory).unwrap().iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let hash = format!("{hash:016x}");
     let path = pick_file(w, sid, &format!("{id}.json"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, json!({"address": WALRUS, "changed": changed, "cwd": w.folder}).to_string()).unwrap();
+    fs::write(path, json!({"address": WALRUS, "file": [changed, hash], "cwd": w.folder}).to_string()).unwrap();
 }
 
 #[test]
@@ -4466,29 +4468,35 @@ fn a_waiting_pick_is_dropped_when_its_memory_was_flagged_changed_or_deleted() {
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
     let save = |text: &str| w.memory(&repo, "walrus-header", "decision", "source: E 2026-01-02T03:04:05Z\n", text, text);
-    let p = Provider::start((0..3).map(|_| answer(json!({"ids": ["m1"]}))).collect());
+    let p = Provider::start((0..4).map(|_| answer(json!({"ids": ["m1"]}))).collect());
     picks_on(&w, &p);
     transcript(&w, "S", &[]);
-    for reason in ["changed", "flagged", "deleted"] {
+    let file = repo.join("walrus-header.md");
+    for (id, reason) in [("changed", "changed"), ("same-time", "changed"), ("flagged", "flagged"), ("deleted", "deleted")] {
         save("The walrus export writes UTF-16");
-        prompt(&w, "S", reason, "please continue with the next thing on the list for today");
-        assert_eq!(pick_line(&w, reason)["memory"], WALRUS);
-        assert!(pick_file(&w, "S", &format!("{reason}.json")).exists());
-        match reason {
+        prompt(&w, "S", id, "please continue with the next thing on the list for today");
+        assert_eq!(pick_line(&w, id)["memory"], WALRUS);
+        assert!(pick_file(&w, "S", &format!("{id}.json")).exists());
+        match id {
             "changed" => save("The walrus export writes UTF-8 now"),
+            "same-time" => {
+                let time = fs::metadata(&file).unwrap().modified().unwrap();
+                save("The walrus export writes UTF-8 now");
+                fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+            }
             "flagged" => {
                 let (said, failed) = Mcp::start(&w).tool("flag", json!({"address": WALRUS, "note": "It writes UTF-8 now."}));
                 assert!(!failed, "{said}");
             }
-            _ => fs::remove_file(repo.join("walrus-header.md")).unwrap(),
+            _ => fs::remove_file(&file).unwrap(),
         }
-        assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": reason})), "", "{reason}");
+        assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": id})), "", "{id}");
         let drop = log_of(&w, "pick_drop").pop().unwrap();
-        assert_eq!((&drop["prompt_id"], &drop["memory"], &drop["reason"]), (&json!(reason), &json!(WALRUS), &json!(reason)));
+        assert_eq!((&drop["prompt_id"], &drop["memory"], &drop["reason"]), (&json!(id), &json!(WALRUS), &json!(reason)));
     }
     assert!(log_of(&w, "deliver").is_empty() && log_of(&w, "error").is_empty());
     assert!(session_of(&w, "S")["ledger"].as_array().is_none_or(Vec::is_empty), "a dropped pick is not in the session ledger");
-    assert_eq!(p.requests().len(), 3, "the delivery calls no model");
+    assert_eq!(p.requests().len(), 4, "the delivery calls no model");
 }
 
 #[test]

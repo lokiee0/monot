@@ -37,8 +37,8 @@ static BARE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// The word before a number, also with a colon between them, as in `color: #333`.
 static WORD_BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*[^\s.,;:)])(?:[:=]\s*|\s+)$").unwrap());
-/// A text with a slash: the name of a repo, a link without its `https://`, or a path.
-static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.-]+(?::\d+)?(?:/[\w.-]+)+").unwrap());
+/// A text with a slash: a link, the name of a repo or a path.
+static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(https?://)?([\w.-]+(?::\d+)?(?:/[\w.-]+)+)").unwrap());
 /// The end of a sentence. A small letter goes on with it, as in `i.e. acme/web`, and so does a new line.
 static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?]\s+[^a-z\s]").unwrap());
 /// Words that make the number after them something other than an issue or pull request of the repo.
@@ -270,12 +270,12 @@ fn sentence<'a>(text: &'a str, number: regex::Match) -> &'a str {
     &text[start..]
 }
 
-/// Whether a sentence holds `owner/repo`, or a host with an owner and a repo, that is not the session's repo. A file or a
-/// folder of that repo, such as `src/main.rs`, is no repo.
+/// Whether a sentence holds a link, `owner/repo`, or a host with an owner and a repo, that is not the session's repo. A
+/// file or a folder of that repo, such as `src/main.rs`, is no repo.
 fn names_other_repo(sentence: &str, own: &str, folder: &Path) -> bool {
-    NAME.find_iter(sentence).any(|m| {
-        let name = m.as_str().trim_end_matches('.');
-        let host = name.split('/').next().is_some_and(|first| first.trim_matches('.').contains('.'));
+    NAME.captures_iter(sentence).any(|c| {
+        let name = c[2].trim_end_matches('.');
+        let host = c.get(1).is_some() || name.split('/').next().is_some_and(|first| first.trim_matches('.').contains('.'));
         let lower = name.to_lowercase();
         (host || name.matches('/').count() == 1)
             && !own.ends_with(&format!("/{lower}"))
@@ -299,7 +299,9 @@ fn plain(before: &str, mark: &str, number: &str, after: &str) -> bool {
         let word = word.trim_matches(|c: char| !c.is_alphanumeric());
         OTHER_THINGS.contains(&word.strip_suffix('s').unwrap_or(word))
     });
+    let in_link = before.rsplit(char::is_whitespace).next().is_some_and(|word| word.contains("://"));
     before.chars().next_back().is_none_or(opens)
+        && !in_link
         && !joined
         && !other_thing
         && (mark != "#" || (2..=5).contains(&number.len()))
@@ -532,6 +534,8 @@ mod tests {
             ("In example/web the team tracks issue #643. PR #165 is ours", "165"),
             ("Open in acme/web\n#13 and\n- PR 14", ""),
             ("#12 in vercel/next.js, and see github.com/other/repo.git for PR 14", ""),
+            ("Track issue #345 in http://gitlab/acme/web.", ""),
+            ("See https://github.com/acme/exporter/issues?q=label:#333 for the rest", ""),
             ("PR #345 changed src/github.rs.", "345"),
             ("PR #345 changed src/api/routes.rs and ./src/api/users.rs.", "345"),
             ("#166 follows https://github.com/acme/exporter/pull/165 of acme/exporter", "166 165"),

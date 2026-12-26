@@ -185,7 +185,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         return Ok(None);
     }
     line["identifiers"] = json!(index::identifiers(c, &recall_line(c)));
-    Ok(Some(json!({"address": c.address, "changed": c.mtime, "cwd": input["cwd"]})))
+    Ok(Some(json!({"address": c.address, "file": [c.mtime, c.text_hash], "cwd": input["cwd"]})))
 }
 
 fn recall_line(c: &index::Candidate) -> String {
@@ -355,11 +355,12 @@ fn take_pick(input: &Value, sid: &str) -> crate::Result<Option<(String, Value)>>
 fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Value)>> {
     let result: Value = serde_json::from_str(&fs::read_to_string(taken)?)?;
     let address = result["address"].as_str().ok_or("no address in the pick")?;
+    // The lock comes first: a flag that lands while the hook waits for it still counts.
+    let (_lock, mut s) = crate::load_session(sid)?;
     // The repo of the prompt: the tool call can run in another one.
     let repo = git::Repo::find(result["cwd"].as_str().unwrap_or(""));
     let (ix, scopes) = index::open_for(&crate::home(), &crate::user_home(), repo.as_ref())?;
     let memory = ix.all(&scopes)?.into_iter().find(|c| c.address == address);
-    let (_lock, mut s) = crate::load_session(sid)?;
     let dropped = |reason: &str| {
         crate::log(json!({"event": "pick_drop", "session": sid, "prompt_id": id, "memory": address, "reason": reason}));
         Ok(None)
@@ -367,7 +368,7 @@ fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Valu
     let c = match memory {
         _ if crate::seen(&s, address) => return dropped("ledger"),
         None => return dropped("deleted"),
-        Some(c) if result["changed"].as_i64() != Some(c.mtime) => return dropped("changed"),
+        Some(c) if result["file"] != json!([c.mtime, c.text_hash]) => return dropped("changed"),
         Some(c) if index::flag_note(&c, crate::now_ms() as i64).is_some() => return dropped("flagged"),
         Some(c) => c,
     };
