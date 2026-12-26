@@ -42,10 +42,10 @@ static WORD_BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*[^\s.,;:
 static REPO_AFTER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\W?\s+(?:of|in|on|from|for)\s+\W?[\w.-]+/[\w.-]").unwrap());
 /// Words that make the number after them something other than an issue or pull request of the repo.
-const OTHER_THINGS: [&str; 33] = [
+const OTHER_THINGS: [&str; 34] = [
     "attempt", "background", "border", "build", "case", "chapter", "color", "colour", "comment", "discussion", "figure",
     "fill", "gitlab", "item", "jira", "job", "line", "linear", "milestone", "mr", "option", "page", "phase", "point", "round", "row", "rule", "run", "section",
-    "step", "task", "test", "ticket",
+    "solid", "step", "task", "test", "ticket",
 ];
 
 /// The repos of the `github` line in `extract.toml`, a comma between two. An entry that is not `<host>/<owner>/<repo>` counts
@@ -503,7 +503,7 @@ mod tests {
             // A rank, a colour, a number that is part of something else.
             ("the #1 reason, #5, #123456, #000165, #165abc, #12.5, #50%, abc#165, &#165;", ""),
             ("issue 165, pull 165, PR one, version 165", ""),
-            ("color: #333, background:#999, step: #12", ""),
+            ("color: #333, background:#999, border: 1px solid #444, step: #12", ""),
             ("step #12, run #165, build #1234, Linear #165, comment #12, **task** #12", ""),
         ] {
             assert_eq!(own(text), numbers, "{text}");
