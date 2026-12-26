@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::time::UNIX_EPOCH;
+use std::sync::{LazyLock, OnceLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// The threshold: a score at or above it passes the gate; the identifier rule can pass a lower one (gate-threshold spec, rule R4).
 pub const GATE: f64 = 1.50;
@@ -380,6 +380,7 @@ impl Index {
     /// A transaction that holds the write lock from its start. In WAL mode, a read transaction that turns into a write
     /// after another process committed fails with `database is locked` at once, without the busy timeout's wait.
     fn write(&mut self) -> rusqlite::Result<Transaction<'_>> {
+        self.conn.busy_timeout(wait())?;
         self.conn.transaction_with_behavior(TransactionBehavior::Immediate)
     }
 
@@ -625,12 +626,34 @@ impl Index {
 fn connect(home: &Path) -> rusqlite::Result<Connection> {
     let _ = crate::create_private_dir(home);
     let conn = Connection::open(home.join("index.db"))?;
-    // Under the 5 s hook timeout, so a hook that cannot get the lock still exits and logs why.
-    conn.busy_timeout(std::time::Duration::from_secs(2))?;
-    let wal = || conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-    // SQLite fails one of two processes that switch a new index to WAL at once, without the busy wait.
-    wal().or_else(|_| wal())?;
+    to_wal(&conn, wait())?;
     Ok(conn)
+}
+
+/// When the lock waits of this process end. A hook sets it at its start, so that all of them together stay under its
+/// 5 s timeout and it still exits and logs why. A job and the MCP server set none.
+pub static WAITS_END: OnceLock<Instant> = OnceLock::new();
+
+/// How long the next step on the index may wait for a lock: 2 s, or what is left before `WAITS_END`.
+fn wait() -> Duration {
+    let step = Duration::from_secs(2);
+    WAITS_END.get().map_or(step, |end| step.min(end.saturating_duration_since(Instant::now())))
+}
+
+/// Switches the database to WAL mode, trying for `wait` at most, and leaves `wait` as its busy timeout. While another
+/// process writes to a new file, SQLite fails the switch at once and calls no busy handler. So the busy timeout is zero
+/// during the switch, and this function tries again itself.
+pub(crate) fn to_wal(conn: &Connection, wait: Duration) -> rusqlite::Result<()> {
+    // Zero, so that no try waits past `wait`.
+    conn.busy_timeout(Duration::ZERO)?;
+    let start = Instant::now();
+    while let Err(e) = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;") {
+        if e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) || start.elapsed() >= wait {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    conn.busy_timeout(wait)
 }
 
 /// Brings the tables to `SCHEMA`, and says whether the flags and uses tables are new.

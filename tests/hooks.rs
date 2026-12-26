@@ -5926,35 +5926,204 @@ fn a_repo_fact_skipped_onto_a_global_memory_keeps_that_memory_from_being_rewritt
     assert!(input.contains("\n\nFact 0 [preference, global] review-order\n") && input.contains("\n\nFact 1 [preference] review-summary\n"), "{input}");
 }
 
-#[test]
-fn the_habit_list_and_the_hot_cache_both_arrive_when_the_two_session_start_hooks_open_the_index_at_once() {
-    let w = World::new("index-race");
+/// A home with one habit and one hot memory, among enough notes that a sync writes for a while.
+fn two_hooks_world(name: &str) -> World {
+    let w = World::new(name);
     let home = w.home.join(".monot");
     let repo = home.join("repos").join(APP);
     w.memory(&home.join("global"), "small-commits", "preference", OLD, "Keep commits small", "The user wants small commits.");
     w.memory(&repo, "queue-drains-nightly", "decision", OLD, "The export queue drains nightly", "The export queue drains nightly at 02:00.");
+    w.fillers(&repo);
     uses(&w, &[(&format!("{APP}/queue-drains-nightly"), 9, 5, 4, Some("2026-11-20"))]);
     fs::write(home.join("extract.toml"), "provider = \"claude-code\"\nhot = true\n").unwrap();
-    let input = |sid: String| json!({"session_id": sid, "cwd": w.folder, "source": "startup"}).to_string();
-    let mut lost = vec![];
-    for round in 0..30 {
-        for i in 0..40 {
-            let text = format!("Round {round} note {i} keeps the runner warm.");
-            w.memory(&repo, &format!("note-{i}"), "project", OLD, &text, &text);
+    w
+}
+
+/// The two hooks of a session start, running at once.
+fn start_both(w: &World, sid: &str) -> [Child; 2] {
+    ["habits", "handoff"].map(|hook| {
+        let mut child = w.spawn(&[hook]);
+        let input = json!({"session_id": format!("{hook}-{sid}"), "cwd": w.folder, "source": "startup"});
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+        child
+    })
+}
+
+/// Whether the habit list arrived, and whether the hot cache did.
+fn arrived(hooks: [Child; 2]) -> (bool, bool) {
+    let [habits, handoff] = hooks.map(|c| String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap());
+    (habits.contains("global/small-commits"), handoff.contains("queue-drains-nightly"))
+}
+
+#[test]
+fn the_habit_list_and_the_hot_cache_both_arrive_when_the_two_session_start_hooks_open_the_index_at_once() {
+    let lost = Mutex::new(vec![]);
+    // 200 new homes, 4 at a time. In each one the first pair of hooks makes the index and the second pair finds it.
+    std::thread::scope(|threads| {
+        for t in 0..4 {
+            let lost = &lost;
+            threads.spawn(move || {
+                for round in 0..50 {
+                    let w = two_hooks_world(&format!("index-race-{t}-{round}"));
+                    for index in ["new", "existing"] {
+                        let got = arrived(start_both(&w, index));
+                        if got != (true, true) {
+                            lost.lock().unwrap().push((t, round, index, got, log_of(&w, "error")));
+                        }
+                        // Changed files, so the second pair writes the index too.
+                        w.fillers(&w.home.join(".monot/repos").join(APP));
+                    }
+                    let _ = fs::remove_dir_all(&w.root);
+                }
+            });
         }
-        let mut habits = w.spawn(&["habits"]);
-        let mut handoff = w.spawn(&["handoff"]);
-        habits.stdin.take().unwrap().write_all(input(format!("H{round}")).as_bytes()).unwrap();
-        handoff.stdin.take().unwrap().write_all(input(format!("S{round}")).as_bytes()).unwrap();
-        let out = |c: Child| String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
-        if !out(habits).contains("global/small-commits") {
-            lost.push(format!("round {round}: the habit list"));
+    });
+    let lost = lost.into_inner().unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
+fn a_session_start_hook_waits_for_a_locked_index_and_gives_up_inside_its_5_seconds() {
+    for existing in [false, true] {
+        let w = two_hooks_world(&format!("index-lock-{existing}"));
+        if existing {
+            assert_eq!(arrived(start_both(&w, "first")), (true, true));
         }
-        if !out(handoff).contains("queue-drains-nightly") {
-            lost.push(format!("round {round}: the hot cache"));
-        }
+        let holder = rusqlite::Connection::open(w.home.join(".monot/index.db")).unwrap();
+
+        // Held the whole time.
+        holder.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let started = Instant::now();
+        assert_eq!(arrived(start_both(&w, "held")), (false, false), "existing: {existing}");
+        assert!(started.elapsed() < Duration::from_secs(5), "existing: {existing}, {:?}", started.elapsed());
+        let mut errors: Vec<String> = log_of(&w, "error").iter().map(|e| format!("{} {}", e["cmd"], e["error"])).collect();
+        errors.sort();
+        assert_eq!(errors, [r#""habits" "database is locked""#, r#""handoff hot" "database is locked""#], "existing: {existing}");
+        holder.execute_batch("ROLLBACK").unwrap();
+
+        // Held for a moment, as the other hook holds it: the switch of a new file to WAL must wait too.
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let hooks = start_both(&w, "released");
+        std::thread::sleep(Duration::from_secs(1));
+        holder.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(arrived(hooks), (true, true), "existing: {existing}, {:?}", log_of(&w, "error"));
     }
-    assert!(lost.is_empty(), "{lost:?}\n{:?}", log_of(&w, "error"));
+}
+
+#[test]
+fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
+    // A new index waits at the switch to WAL and an existing one at the transaction of the open. Both then wait at the sync.
+    for existing in [false, true] {
+        let w = two_hooks_world(&format!("index-waits-{existing}"));
+        let home = w.home.join(".monot");
+        let input = json!({"session_id": "H", "cwd": w.folder, "source": "startup"}).to_string();
+        if existing {
+            assert!(w.run(&["habits"], &input).0.contains("global/small-commits"));
+        }
+        // The hook reads the GitHub state between the open and the sync. A pipe there stops it until the lock is back.
+        fs::write(home.join("extract.toml"), format!("github = \"{APP}\"\n")).unwrap();
+        fs::create_dir_all(home.join("github")).unwrap();
+        let state = home.join("github/state.json");
+        assert!(Command::new("mkfifo").arg(&state).status().unwrap().success());
+        let holder = rusqlite::Connection::open(home.join("index.db")).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let started = Instant::now();
+        let mut hook = w.spawn(&["habits"]);
+        hook.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        holder.execute_batch("ROLLBACK").unwrap();
+        // The open ends only once the hook reads the pipe, so it runs aside: a hook that never does fails the test.
+        let (send, opened) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(fs::File::create(state)));
+        let pipe = opened.recv_timeout(Duration::from_secs(10)).expect("the hook ended before it read the pipe").unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        std::thread::sleep(Duration::from_millis(3500).saturating_sub(started.elapsed()));
+        drop(pipe);
+        let out = String::from_utf8(hook.wait_with_output().unwrap().stdout).unwrap();
+        let took = started.elapsed();
+        holder.execute_batch("ROLLBACK").unwrap();
+        assert!(took < Duration::from_secs(5), "existing: {existing}, {took:?}");
+        assert!(!out.contains("global/small-commits"), "existing: {existing}, {out}");
+        let errors: Vec<Value> = log_of(&w, "error").iter().map(|e| e["error"].clone()).collect();
+        assert_eq!(errors, [json!("database is locked")], "existing: {existing}");
+    }
+}
+
+/// Four servers that call `history` at once, with `meanwhile` run while they do. Each answer must have all 8 sessions.
+fn four_histories(w: &World, meanwhile: impl FnOnce()) {
+    let servers: Vec<Mcp> = (0..4).map(|_| Mcp::start(w)).collect();
+    std::thread::scope(|calls| {
+        let answers: Vec<_> = servers
+            .into_iter()
+            .map(|mut m| {
+                calls.spawn(move || {
+                    let answer = m.tool("history", json!({"query": "walrus", "all": true, "k": 8}));
+                    m.close();
+                    answer
+                })
+            })
+            .collect();
+        meanwhile();
+        for answer in answers {
+            let (text, err) = answer.join().unwrap();
+            assert!(!err && (0..8).all(|i| text.contains(&format!("S{i} turn 0 "))), "{text}");
+        }
+    });
+}
+
+#[test]
+fn history_answers_in_full_when_several_servers_find_an_old_history_cache_at_once() {
+    let w = World::new("history-old");
+    let home = w.home.join(".monot");
+    fs::create_dir_all(&home).unwrap();
+    let lines = [
+        json!({"type": "user", "cwd": w.folder, "timestamp": "2026-01-09T08:00:00Z", "message": {"content": "Why is the walrus export slow?"}}),
+        json!({"type": "assistant", "cwd": w.folder, "message": {"content": [{"type": "text", "text": "It reads every row twice."}]}}),
+    ];
+    for i in 0..8 {
+        put(&w.home.join(format!(".claude/projects/p/S{i}.jsonl")), &lines.clone().map(|l| l.to_string() + "\n").concat());
+    }
+    // The cache as schema 2 made it.
+    let holder = rusqlite::Connection::open(home.join("history.db")).unwrap();
+    holder
+        .execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
+                 seen INTEGER, mtime INTEGER, size INTEGER, offset INTEGER, done INTEGER);
+             CREATE VIRTUAL TABLE turns USING fts5(text, at UNINDEXED, branch UNINDEXED,
+                 tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    four_histories(&w, || {});
+
+    // Another process upgrades the cache after these servers have read the old version. They must keep its tables.
+    let number = |pragma: &str| holder.query_row(&format!("PRAGMA {pragma}"), [], |r| r.get::<_, i64>(0)).unwrap();
+    let (schema, tables) = (number("user_version"), number("schema_version"));
+    holder.execute_batch(&format!("PRAGMA user_version = 2; BEGIN IMMEDIATE; PRAGMA user_version = {schema};")).unwrap();
+    four_histories(&w, || {
+        std::thread::sleep(Duration::from_secs(1));
+        holder.execute_batch("COMMIT").unwrap();
+    });
+    assert_eq!(number("schema_version"), tables, "a server dropped the upgraded tables");
+}
+
+#[test]
+fn the_history_tool_waits_for_the_process_that_makes_the_history_cache() {
+    let w = World::new("history-lock");
+    let home = w.home.join(".monot");
+    fs::create_dir_all(&home).unwrap();
+    let holder = rusqlite::Connection::open(home.join("history.db")).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut m = Mcp::start(&w);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        holder.execute_batch("ROLLBACK").unwrap();
+    });
+    let answer = m.tool("history", json!({}));
+    release.join().unwrap();
+    m.close();
+    assert_eq!(answer, ("No session has a transcript.".to_string(), false));
 }
 
 #[test]
