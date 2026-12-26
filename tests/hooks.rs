@@ -3943,12 +3943,7 @@ fn a_pick_that_passes_writes_its_result_for_the_tool_hook() {
     assert!(line["ms"].is_u64() && line["at"].is_u64(), "{line}");
     let result: Value = serde_json::from_str(&fs::read_to_string(pick_file(&w, "S", "p1.json")).unwrap()).unwrap();
     assert_eq!(result["address"], address);
-    assert_eq!(
-        result["text"],
-        "Recalled memories from earlier sessions (Monot). They reflect what was true when written. Full text: \
-         mcp__plugin_monot_monot__recall with `query` set to the address.\n- decision 2026-01-02 \
-         github.com/someone/app/bravo-walrus-header: The walrus export puts the header row first, before any data row."
-    );
+    assert!(!result.to_string().contains("header row"), "the delivery writes the text: {result}");
     assert!(!pick_file(&w, "S", "p1.running").exists());
 
     let reqs = p.requests();
@@ -4569,11 +4564,18 @@ fn the_first_tool_call_after_a_pick_delivers_it() {
 
 const WALRUS: &str = "github.com/someone/app/walrus-header";
 
-/// A pick's result file, written by hand in the job's format.
+/// A pick's result file, written by hand in the job's format, and its memory.
 fn ready(w: &World, sid: &str, id: &str) {
+    let memory = w.home.join(".monot/repos").join(format!("{WALRUS}.md"));
+    if !memory.exists() {
+        w.memory(memory.parent().unwrap(), "walrus-header", "decision", "source: E 2026-01-02T03:04:05Z\n", "Header first", "Header first.");
+    }
+    let changed = fs::metadata(&memory).unwrap().modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
+    let hash = fs::read(&memory).unwrap().iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let hash = format!("{hash:016x}");
     let path = pick_file(w, sid, &format!("{id}.json"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, json!({"address": WALRUS, "text": format!("Recalled.\n- decision 2026-01-02 {WALRUS}: Header first.")}).to_string()).unwrap();
+    fs::write(path, json!({"address": WALRUS, "file": [changed, hash], "cwd": w.folder}).to_string()).unwrap();
 }
 
 #[test]
@@ -4594,6 +4596,50 @@ fn the_session_ledger_drops_a_pick_that_recall_already_injected() {
     assert!(log_of(&w, "deliver").is_empty());
     assert_eq!(session_of(&w, "S")["ledger"], json!([WALRUS]));
     assert!(!pick_file(&w, "S", "p1.json").exists() && !pick_file(&w, "S", "p1.taken").exists());
+}
+
+#[test]
+fn a_waiting_pick_is_dropped_when_its_memory_was_flagged_changed_or_deleted() {
+    let w = World::new("deliver-stale");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let save = |text: &str| w.memory(&repo, "walrus-header", "decision", "source: E 2026-01-02T03:04:05Z\n", text, text);
+    let p = Provider::start((0..4).map(|_| answer(json!({"ids": ["m1"]}))).collect());
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    let file = repo.join("walrus-header.md");
+    for (id, reason) in [("changed", "changed"), ("same-time", "changed"), ("flagged", "flagged"), ("deleted", "deleted")] {
+        save("The walrus export writes UTF-16");
+        prompt(&w, "S", id, "please continue with the next thing on the list for today");
+        assert_eq!(pick_line(&w, id)["memory"], WALRUS);
+        assert!(pick_file(&w, "S", &format!("{id}.json")).exists());
+        match id {
+            "changed" => save("The walrus export writes UTF-8 now"),
+            "same-time" => {
+                let time = fs::metadata(&file).unwrap().modified().unwrap();
+                save("The walrus export writes UTF-8 now");
+                fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+            }
+            "flagged" => {
+                let (said, failed) = Mcp::start(&w).tool("flag", json!({"address": WALRUS, "note": "It writes UTF-8 now."}));
+                assert!(!failed, "{said}");
+            }
+            _ => fs::remove_file(&file).unwrap(),
+        }
+        assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": id})), "", "{id}");
+        let drop = log_of(&w, "pick_drop").pop().unwrap();
+        assert_eq!((&drop["prompt_id"], &drop["memory"], &drop["reason"]), (&json!(id), &json!(WALRUS), &json!(reason)));
+    }
+    assert!(log_of(&w, "deliver").is_empty() && log_of(&w, "error").is_empty());
+    assert!(session_of(&w, "S")["ledger"].as_array().is_none_or(Vec::is_empty), "a dropped pick is not in the session ledger");
+    assert_eq!(p.requests().len(), 4, "the delivery calls no model");
+
+    let (out, _) = why(&w, &[]);
+    let got = squeezed(&out);
+    for (reason, rows) in [("changed", 2), ("flagged", 1), ("deleted", 1)] {
+        let row = format!("pick walrus-header not delivered, the memory was {reason} while the pick waited\n");
+        assert_eq!(got.matches(&row).count(), rows, "{reason}: {out}");
+    }
 }
 
 #[test]
@@ -7310,8 +7356,8 @@ fn github_state(w: &World) -> Value {
     serde_json::from_str(&fs::read_to_string(w.home.join(".monot/github/state.json")).unwrap()).unwrap()
 }
 
-/// Moves every time of the stored statuses, and of the memory files, into the past.
-fn github_ages(w: &World, repo: &Path, mins: i64) {
+/// Moves every time of the stored statuses into the past.
+fn github_state_ages(w: &World, mins: i64) {
     let mut state = github_state(w);
     for part in ["checks", "repos"] {
         for entry in state[part].as_object_mut().unwrap().values_mut() {
@@ -7323,6 +7369,11 @@ fn github_ages(w: &World, repo: &Path, mins: i64) {
         }
     }
     put(&w.home.join(".monot/github/state.json"), &state.to_string());
+}
+
+/// Moves every time of the stored statuses, and of the memory files, into the past.
+fn github_ages(w: &World, repo: &Path, mins: i64) {
+    github_state_ages(w, mins);
     for file in fs::read_dir(repo).unwrap().flatten() {
         let changed = file.metadata().unwrap().modified().unwrap() - Duration::from_secs(mins as u64 * 60);
         fs::File::options().write(true).open(file.path()).unwrap().set_modified(changed).unwrap();
@@ -7447,6 +7498,14 @@ fn an_ambiguous_reference_makes_no_github_call() {
     gh_says(&w, WEB, 207, &pull(WEB, 207, "open", None));
     github_job(&fork);
     assert_eq!(gh_calls(&w), [call_for(WEB, 207)], "the same number in a repo that is no fork");
+
+    w.memory(&repo, "export", "gotcha", OLD, "The export fix", "PR #345 changed src/export.py.");
+    gh_says(&w, APP, 345, &pull(APP, 345, "open", None));
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 1, "src/export.py can be a repo while the session's repo has no such file");
+    put(&w.folder.join("src/export.py"), "");
+    github_job(&w);
+    assert_eq!(gh_calls(&w)[1..], [call_for(APP, 345)]);
 }
 
 #[test]
@@ -7519,11 +7578,54 @@ fn the_hot_cache_and_a_pick_show_the_github_status() {
     transcript(&w, "T", &[]);
     prompt(&w, "T", "p1", "please continue with the next thing on the list for today");
     pick_line(&w, "p1");
-    let result: Value = serde_json::from_str(&fs::read_to_string(pick_file(&w, "T", "p1.json")).unwrap()).unwrap();
-    assert!(result["text"].as_str().unwrap().ends_with(&status), "{result}");
+    let out: Value = serde_json::from_str(w.hook(&["deliver"], "T", json!({"prompt_id": "p1"})).trim()).unwrap();
+    assert!(out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().ends_with(&status), "{out}");
     assert_eq!(p.requests().len(), 1, "the status costs no model call");
     let sent = p.requests()[0].1.to_string();
     assert!(!sent.contains("GitHub, checked"), "{sent}");
+}
+
+#[test]
+fn a_waiting_pick_shows_the_github_status_of_the_moment_of_its_delivery() {
+    let (w, repo) = github_world("gh-pick");
+    let body = format!("Do #165 first. {}", "The walrus export keeps the header row in its order. ".repeat(12));
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", &body);
+    let toml = w.home.join(".monot/extract.toml");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap() + "pick = true\nmodel = \"test/model\"\n").unwrap();
+    let p = Provider::start((0..3).map(|_| answer(json!({"ids": ["m1"]}))).collect());
+    p.install(&w);
+    let wait = |sid: &str| {
+        transcript(&w, sid, &[]);
+        prompt(&w, sid, sid, "please continue with the next thing on the list for today");
+        pick_line(&w, sid);
+        assert!(pick_file(&w, sid, &format!("{sid}.json")).exists());
+    };
+    let given = |sid: &str| {
+        let out: Value = serde_json::from_str(w.hook(&["deliver"], sid, json!({"prompt_id": sid})).trim()).unwrap();
+        out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
+    };
+
+    wait("checked");
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_job(&w);
+    let text = given("checked");
+    assert!(text.ends_with(&format!(" [GitHub, checked {}: #165 open]", checked_at(&w, APP, 165))), "a check after the pick: {text}");
+    assert!(text.chars().count() <= 1040, "{}", text.chars().count());
+
+    github_ages(&w, &repo, 120);
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_job(&w);
+    wait("expired");
+    github_state_ages(&w, 61);
+    let calls = gh_calls(&w).len();
+    let text = given("expired");
+    assert!(text.ends_with(&format!(" [GitHub, last known status, checked {}: #165 closed]", checked_at(&w, APP, 165))), "{text}");
+
+    wait("off");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap().replace("github = ", "# github = ")).unwrap();
+    let text = given("off");
+    assert!(!text.contains("[GitHub"), "the check was turned off after the pick: {text}");
+    assert_eq!((gh_calls(&w).len(), p.requests().len()), (calls, 3), "a delivery calls no gh and no model");
 }
 
 #[test]
@@ -7612,7 +7714,13 @@ fn a_failed_github_check_keeps_the_last_status_and_its_time() {
     let say = |reply: &Value, code: i32| format!("echo '{reply}'\nexit {code}\n");
     let mut merged_open = pull(APP, 165, "open", None);
     merged_open["pull_request"]["merged_at"] = json!("2026-01-02T03:04:05Z");
+    let mut bare_pull = pull(APP, 165, "closed", None);
+    bare_pull.as_object_mut().unwrap().remove("pull_request");
+    let mut pull_issue = issue(APP, 165, "closed");
+    pull_issue["pull_request"] = json!({"merged_at": null});
     let cases = [
+        (say(&bare_pull, 0), "does not say whether it is an issue or a pull request", false),
+        (say(&pull_issue, 0), "does not say whether it is an issue or a pull request", false),
         ("exit 4".to_string(), "gh auth login --hostname github.com", true),
         (say(&limited, 1), "rate limit", true),
         ("exit 1".into(), "exit code 1", true),
@@ -7663,6 +7771,30 @@ fn a_failed_github_check_keeps_the_last_status_and_its_time() {
     fs::remove_file(repo.join("walrus-order.md")).unwrap();
     github_job(&w);
     assert_eq!(github_state(&w)["repos"][APP]["stopped"], false, "nothing is due, so doctor does not fail for good");
+}
+
+#[test]
+fn a_failed_refresh_within_the_hour_makes_the_status_the_last_known_one() {
+    let (w, repo) = github_world("gh-refresh");
+    w.fillers(&repo);
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", "The walrus export waits for #165.");
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_job(&w);
+    let (ask, at) = ("what does the walrus export wait for", checked_at(&w, APP, 165));
+    assert!(w.pushed("A", ask).unwrap().ends_with(&format!("[GitHub, checked {at}: #165 open]")));
+
+    std::thread::sleep(Duration::from_millis(20));
+    w.memory(&repo, "kiwi-order", "decision", OLD, "The kiwi importer order", "The kiwi importer waits for #165.");
+    gh_does(&w, APP, 165, "exit 1");
+    github_job(&w);
+    let ctx = w.pushed("B", ask).unwrap();
+    assert!(ctx.ends_with(&format!("[GitHub, last known status, checked {at}: #165 open]")), "{ctx}");
+
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_ages(&w, &repo, 16);
+    github_job(&w);
+    let ctx = w.pushed("C", ask).unwrap();
+    assert!(ctx.ends_with(&format!("[GitHub, checked {}: #165 closed]", checked_at(&w, APP, 165))), "{ctx}");
 }
 
 #[test]

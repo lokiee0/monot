@@ -579,6 +579,71 @@ fn the_dedupe_call_and_the_pick_run_at_high_effort() {
 }
 
 #[test]
+fn a_waiting_codex_pick_is_checked_again_at_its_delivery() {
+    let w = World::new("pick-stale");
+    w.settings(&format!("pick = true\ngithub = \"{APP}\"\n"));
+    w.reply(&codex_says(r#"{"ids": ["m1"]}"#));
+    let address = format!("{APP}/walrus-dump");
+    let file = w.monot(&format!("repos/{address}.md"));
+    let output = |args: &[&str], input: &str| {
+        let mut cmd = w.command(args);
+        cmd.current_dir(w.root.join("w"));
+        let out = w.start(cmd, input).wait_with_output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let deliver = || {
+        let input = json!({"session_id": "P", "turn_id": "p1", "cwd": w.root.join("w"), "transcript_path": w.root.join("picked.jsonl"), "hook_event_name": "PostToolUse", "tool_name": "Bash"});
+        output(&["deliver", "--codex"], &input.to_string())
+    };
+    let wait = || {
+        w.memory("walrus-dump", "The walrus dump waits for #165.");
+        let old = std::time::SystemTime::now() - Duration::from_secs(7200);
+        fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
+        w.pick("codex", "please continue with the next thing on the list for today", &session());
+        assert!(w.monot("picks/P/p1.json").exists(), "{}", w.log_text());
+    };
+    let checked = |mins: u64| {
+        let at = std::time::SystemTime::now() - Duration::from_secs(mins * 60);
+        let at = at.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let state = json!({"checks": {format!("{APP}#165"): {"kind": "issue", "state": "closed", "at": at, "tried": at}}});
+        fs::create_dir_all(w.monot("github")).unwrap();
+        fs::write(w.monot("github/state.json"), state.to_string()).unwrap();
+    };
+
+    for reason in ["changed", "flagged", "deleted"] {
+        wait();
+        match reason {
+            "changed" => w.memory("walrus-dump", "The walrus dump is done."),
+            "flagged" => {
+                let client = json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}});
+                let flag = json!({"name": "flag", "arguments": {"address": address, "note": "The dump is done."}});
+                let messages = [
+                    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": client}),
+                    json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                    json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": flag}),
+                ];
+                let said = output(&["mcp", "--codex"], &messages.map(|m| format!("{m}\n")).concat());
+                assert!(w.monot("flags.jsonl").exists(), "{said}");
+            }
+            _ => fs::remove_file(&file).unwrap(),
+        }
+        assert_eq!(deliver(), "", "{reason}");
+        let drop = w.log("pick_drop").pop().unwrap();
+        assert_eq!((&drop["memory"], &drop["reason"], &drop["coding_agent"]), (&json!(address), &json!(reason), &json!("codex")));
+        // A flag stays on the address, so each case starts without the flags of the one before.
+        for name in ["flags.jsonl", "index.db"] {
+            let _ = fs::remove_file(w.monot(name));
+        }
+    }
+
+    checked(0);
+    wait();
+    checked(61);
+    let text = deliver();
+    assert!(text.contains("waits for #165. [GitHub, last known status, checked ") && text.contains(": #165 closed]"), "{text}");
+}
+
+#[test]
 fn a_failed_codex_call_is_a_strike_or_stops_the_run() {
     let failed = |message: &str| {
         let event = json!({"type": "turn.failed", "error": {"message": message}});

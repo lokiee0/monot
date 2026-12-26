@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-/// A status expires after this long: the job looks it up again, and until then a line calls it the last known one.
+/// A status expires after this long: the job looks it up again, and until then a line calls it the last known status.
 const FRESH_MS: u64 = 60 * 60 * 1000;
 /// After a failure that is not about one reference, the job leaves the repo alone for this long.
 const WAIT_MS: u64 = 15 * 60 * 1000;
@@ -31,16 +31,16 @@ static REPO: LazyLock<Regex> =
 static URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)https?://([a-z0-9.-]+/[a-z0-9_.-]+/[a-z0-9_.-]+)/(?:issues|pull)/([1-9][0-9]{0,8})\b").unwrap()
 });
-static ANY_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").unwrap());
 static CROSS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\w.-]+/[\w.-]+)#([1-9][0-9]{0,8})\b").unwrap());
 static BARE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(\bPRs?\s*#?|\b(?:[Ii]ssues?|[Pp]ull [Rr]equests?)\s+#|#)([1-9][0-9]{0,8})\b").unwrap()
 });
 /// The word before a number, also with a colon between them, as in `color: #333`.
 static WORD_BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*[^\s.,;:)])(?:[:=]\s*|\s+)$").unwrap());
-/// A path, such as `src/main.rs`, reads like a repo, so it counts as one.
-static REPO_AFTER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\W?\s+(?:of|in|on|from|for)\s+\W?[\w.-]+/[\w.-]").unwrap());
+/// A text with a slash: a link, the name of a repo or a path.
+static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(https?://)?([\w.-]+(?::\d+)?(?:/[\w.-]+)+)").unwrap());
+/// The end of a sentence. A small letter goes on with it, as in `i.e. acme/web`, and so does a new line.
+static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?]\s+[^a-z\s]").unwrap());
 /// Words that make the number after them something other than an issue or pull request of the repo.
 const OTHER_THINGS: [&str; 34] = [
     "attempt", "background", "border", "build", "case", "chapter", "color", "colour", "comment", "discussion", "figure",
@@ -111,6 +111,8 @@ pub struct Checks {
     enabled: Vec<String>,
     /// The session's repo, when a bare number in its memories can only mean that repo.
     own: Option<String>,
+    /// The folder of the session's repo, which tells a path of it from the name of another repo.
+    folder: PathBuf,
     state: State,
     now: i64,
 }
@@ -123,6 +125,7 @@ impl Checks {
         }
         Checks {
             own: repo.filter(|r| enabled.contains(&r.identity) && !r.may_be_fork()).map(|r| r.identity.clone()),
+            folder: repo.map(|r| r.folder.clone()).unwrap_or_default(),
             state: load(home),
             now: crate::now_ms() as i64,
             enabled,
@@ -133,9 +136,9 @@ impl Checks {
     /// that is on, and in a memory of the session's own repo also `#165`, `PR 165` and `issue #165`.
     ///
     /// Left out as ambiguous: a bare number in a global or built-in memory, in another repo's memory, or in a repo that may
-    /// be a fork; `owner/repo#12`; a number beside another repo's name, or one that the memory also gives for another repo;
-    /// `#5` and `#123456` alone (a rank, a colour); `issue 165` without a `#`; a number inside a longer token; and a number
-    /// after a word such as "step" or "run". A handoff record has none, since it is rewritten after each turn.
+    /// be a fork; `owner/repo#12`; a number in a sentence that names another repo (`names_other_repo`), everywhere in the
+    /// memory; `#5`, `#123456` and `"#333"` alone (a rank, a colour); `issue 165` without a `#`; a number inside a longer
+    /// token; and a number after a word such as "step" or "run". A handoff record has none, since it is rewritten after each turn.
     fn references(&self, address: &str, text: &str) -> Vec<String> {
         if address.contains("/handoffs/") {
             return vec![];
@@ -155,20 +158,17 @@ impl Checks {
             address.strip_prefix(own).and_then(|rest| rest.strip_prefix('/')).is_some_and(|stem| !stem.contains('/'))
         });
         if let Some(own) = own {
-            // A link still reads as a repo beside a number, as in `#165 in https://github.com/other/repo`.
-            let text = ANY_URL.replace_all(text, |c: &regex::Captures| format!("o/r{}", " ".repeat(c[0].len() - 3)));
-            for c in CROSS.captures_iter(&text) {
+            for c in CROSS.captures_iter(text) {
                 if !own.ends_with(&format!("/{}", c[1].to_lowercase())) {
                     elsewhere.insert(c[2].to_string());
                 }
             }
-            for c in BARE.captures_iter(&text) {
-                let whole = c.get(0).unwrap();
-                if beside_repo(&text[..whole.start()], &text[whole.end()..]) {
+            for c in BARE.captures_iter(text) {
+                if names_other_repo(sentence(text, c.get(0).unwrap()), own, &self.folder) {
                     elsewhere.insert(c[2].to_string());
                 }
             }
-            for c in BARE.captures_iter(&text) {
+            for c in BARE.captures_iter(text) {
                 let whole = c.get(0).unwrap();
                 if !elsewhere.contains(&c[2]) && plain(&text[..whole.start()], &c[1], &c[2], &text[whole.end()..]) {
                     found.push((whole.start(), format!("{own}#{}", &c[2])));
@@ -208,9 +208,9 @@ impl Checks {
             .unwrap_or_default()
     }
 
-    /// Each group takes the time of its oldest check.
+    /// Each group takes the time of its oldest check. A check is old when it expired or when a later lookup failed.
     fn render(&self, known: &[(String, &Check)], left_out: usize) -> String {
-        let (old, fresh): (Vec<_>, Vec<_>) = known.iter().partition(|(_, c)| self.expired(c.at));
+        let (old, fresh): (Vec<_>, Vec<_>) = known.iter().partition(|(_, c)| self.expired(c.at) || c.tried > c.at);
         let groups: Vec<String> = [("checked", fresh), ("last known status, checked", old)]
             .into_iter()
             .filter(|(_, group)| !group.is_empty())
@@ -257,14 +257,37 @@ fn time(ms: i64) -> String {
     record::iso((ms / 1000) as u64)
 }
 
-/// Whether another repo's name can stand directly before or after a number.
-fn beside_repo(before: &str, after: &str) -> bool {
-    WORD_BEFORE.captures(before).is_some_and(|c| c[1].contains('/')) || REPO_AFTER.is_match(after)
+/// The sentence around a number.
+fn sentence<'a>(text: &'a str, number: regex::Match) -> &'a str {
+    let mut start = 0;
+    for end in SENTENCE_END.find_iter(text) {
+        if end.start() < number.start() {
+            start = end.start();
+        } else if end.end() > number.end() {
+            return &text[start..end.end()];
+        }
+    }
+    &text[start..]
+}
+
+/// Whether a sentence holds a link, `owner/repo`, or a host with an owner and a repo, that is not the session's repo. A
+/// file or a folder of that repo, such as `src/main.rs`, is no repo.
+fn names_other_repo(sentence: &str, own: &str, folder: &Path) -> bool {
+    NAME.captures_iter(sentence).any(|c| {
+        let name = c[2].trim_end_matches('.');
+        let host = c.get(1).is_some() || name.split('/').next().is_some_and(|first| first.trim_matches('.').contains('.'));
+        let lower = name.to_lowercase();
+        (host || name.matches('/').count() == 1)
+            && !own.ends_with(&format!("/{lower}"))
+            && !format!("{lower}/").starts_with(&format!("{own}/"))
+            && !folder.join(name).exists()
+    })
 }
 
 /// Whether a bare number reads as a GitHub reference where it stands; `references` lists what does not.
 fn plain(before: &str, mark: &str, number: &str, after: &str) -> bool {
-    let opens = |c: char| c.is_whitespace() || "([{,;:\"'`*|".contains(c);
+    // A colour often stands in quotes, as in `fill="#333"`.
+    let opens = |c: char| c.is_whitespace() || "([{,;:*|".contains(c) || (mark != "#" && "\"'`".contains(c));
     let mut next = after.chars();
     let joined = match next.next() {
         Some('%') => true,
@@ -276,7 +299,9 @@ fn plain(before: &str, mark: &str, number: &str, after: &str) -> bool {
         let word = word.trim_matches(|c: char| !c.is_alphanumeric());
         OTHER_THINGS.contains(&word.strip_suffix('s').unwrap_or(word))
     });
+    let in_link = before.rsplit(char::is_whitespace).next().is_some_and(|word| word.contains("://"));
     before.chars().next_back().is_none_or(opens)
+        && !in_link
         && !joined
         && !other_thing
         && (mark != "#" || (2..=5).contains(&number.len()))
@@ -383,7 +408,8 @@ enum Fail {
     Repo(String),
 }
 
-/// One `gh api` call. It gets the host, the owner, the repo and the number, and runs in Monot's own folder.
+/// One `gh api` call. Its arguments hold only the host, the owner, the repo and the number, and its input is empty. It
+/// runs in Monot's own folder, with the user's environment, because `gh` needs the login, proxy and certificate settings.
 fn look_up(dir: &Path, repo: &str, number: u64) -> Result<(&'static str, &'static str), Fail> {
     let (host, name) = repo.split_once('/').unwrap_or_default();
     let mut cmd = Command::new("gh");
@@ -421,12 +447,14 @@ fn read(repo: &str, number: u64, code: i32, out: &str) -> Result<(&'static str, 
         });
     }
     let page = reply["html_url"].as_str().unwrap_or("").to_lowercase();
-    let asked = ["issues", "pull"].iter().any(|kind| page == format!("https://{repo}/{kind}/{number}"));
-    if !asked || reply["number"] != number {
+    let named = [("issue", "issues"), ("pull", "pull")].into_iter().find(|(_, path)| page == format!("https://{repo}/{path}/{number}"));
+    let Some((kind, _)) = named.filter(|_| reply["number"] == number) else {
         return Err(Fail::Reference(format!("the answer for #{number} is not about that issue of this repo; it may have moved")));
-    }
+    };
     let pull = &reply["pull_request"];
-    let kind = if pull.is_object() { "pull" } else { "issue" };
+    if pull.is_object() != (kind == "pull") {
+        return Err(Fail::Reference(format!("the answer for #{number} does not say whether it is an issue or a pull request")));
+    }
     match (reply["state"].as_str(), pull["merged_at"].is_string()) {
         (Some("open"), false) => Ok((kind, "open")),
         (Some("closed"), false) => Ok((kind, "closed")),
@@ -475,6 +503,7 @@ mod tests {
         Checks {
             enabled: vec![OWN.into(), "github.com/acme/web".into()],
             own: Some(OWN.into()),
+            folder: env!("CARGO_MANIFEST_DIR").into(),
             state: State {
                 checks: states.iter().map(|(key, kind, state, at)| (key.to_string(), check(kind, state, *at))).collect(),
                 ..State::default()
@@ -499,11 +528,23 @@ mod tests {
             ("https://github.com/acme/web/pull/12, so #12 waits", "web#12"),
             ("other/repo#12 blocks us, and #12 too", ""),
             ("PR #165 in https://github.com/acme/web, #12 in acme/web.api, acme/web: #13, `#14` in `acme/web`", ""),
-            ("See #165 in other/repo; #165 blocks the rollout, #166 does not", "166"),
+            ("See #165 in other/repo. #165 blocks the rollout, #166 does not", "166"),
+            ("Track issue #643 in the other repository example/web.", ""),
+            ("Track issue #643 in the other repository, i.e. example/web. PR #165 is ours", "165"),
+            ("In example/web the team tracks issue #643. PR #165 is ours", "165"),
+            ("Open in acme/web\n#13 and\n- PR 14", ""),
+            ("#12 in vercel/next.js, and see github.com/other/repo.git for PR 14", ""),
+            ("Track issue #345 in http://gitlab/acme/web.", ""),
+            ("See https://github.com/acme/exporter/issues?q=label:#333 for the rest", ""),
+            ("PR #345 changed src/github.rs.", "345"),
+            ("PR #345 changed src/api/routes.rs and ./src/api/users.rs.", "345"),
+            ("#166 follows https://github.com/acme/exporter/pull/165 of acme/exporter", "166 165"),
             // A rank, a colour, a number that is part of something else.
             ("the #1 reason, #5, #123456, #000165, #165abc, #12.5, #50%, abc#165, &#165;", ""),
             ("issue 165, pull 165, PR one, version 165", ""),
             ("color: #333, background:#999, border: 1px solid #444, step: #12", ""),
+            ("fill=\"#333\" stroke='#444' color: \"#555\", color: `#666`", ""),
+            ("\"PR #165 first\"", "165"),
             ("step #12, run #165, build #1234, Linear #165, comment #12, **task** #12", ""),
         ] {
             assert_eq!(own(text), numbers, "{text}");
