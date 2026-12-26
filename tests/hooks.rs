@@ -2929,28 +2929,79 @@ fn a_rewrite_from_a_flag_is_as_old_as_the_flag() {
 }
 
 #[test]
-fn a_flag_that_arrives_during_the_merge_call_is_not_cleared_by_the_older_note() {
-    let (w, repo) = corrected_world("reflagged", "The walrus export writes UTF-16", 180);
-    let yesterday = SystemTime::now() - Duration::from_secs(86_400);
-    fs::File::options().write(true).open(repo.join("walrus-encoding.md")).unwrap().set_modified(yesterday).unwrap();
-    flag_walrus(&w, 60);
-    let stored = read(&repo, "walrus-encoding");
-    let decisions = json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, utf16(1, "reconcile")]);
-    let replies = vec![answer(json!({"facts": [walrus_fact("gotcha", "kiwi-note", "kiwi rows")]})), answer(json!({"decisions": decisions}))];
-    let world = w.clone();
-    let p = Provider::start_with(replies, move |i| {
-        if i == 1 {
-            let args = json!({"address": format!("{APP}/walrus-encoding"), "note": "It writes Latin-1 now."});
-            assert!(!Mcp::start(&world).tool("flag", args).1);
+fn a_flag_that_arrives_during_the_merge_call_holds_back_the_older_note() {
+    // The note rewrites its own memory, or another one.
+    for noted in ["walrus-encoding", "kiwi-rows"] {
+        let (w, repo) = corrected_world(&format!("reflagged-{noted}"), "The walrus export writes UTF-16", 180);
+        if noted == "kiwi-rows" {
+            w.memory(&repo, noted, "gotcha", OLD, "Kiwi rows drop nulls", "Kiwi rows drop nulls.");
         }
-    });
-    extraction_on(&w, &p);
-    w.turn("C", &[ago(30, user("Check the walrus export")), ago(29, said("Noted.", None))], "");
-    extracted_to_end(&w, "C");
+        for stem in ["walrus-encoding", noted] {
+            fs::File::options().write(true).open(repo.join(format!("{stem}.md"))).unwrap().set_modified(SystemTime::now() - Duration::from_secs(86_400)).unwrap();
+        }
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 3_600_000;
+        put(&w.home.join(".monot/flags.jsonl"), &format!("{}\n", json!({"address": format!("{APP}/{noted}"), "note": "The walrus export writes UTF-8.", "session": "F", "at": at})));
+        let stored = read(&repo, "walrus-encoding");
+        let decisions = json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, utf16(1, "reconcile")]);
+        let replies = vec![answer(json!({"facts": [walrus_fact("gotcha", "walrus-gzip", "gzip")]})), answer(json!({"decisions": decisions}))];
+        let world = w.clone();
+        let p = Provider::start_with(replies, move |i| {
+            if i == 1 {
+                let args = json!({"address": format!("{APP}/{noted}"), "note": "It writes Latin-1 now."});
+                assert!(!Mcp::start(&world).tool("flag", args).1);
+            }
+        });
+        extraction_on(&w, &p);
+        w.turn("C", &[ago(30, user("Check the walrus export")), ago(29, said("Noted.", None))], "");
+        extracted_to_end(&w, "C");
 
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{noted}");
+        let line = log_of(&w, "dedupe").into_iter().find(|e| e["address"] == format!("{APP}/walrus-encoding") && e["why"] == "older");
+        assert!(line.is_some(), "{noted}: {:?}", log_of(&w, "dedupe"));
+    }
+}
+
+#[test]
+fn a_status_check_does_not_move_a_newer_memory_to_the_end_of_its_old_session() {
+    let (w, repo) = corrected_world("checked-old-session", "The walrus export writes UTF-8", 10);
+    // Stated two hours ago, by a session that ran until ten minutes ago.
+    let file = repo.join("walrus-encoding.md");
+    let text = fs::read_to_string(&file).unwrap().replacen("updated: ", &format!("turn: B {}\nupdated: ", mins_ago(120)), 1);
+    fs::write(&file, text).unwrap();
+    finish_walrus_session(&w, "A", walrus_fact("state", "walrus-utf16", "UTF-16"), (90, 89), 1, json!([utf16(0, "reconcile")]));
+    let mut correction = utf16(0, "replace");
+    correction["description"] = json!("The walrus export writes Latin-1");
+    correction["body"] = json!("The walrus export writes Latin-1 files.");
+    finish_walrus_session(&w, "B", walrus_fact("gotcha", "walrus-latin", "Latin-1"), (60, 59), 1, json!([correction]));
+    let text = read(&repo, "walrus-encoding");
+    assert!(text.ends_with("\n\nThe walrus export writes Latin-1 files.\n"), "{text}");
+}
+
+#[test]
+fn a_raised_rule_is_as_new_as_the_session_that_typed_it_again() {
+    let (w, repo) = rules_world("raise-newer");
+    stored_rule(&w, &repo, "walrus-encoding", "brief");
+    let file = repo.join("walrus-encoding.md");
+    let text = fs::read_to_string(&file).unwrap().replacen("source: ", &format!("turn: E0 {}\nsource: ", mins_ago(300)), 1);
+    fs::write(&file, text).unwrap();
+    let session = |sid: &str, typed: &str, mins: u64, action: &str| {
+        let mut decision = verdict(0, action, &format!("{APP}/walrus-encoding"));
+        if action == "replace" {
+            decision["description"] = json!(typed);
+            decision["body"] = json!(format!("{typed}."));
+        }
+        let p = Provider::start(vec![
+            answer(json!({"facts": [with_turn(a_rule(&format!("same-{sid}"), typed), json!(0))]})),
+            answer(json!({"decisions": [decision]})),
+        ]);
+        extraction_on(&w, &p);
+        w.turn(sid, &[ago(mins, user(&format!("Please {typed}."))), ago(mins - 1, said("Done.", None))], "");
+        extracted_to_end(&w, sid);
+    };
+    session("A", "keep the old names", 60, "skip");
+    let stored = read(&repo, "walrus-encoding");
+    session("B", "never keep the old names", 120, "replace");
     assert_eq!(read(&repo, "walrus-encoding"), stored);
-    let line = log_of(&w, "dedupe").into_iter().find(|e| e["address"] == format!("{APP}/walrus-encoding")).unwrap();
-    assert_eq!(line["why"], "older", "{line}");
 }
 
 #[test]

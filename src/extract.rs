@@ -875,14 +875,17 @@ fn store(run: Run) -> Result<Value, Fail> {
     decided.retain(|d| !gone.contains(&d.fact));
     let stored = |address: &str| fs::read_to_string(path_of(address)).ok().map(|text| index::parse(&text));
     // Of each memory that this run may rewrite, before any write: its newest flag, read now as a flag can arrive during
-    // the dedupe call, and, but for a state, the time of its turn line.
+    // the dedupe call, and, but for a state, the time of its turn line. A later session that only confirmed a memory
+    // left the older line in place, so the line counts when its session also wrote the memory last.
     let time_of = |line: &str| line.split_whitespace().nth(1).and_then(turn::ms_of);
     let (mut flag_times, mut turn_times) = (HashMap::new(), HashMap::new());
     for &address in before.keys() {
         if let Some((at, _)) = ix.flag_of(address)? {
             flag_times.insert(address.to_string(), at);
         }
-        if let Some(at) = stored(address).filter(|m| m.kind != "state").and_then(|m| time_of(&m.turn)) {
+        let sid_of = |line: &str| line.split_whitespace().next().map(str::to_string);
+        let stated = |m: &Memory| m.kind != "state" && sid_of(&m.turn) == sid_of(if m.updated.is_empty() { &m.source } else { &m.updated });
+        if let Some(at) = stored(address).filter(stated).and_then(|m| time_of(&m.turn)) {
             turn_times.insert(address.to_string(), at);
         }
     }
@@ -989,7 +992,10 @@ fn store(run: Run) -> Result<Value, Fail> {
         let (description, body) = with_full_paths(kind, &d.description, &d.body, line);
         let scope = if d.address.starts_with("global/") { "global" } else { e.identity.as_str() };
         let f = facts.get(d.fact);
-        let last = stored(&d.address).and_then(|m| [m.updated, m.source].iter().find_map(|s| turn::ms_of(s.split_whitespace().nth(1)?)));
+        // With a turn line the memory's time is that turn's, not the end of the session that wrote it.
+        let last = turn_times.get(d.address.as_str()).copied().or_else(|| {
+            stored(&d.address).and_then(|m| [m.updated, m.source].iter().find_map(|s| time_of(s)))
+        });
         // An older status can add a detail to a newer memory, whose time must not go back.
         let dated = f.map(|f| Fact { seen: f.seen.max(f.seen.and(last)), ..f.clone() });
         // A turn line says when a memory was stated. Under a later time, of a status checked again or of a newer memory,
@@ -1130,7 +1136,7 @@ fn store(run: Run) -> Result<Value, Fail> {
             let note = i.checked_sub(facts.len()).and_then(|k| flagged.get(k)).and_then(|(c, _)| Some((&c.address, c.flag.as_ref()?.0)));
             let outdated = |c: &Candidate| {
                 note.is_some_and(|(own_address, at)| {
-                    flag_times.get(&c.address).is_some_and(|&newest| newest > at)
+                    [own_address, &c.address].iter().any(|&a| flag_times.get(a).is_some_and(|&newest| newest > at))
                         || *own_address != c.address && turn_times.get(c.address.as_str()).copied().unwrap_or_else(|| stamped(c)) > at
                 })
             };
