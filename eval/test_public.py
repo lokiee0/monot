@@ -255,7 +255,7 @@ class PublicSetTest(unittest.TestCase):
                          "no label of the tiny set names the preference")
 
     def test_the_scratch_world_is_in_a_folder_that_names_nobody(self):
-        runtime = tempfile.mkdtemp()
+        runtime = tempfile.mkdtemp(dir=public.scratch_dir())
         self.addCleanup(shutil.rmtree, runtime)
         noise = os.path.join(runtime, "tmp", "x")
         os.makedirs(noise)
@@ -266,6 +266,14 @@ class PublicSetTest(unittest.TestCase):
                 self.assertNotEqual(public.scratch_dir(), os.path.realpath(noise), "and so is a folder below a tmp/")
             with unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR=os.path.expanduser("~")):
                 self.assertNotEqual(public.scratch_dir(), os.path.realpath(os.path.expanduser("~")), "the home names its user")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS has a per-user temporary directory")
+    def test_scratch_outside_a_tmp_checkout(self):
+        with tempfile.TemporaryDirectory() as root:
+            with unittest.mock.patch.object(public, "REPO", os.path.join(root, "tmp", "clone")), \
+                    unittest.mock.patch.object(tempfile, "gettempdir", return_value="/tmp"), \
+                    unittest.mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/tmp"):
+                self.assertNotIn("/tmp/", public.scratch_dir())
 
     def test_pick_jobs_count_each_job_that_did_not_end_cleanly(self):
         job = lambda sid, **more: dict(dict(event="pick", session=sid, prompt_id="t0", memory=None, skip=None), **more)

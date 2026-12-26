@@ -26,7 +26,9 @@ The replay builds a scratch home and removes it at the end. The binary runs with
 
 For a run with picks the scratch home also gets a link to the login of `claude`: the Keychain folder on macOS, and `~/.claude/.credentials.json` on Linux. Through the link `claude` uses your real login as in a normal session, so it can renew the login there.
 
-The scratch home goes into the first of these folders that is outside your home and that the binary can work in: the temp folder, `$XDG_RUNTIME_DIR`, `/dev/shm`. The binary drops every path that holds `/tmp/`, so the temp folder of most Linux machines is out. When none of the three fits, the scratch home goes under `target/` of the checkout.
+The replay uses the first suitable folder outside your home. It tries the temp folder, `$XDG_RUNTIME_DIR`, `/dev/shm` and the checkout's `target/` in that order.
+Monot ignores paths that contain `/tmp/`. On macOS the replay also tries the folder from `getconf DARWIN_USER_TEMP_DIR`.
+If no folder fits, the replay stops. On Linux this can happen when the checkout is under `/tmp/` and the other folders are unavailable.
 
 A pick request holds the names and descriptions of the set's memories, the session so far and the prompt, and in the session's tool calls the path of the scratch home. Under `target/` that path holds the path of your checkout, so the request then names whatever that path names, such as your user name.
 
@@ -250,12 +252,15 @@ The JSON has 12 rows under `rows`. Each row names the client, case, arm, model, 
 The runner strips surrounding space, backticks, quotes and one final period, then compares the answer with `expected`.
 The setting `TZ=UTC` must match exactly. The encoding and the garden name can use either case.
 Both encodings together or extra words count as wrong.
+If the client gives no final answer, `correct` and `unnecessary_calls` are `unknown`.
+The runner keeps known token counts and stops before the next session.
 `unnecessary_calls` counts each tool call once if its file or query matches a term in `unnecessary`.
 The useful case counts repeated diagnosis. The irrelevant case counts calls about the export even if the answer is right.
 
 For the outdated case, `old_memory` records `injection`, `pick`, `search`, `exact_warned`, `exact_unmarked` and `direct_read`.
 `direct_read` records a file or shell result that shows the memory outside `recall`.
 `reached` means at least one route delivered the old memory. A query alone does not count.
+Without a final answer, the runner keeps any delivery it saw. A missing search or read result is `unknown`.
 If Claude Code gives no confirmation of hook delivery, the runner reports the affected routes as `unknown` and stops.
 `client_tokens` includes cached input and output. `monot_tokens` counts pick and extraction usage from the log once.
 The runner checks each Monot model reply for missing usage fields before Monot adds the counts.

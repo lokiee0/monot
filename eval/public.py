@@ -167,6 +167,10 @@ def scratch_dir():
     os.makedirs(tmp, exist_ok=True)
     if fits(tmp):
         return tmp
+    if sys.platform == "darwin":
+        runtime = os.path.realpath(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip())
+        if not (runtime + "/").startswith(home) and fits(runtime):
+            return runtime
     sys.exit("the binary reads %s as noise, so the replay cannot run there: move the checkout" % tmp)
 
 

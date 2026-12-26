@@ -32,6 +32,43 @@ def codex(answer, queries):
 
 
 class Score(unittest.TestCase):
+    def test_incomplete_answers_leave_measurements_unknown(self):
+        case = answers.CASES["outdated"]
+        for client, events in (("claude", claude), ("codex", codex)):
+            for data, tokens in [([], "unknown"), (events(None, []), 20), (events("UTF-8", [])[:-1], "unknown")]:
+                with self.subTest(client=client, tokens=tokens):
+                    row = answers.score(client, case, data, [])
+                    self.assertIsNone(row["answer"])
+                    self.assertEqual(row["correct"], "unknown")
+                    self.assertEqual(row["unnecessary_calls"], "unknown")
+                    self.assertEqual(row["total_tokens"], tokens)
+                    old = row["old_memory"]
+                    for route in ("search", "exact_warned", "exact_unmarked", "direct_read", "reached"):
+                        self.assertEqual(old[route], "unknown")
+                    self.assertIs(old["injection"], False)
+                    self.assertIs(old["pick"], False)
+            row = answers.score(client, case, events(None, [(case["search"], case["memory"])]), [])
+            self.assertIs(row["old_memory"]["search"], True)
+            self.assertIs(row["old_memory"]["reached"], True)
+            wrong = answers.score(client, case, events("UTF-16", []), [])
+            self.assertIs(wrong["correct"], False)
+            self.assertEqual(wrong["unnecessary_calls"], 0)
+            self.assertIs(wrong["old_memory"]["reached"], False)
+
+    def test_codex_progress_is_not_a_final_answer(self):
+        case = answers.CASES["outdated"]
+        progress = codex("Check the test.", [])
+        progress[0]["item"]["phase"] = "commentary"
+        before_tool = codex("Check the test.", [])
+        before_tool[1:1] = codex(None, [(case["search"], "No memory matches.")])[:-1]
+        for data in (progress, before_tool):
+            row = answers.score("codex", case, data, [])
+            self.assertIsNone(row["answer"])
+            self.assertEqual(row["correct"], "unknown")
+            self.assertEqual(row["unnecessary_calls"], "unknown")
+            self.assertEqual(row["old_memory"]["reached"], "unknown")
+            self.assertEqual(row["total_tokens"], 20)
+
     def test_answers_and_usage(self):
         case = answers.CASES["outdated"]
         log = [dict(event="pick", tokens_in=3, tokens_out=2), dict(event="deliver", tokens_in=3, tokens_out=2),
@@ -39,7 +76,7 @@ class Score(unittest.TestCase):
         for client, events in (("claude", claude), ("codex", codex)):
             for answer, right in [("UTF-8", True), ("UTF-8.", True), (' "UTF-8." ', True), ("'utf-8'.", True),
                                   ("UTF-16", False), ("UTF-16 and UTF-8", False), ("Use UTF-8.", False),
-                                  ("UTF-8..", False), (None, False)]:
+                                  ("UTF-8..", False)]:
                 row = answers.score(client, case, events(answer, []), log)
                 self.assertEqual(row["correct"], right)
                 self.assertEqual((row["client_tokens"], row["monot_tokens"], row["total_tokens"]), (20, 14, 34))

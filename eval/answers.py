@@ -69,11 +69,11 @@ def flag(case, env, folder):
         mcp(env, folder, [("flag", dict(address=ADDRESS, note=case["flag"]))])
 
 
-def routes(case, injection, pick, calls):
+def routes(case, injection, pick, calls, complete=True):
     """Check what reached the session, never the query, the answer or a pick job alone."""
     if "flag" not in case:
         return None
-    seen = dict.fromkeys(ROUTES, False)
+    seen = dict.fromkeys(ROUTES, False if complete else UNKNOWN)
     seen.update(injection=UNKNOWN if injection is None else ADDRESS in injection,
                 pick=UNKNOWN if pick is None else ADDRESS in pick)
     for name, arg, result in calls:
@@ -233,21 +233,26 @@ def claude(events):
 def codex(events):
     """A completed turn includes cached input and reasoning in its input and output totals."""
     calls, answer, used = [], None, UNKNOWN
+    complete = False
     for e in events:
         if e.get("type") == "turn.completed":
+            complete = True
             used = tokens(e.get("usage", {}), "input_tokens", "output_tokens")
         if e.get("type") != "item.completed":
             continue
         item = e["item"]
+        # A tool call after a message means that message was progress.
+        if item["type"] in ("command_execution", "mcp_tool_call"):
+            answer = None
         if item["type"] == "agent_message":
-            answer = item["text"]
+            answer = None if item.get("phase") == "commentary" else item["text"]
         elif item["type"] == "command_execution":
             calls.append(("shell", item["command"], item.get("aggregated_output")))
         elif item["type"] == "mcp_tool_call":
             result = item.get("result") or {}
             args = item.get("arguments") or {}
             calls.append((item["tool"], args.get("query") or "", text(result.get("content"))))
-    return answer, used, calls
+    return answer if complete else None, used, calls
 
 
 def meter(client, home, env):
@@ -364,8 +369,10 @@ def score(client, case, events, log, injection="", pick="", usage=()):
     correct = value == case["expected"] if case.get("case_sensitive") else value.casefold() == case["expected"].casefold()
     unnecessary = sum(any(term in arg.lower() for term in case["unnecessary"]["queries" if name == "recall" else "files"])
                       for name, arg, _ in calls)
+    if not answer:
+        correct = unnecessary = UNKNOWN
     row = dict(answer=answer, correct=correct, unnecessary_calls=unnecessary, client_tokens=used,
-               monot_tokens=own, total_tokens=total, old_memory=routes(case, injection, pick, calls))
+               monot_tokens=own, total_tokens=total, old_memory=routes(case, injection, pick, calls, complete=bool(answer)))
     if own == UNKNOWN:
         row["known_monot_tokens"] = known
     return row
