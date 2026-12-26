@@ -252,10 +252,18 @@ def meter(client, home, env):
     mark.touch()
     shim.write_text("#!" + sys.executable + "\n" + """
 import json, subprocess, sys
-reply = subprocess.run([%r, *sys.argv[1:]], stdout=subprocess.PIPE, timeout=295)
+def record(count):
+    with open(%r, "a") as f:
+        print(json.dumps(count), file=f)
+try:
+    reply = subprocess.run([%r, *sys.argv[1:]], stdout=subprocess.PIPE, timeout=295)
+except (OSError, subprocess.SubprocessError):
+    record(None)
+    raise
 def event(line):
     try:
-        return json.loads(line)
+        value = json.loads(line)
+        return value if isinstance(value, dict) else {}
     except ValueError:
         return {}
 if sys.argv[1:3] != ["login", "status"]:
@@ -267,20 +275,19 @@ if sys.argv[1:3] != ["login", "status"]:
         events = [event(line) for line in reply.stdout.splitlines() if line.strip()]
         turns = [e.get("usage") or {} for e in events if e.get("type") == "turn.completed"]
         keys = ("input_tokens", "output_tokens")
-    complete = turns and all(type(u.get(k)) is int and u[k] >= 0 for u in turns for k in keys)
+    complete = turns and all(isinstance(u, dict) and type(u.get(k)) is int and u[k] >= 0 for u in turns for k in keys)
     count = sum(u[k] for u in turns for k in keys) if complete else None
-    if %r == "claude" and result.get("modelUsage"):
+    if %r == "claude" and isinstance(result.get("modelUsage"), dict) and result["modelUsage"]:
         models = result["modelUsage"].values()
         keys = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
-        if complete and all(type(u.get(k)) is int and u[k] >= 0 for u in models for k in keys):
+        if complete and all(isinstance(u, dict) and type(u.get(k)) is int and u[k] >= 0 for u in models for k in keys):
             count = max(count, sum(u[k] for u in models for k in keys))
         else:
             count = None
-    with open(%r, "a") as f:
-        print(json.dumps(count), file=f)
+    record(count)
 sys.stdout.buffer.write(reply.stdout)
 sys.exit(reply.returncode)
-""" % (program, client, client, str(mark)))
+""" % (str(mark), program, client, client))
     shim.chmod(0o700)
     if client == "codex":
         env["MONOT_CODEX"] = str(shim)
@@ -301,6 +308,10 @@ def monot_tokens(log):
             return UNKNOWN
         if e.get("skip") and not e.get("memory") and not e.get("tokens_in") and not e.get("tokens_out"):
             continue
+        if (e["event"] == "extract" and e.get("proposed") == e.get("linked") == 0
+                and "tokens_in" not in e and "tokens_out" not in e):
+            # No new real turn. Monot can hold the transcript for a later run.
+            continue
         n = tokens(e, "tokens_in", "tokens_out")
         if n == UNKNOWN:
             return UNKNOWN
@@ -309,6 +320,12 @@ def monot_tokens(log):
 
 
 def read_usage(path):
+    # A failed hook can leave its pick job running. Wait for the provider deadline before cleanup.
+    end = time.monotonic() + harness.PICK_WAIT
+    while any((path.parent / ".monot/picks").glob("*/p1.running")):
+        if time.monotonic() >= end:
+            return [None]
+        time.sleep(0.1)
     try:
         return harness.read(path)
     except (OSError, ValueError):

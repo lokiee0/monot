@@ -90,6 +90,9 @@ class Score(unittest.TestCase):
     def test_explicit_zero_usage(self):
         self.assertEqual(answers.monot_tokens([dict(event="pick", tokens_in=0, tokens_out=0)]), 0)
         self.assertEqual(answers.monot_tokens([dict(event="pick", skip="cap", tokens_in=0, tokens_out=0)]), 0)
+        for held in (True, False):
+            self.assertEqual(answers.monot_tokens([dict(event="extract", proposed=0, linked=0, held=held)]), 0)
+        self.assertEqual(answers.monot_tokens([dict(event="extract", tokens_in=1, proposed=0, linked=0)]), "unknown")
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(PATH="/usr/bin:/bin")
             count = answers.meter("true", Path(tmp), env)
@@ -417,6 +420,11 @@ if os.path.exists(%r):
         result = subprocess.run(["claude", "-p"], env=env, capture_output=True)
         self.assertEqual((result.returncode, result.stdout), (9, b""))
         self.assertTrue(missing.exists())
+        self.assertEqual(answers.read_usage(missing), [None])
+        program.write_text("#!/bin/sh\necho '[]'\n")
+        result = subprocess.run(["claude", "-p"], env=env, capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (0, b"[]\n"))
+        self.assertEqual(answers.read_usage(missing), [None, None])
 
     def test_extraction_failure_preserves_the_answer(self):
         wait = answers.wait_extraction
