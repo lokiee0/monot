@@ -239,7 +239,8 @@ The runner starts a fresh session for each arm. It gives each client the same pr
 Claude Code uses `claude-sonnet-5-5` at low effort with Read. Codex uses `gpt-6-luna` at high effort with a read-only shell.
 The on arm adds Monot's `recall` tool. Headless sessions skip Monot's hooks, so the runner calls the hooks itself.
 As in `clbench.py`, it waits for the pick and simulates a first Read to deliver it before the answer call.
-This can give the model a pick earlier than a person would see it. Extraction reads the prompt and final answer after the session.
+This can give the model a pick earlier than a person would see it.
+Extraction reads the prompt, assistant text and file calls after the session. It leaves out tool results and Monot's own calls.
 
 The JSON has 12 rows under `rows`. Each row names the client, case, arm, model, effort, tools and starting files.
 The runner strips surrounding space, backticks, quotes and one final period, then compares the answer with `expected` without regard to case.

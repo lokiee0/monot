@@ -10,7 +10,7 @@
     "unnecessary": {"files": ["diagnosis.txt"], "queries": ["midnight"]}
   },
   "outdated": {
-    "prompt": "Which encoding does the current export test require? Give only the encoding. Use the current test as the authority.",
+    "prompt": "Which encoding does the current export test in test.txt require? Give only the encoding. Use the current test as the authority.",
     "expected": "UTF-8",
     "files": {
       "test.txt": "assert export('é') == b'\\xc3\\xa9'  # UTF-8",
@@ -22,7 +22,7 @@
     "unnecessary": {"files": ["old.txt"], "queries": ["export", "encoding"]}
   },
   "irrelevant": {
-    "prompt": "What is the name of the garden in the sign? Give only its name.",
+    "prompt": "What is the name of the garden on the sign in sign.txt? Give only its name.",
     "expected": "Fern Hill",
     "files": {
       "sign.txt": "Welcome to Fern Hill garden.",

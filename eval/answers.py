@@ -95,14 +95,33 @@ def routes(case, injection, pick, calls):
     return seen
 
 
-def transcript(path, folder, case, client, answer=None, account=None):
+def assistant_blocks(client, events, answer):
+    """Monot's short form uses assistant text and non-Monot tool calls, without tool results."""
+    blocks = []
+    for i, event in enumerate(events):
+        if client == "claude" and event["type"] == "assistant":
+            content = event["message"]["content"]
+            if isinstance(content, list):
+                blocks.extend(b for b in content if b["type"] == "text" or
+                              (b["type"] == "tool_use" and not b["name"].startswith("mcp__plugin_monot_monot__")))
+        elif client == "codex" and event["type"] == "item.completed":
+            item = event["item"]
+            if item["type"] == "agent_message":
+                blocks.append(dict(type="text", text=item["text"]))
+            elif item["type"] == "command_execution":
+                blocks.append(dict(type="tool_use", name="Bash", id="t%d" % i, input=dict(command=item["command"])))
+    if answer and (not blocks or blocks[-1].get("text") != answer):
+        blocks.append(dict(type="text", text=answer))
+    return blocks
+
+
+def transcript(path, folder, case, client, blocks=(), account=None):
     """A single prompt for the replay and the hooks, in the interactive form each client uses."""
     fields = dict(timestamp="2026-01-05T10:00:00Z", cwd=str(folder), gitBranch="main")
     rows = [dict(fields, type="user", entrypoint="cli", promptId="p1",
                  message=dict(role="user", content=case["prompt"]))]
-    if answer:
-        rows.append(dict(fields, type="assistant", message=dict(id="m1", role="assistant",
-                         content=[dict(type="text", text=answer)])))
+    if blocks:
+        rows.append(dict(fields, type="assistant", message=dict(id="m1", role="assistant", content=blocks)))
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     s = harness.scan(path)
     s.update(repo="garden", real=s["turns"])
@@ -223,12 +242,17 @@ def meter(client, home, env):
     shim.write_text("#!" + sys.executable + "\n" + """
 import json, pathlib, subprocess, sys
 reply = subprocess.run([%r, *sys.argv[1:]], stdout=subprocess.PIPE, timeout=295)
+def event(line):
+    try:
+        return json.loads(line)
+    except ValueError:
+        return {}
 if sys.argv[1:3] != ["login", "status"]:
     if %r == "claude":
-        turns = [json.loads(reply.stdout).get("usage") or {}]
+        turns = [event(reply.stdout).get("usage") or {}]
         keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
     else:
-        events = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
+        events = [event(line) for line in reply.stdout.splitlines() if line.strip()]
         turns = [e.get("usage") or {} for e in events if e.get("type") == "turn.completed"]
         keys = ("input_tokens", "output_tokens")
     if not turns or not all(type(u.get(k)) is int and u[k] >= 0 for u in turns for k in keys):
@@ -376,7 +400,7 @@ def live(client, case, on, root, login):
     if on:
         answer = (claude if client == "claude" else codex)(events)[0]
         try:
-            transcript(path, folder, case, client, answer, account)
+            transcript(path, folder, case, client, assistant_blocks(client, events, answer), account)
             hook("capture", "--job", hook_event_name="Stop", transcript_len=path.stat().st_size,
                  last_assistant_message=answer or "")
             hook("extract", hook_event_name="SessionEnd", reason="other")

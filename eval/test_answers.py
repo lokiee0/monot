@@ -91,6 +91,28 @@ class Score(unittest.TestCase):
         self.assertIn("plugin_monot_monot", servers)
         self.assertIn(answers.harness.MCP_RECALL, args[args.index("--allowed-tools") + 1])
 
+    def test_extraction_keeps_intermediate_text_and_file_calls_once(self):
+        case = answers.CASES["outdated"]
+        for client, events in (("claude", claude), ("codex", codex)):
+            data = events("UTF-8", [("export", "result")])
+            if client == "claude":
+                data[0]["message"]["content"].extend([
+                    dict(type="text", text="Check the test."),
+                    dict(type="tool_use", id="r", name="Read", input=dict(file_path="test.txt")),
+                    dict(type="text", text="UTF-8")])
+            else:
+                data.insert(0, dict(type="item.completed", item=dict(type="agent_message", text="Check the test.")))
+                data.insert(1, dict(type="item.completed", item=dict(type="command_execution", command="cat test.txt")))
+            blocks = answers.assistant_blocks(client, data, "UTF-8")
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "s.jsonl"
+                answers.transcript(path, tmp, case, client, blocks)
+                saved = path.read_text()
+                self.assertEqual(saved.count("Check the test."), 1)
+                self.assertEqual(saved.count("UTF-8"), 1)
+                self.assertIn("cat test.txt" if client == "codex" else '"file_path": "test.txt"', saved)
+                self.assertNotIn('"result"', saved)
+
     def test_unnecessary_calls_count_even_on_a_right_answer(self):
         for name, path in [("useful", "diagnosis.txt"), ("irrelevant", "export.txt")]:
             case = answers.CASES[name]
@@ -105,6 +127,7 @@ class Score(unittest.TestCase):
                 self.assertEqual(row["unnecessary_calls"], 1 if name == "useful" else 2)
 
 
+@unittest.skipUnless(os.access(answers.harness.BINARY, os.X_OK), "needs cargo build --release, or MONOT_BINARY")
 class Runner(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -119,6 +142,8 @@ with open(%r, "a") as f:
     print(os.environ["HOME"], file=f)
 if "login" in sys.argv:
     sys.exit()
+if "--output-schema" in sys.argv:
+    print("notice before JSON")
 if "--json-schema" in sys.argv or "--output-schema" in sys.argv:
     if "--json-schema" in sys.argv:
         schema = sys.argv[sys.argv.index("--json-schema") + 1]
@@ -233,6 +258,15 @@ else:
             row = answers.live("codex", answers.CASES["useful"], True, self.root / "case", login)
         self.assertEqual(row["client_tokens"], 15)
         self.assertEqual(row["total_tokens"], "unknown")
+
+    def test_meter_forwards_empty_stdout_and_failure_status(self):
+        program = self.root / "claude"
+        program.write_text("#!/bin/sh\nexit 9\n")
+        env = dict(HOME=str(self.root), PATH=str(self.root))
+        missing = answers.meter("claude", self.root, env)
+        result = subprocess.run(["claude", "-p"], env=env, capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (9, b""))
+        self.assertTrue(missing.exists())
 
     def test_extraction_failure_preserves_the_answer(self):
         with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]), \
