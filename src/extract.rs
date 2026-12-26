@@ -932,7 +932,11 @@ fn store(run: Run) -> Result<Value, Fail> {
         });
         let Some(seen) = unmoved.filter(|_| !stale && !flagged_after(f, &d.address)) else { continue };
         let Some(old) = stored(&d.address).filter(|m| m.kind == "preference" && m.by < Rank::You) else { continue };
-        let raised = Memory { by: Rank::You, updated: stamp(Some(f)), ..old };
+        // A turn line of the session that types the rule again moves to this turn, or it would date the rule too early.
+        let updated = stamp(Some(f));
+        let same = old.turn.split_whitespace().next() == updated.split_whitespace().next();
+        let turn = if same { f.turn.clone() } else { old.turn.clone() };
+        let raised = Memory { by: Rank::You, turn, updated, ..old };
         crate::write_atomic(&path_of(&d.address), &index::render(&raised))?;
         date_file(&path_of(&d.address), Some(f))?;
         *seen = stat(&d.address);

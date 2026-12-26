@@ -2979,29 +2979,32 @@ fn a_status_check_does_not_move_a_newer_memory_to_the_end_of_its_old_session() {
 
 #[test]
 fn a_raised_rule_is_as_new_as_the_session_that_typed_it_again() {
-    let (w, repo) = rules_world("raise-newer");
-    stored_rule(&w, &repo, "walrus-encoding", "brief");
-    let file = repo.join("walrus-encoding.md");
-    let text = fs::read_to_string(&file).unwrap().replacen("source: ", &format!("turn: E0 {}\nsource: ", mins_ago(300)), 1);
-    fs::write(&file, text).unwrap();
-    let session = |sid: &str, typed: &str, mins: u64, action: &str| {
-        let mut decision = verdict(0, action, &format!("{APP}/walrus-encoding"));
-        if action == "replace" {
-            decision["description"] = json!(typed);
-            decision["body"] = json!(format!("{typed}."));
-        }
-        let p = Provider::start(vec![
-            answer(json!({"facts": [with_turn(a_rule(&format!("same-{sid}"), typed), json!(0))]})),
-            answer(json!({"decisions": [decision]})),
-        ]);
-        extraction_on(&w, &p);
-        w.turn(sid, &[ago(mins, user(&format!("Please {typed}."))), ago(mins - 1, said("Done.", None))], "");
-        extracted_to_end(&w, sid);
-    };
-    session("A", "keep the old names", 60, "skip");
-    let stored = read(&repo, "walrus-encoding");
-    session("B", "never keep the old names", 120, "replace");
-    assert_eq!(read(&repo, "walrus-encoding"), stored);
+    // The rule's turn line is of another session, or of an earlier turn of the session that types it again.
+    for first in ["E0", "A"] {
+        let (w, repo) = rules_world(&format!("raise-newer-{first}"));
+        stored_rule(&w, &repo, "walrus-encoding", "brief");
+        let file = repo.join("walrus-encoding.md");
+        let text = fs::read_to_string(&file).unwrap().replacen("source: ", &format!("turn: {first} {}\nsource: ", mins_ago(300)), 1);
+        fs::write(&file, text).unwrap();
+        let session = |sid: &str, typed: &str, mins: u64, action: &str| {
+            let mut decision = verdict(0, action, &format!("{APP}/walrus-encoding"));
+            if action == "replace" {
+                decision["description"] = json!(typed);
+                decision["body"] = json!(format!("{typed}."));
+            }
+            let p = Provider::start(vec![
+                answer(json!({"facts": [with_turn(a_rule(&format!("same-{sid}"), typed), json!(0))]})),
+                answer(json!({"decisions": [decision]})),
+            ]);
+            extraction_on(&w, &p);
+            w.turn(sid, &[ago(mins, user(&format!("Please {typed}."))), ago(mins - 1, said("Done.", None))], "");
+            extracted_to_end(&w, sid);
+        };
+        session("A", "keep the old names", 60, "skip");
+        let stored = read(&repo, "walrus-encoding");
+        session("B", "never keep the old names", 120, "replace");
+        assert_eq!(read(&repo, "walrus-encoding"), stored, "{first}");
+    }
 }
 
 #[test]
