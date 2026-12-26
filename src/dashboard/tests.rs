@@ -1489,6 +1489,28 @@ fn an_old_row_without_picks_used_still_counts() {
 }
 
 #[test]
+fn the_useful_rate_adds_every_route_of_a_pushed_record() {
+    let pushed = useful(&[json!({"push_used": {"compact": {"yes": 1, "judged": 2}, "settle": {"yes": 2, "judged": 8}}})]);
+    assert!(share(&pushed, "30%"), "{pushed:#?}");
+}
+
+#[test]
+fn the_useful_rate_adds_all_four_kinds() {
+    let all = useful(&[json!({
+        "used_signal": {"yes": 1, "judged": 2}, "picks_used": {"yes": 1, "judged": 3},
+        "push_used": {"settle": {"yes": 1, "judged": 5}}, "hot_used": {"yes": 4, "judged": 10},
+    })]);
+    assert!(share(&all, "35%"), "{all:#?}");
+}
+
+#[test]
+fn the_useful_rate_leaves_out_the_typed_and_codex_blocks() {
+    let again = json!({"push_used": {"settle": {"yes": 0, "judged": 9}}, "hot_used": {"yes": 0, "judged": 9}});
+    let month = useful(&[json!({"hot_used": {"yes": 3, "judged": 4}, "typed": again, "codex": again})]);
+    assert!(share(&month, "75%"), "{month:#?}");
+}
+
+#[test]
 fn counted_rows_stay_without_a_rows_file_and_a_newer_file_wins() {
     let mut r = Reader::new("counted");
     let days = |d: &Dash| d.daily.rows.iter().map(|r| r.1["day"].clone()).collect::<Vec<_>>();

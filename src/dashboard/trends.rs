@@ -253,8 +253,14 @@ impl Dash {
         let (mut yes, mut judged) = (0, 0);
         let mut points = vec![];
         for &(i, row) in rows {
-            // Injected memories and picks together; a row of an old version has no `picks_used`.
-            let sum = |k| num(row, &format!("/used_signal/{k}")) + num(row, &format!("/picks_used/{k}"));
+            // Every kind of delivered memory together; a row of an old version lacks some and counts 0 for them. Only the
+            // top level: the `typed` and `codex` blocks count the same memories again.
+            let sum = |k: &str| {
+                let one = |used: &Value| used[k].as_u64().unwrap_or(0);
+                let pushed = row["push_used"].as_object().into_iter().flat_map(|routes| routes.values());
+                ["used_signal", "picks_used", "hot_used"].map(|field| one(&row[field])).iter().sum::<u64>()
+                    + pushed.map(one).sum::<u64>()
+            };
             let (y, j) = (sum("yes"), sum("judged"));
             (yes, judged) = (yes + y, judged + j);
             if j > 0 {
