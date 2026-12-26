@@ -88,7 +88,7 @@ id: github.com/acme/exporter/staging-url
 <span class="c"># the assistant sees</span>
 Forgot github.com/acme/exporter/staging-url (/Users/you/.monot/repos/github.com/acme/exporter/staging-url.md)</code></pre></div>
 <h2 id="flag">flag</h2>
-<p>Marks a memory as wrong, with a note on what is true now. Monot stops showing it to the assistant at once, also in <code>recall</code> searches and lists. A <code>recall</code> of its address shows it after a warning with the note. Extraction can rewrite it from the note; otherwise the flag clears after 14 days and the memory comes back as it was.</p>
+<p>Marks a memory as wrong, with a note on what is true now. Monot stops showing it to the assistant at once, also in <code>recall</code> searches and lists. A <code>recall</code> of its address shows it after a warning with the note. When Monot cannot check for a flag, the read starts with a line that says so. Extraction can rewrite it from the note; otherwise the flag clears after 14 days and the memory comes back as it was.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>
 that memory is out of date: staging moved to staging2.acme.dev
 <span class="c"># the assistant calls flag</span>

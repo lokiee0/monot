@@ -429,7 +429,7 @@ pub fn report(home: &Path, repo: &git::Repo) -> (bool, String) {
         at => format!("; last successful check {}", time(at)),
     };
     if a.failed_at > a.ok_at {
-        let again = if a.stopped { ", so Monot waits 15 minutes before the next one" } else { "" };
+        let again = if a.stopped { format!(", so Monot waits {} minutes before the next one", WAIT_MS / 60_000) } else { String::new() };
         text += &format!("; the last attempt, at {}, failed{again}: {}", time(a.failed_at), a.why);
     }
     (a.stopped, text)
