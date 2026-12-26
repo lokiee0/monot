@@ -215,7 +215,7 @@ Handing recalled memories to Claude as extra context. The hot cache is not an in
 _Avoid_: digest, push (only when contrasting with pull)
 
 **Pick**:
-The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
+The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. The tool hook also drops it when the memory was flagged, changed or deleted while the pick waited. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
 _Avoid_: prefetch, rerank, suggestion (that is a numbered line of `monot suggestions`)
 
 **Grep match**:
@@ -512,7 +512,7 @@ The background work that looks for a newer release and installs it. It has two s
 _Avoid_: auto-updater, upgrade, sync
 
 **GitHub check**:
-Off until the `github` line of `extract.toml` lists the repo. The background work that asks GitHub, through the user's own `gh`, for the status of the issues and pull requests that the memories of a session's repo name: open, closed, merged, or closed without a merge. It starts at session start and after a turn, never on the prompt path, and it writes only `github/state.json` in the home, never a memory. A recall line and a read by address show the stored status with the time of its check. After 1 hour the status expires, and the line calls it the last known status until the next check. A status from before the memory's last change is not shown.
+Off until the `github` line of `extract.toml` lists the repo. The background work that asks GitHub, through the user's own `gh`, for the status of the issues and pull requests that the memories of a session's repo name: open, closed, merged, or closed without a merge. It starts at session start and after a turn, never on the prompt path, and it writes only `github/state.json` in the home, never a memory. A recall line and a read by address show the stored status with the time of its check. After 1 hour the status expires, and the line calls it the last known status until the next check that succeeds. It does the same when a later check of that issue or pull request fails. A status from before the memory's last change is not shown.
 _Avoid_: sync, issue tracking, live status
 
 **Binary step**:
