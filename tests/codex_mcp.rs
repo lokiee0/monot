@@ -859,6 +859,112 @@ fn every_spelling_of_an_address_reads_and_flags_one_memory_in_codex() {
     }
 }
 
+/// The prompt hook in `w`'s folder, and what it prints.
+fn prompted(w: &World, prompt: &str) -> String {
+    let transcript = w.codex("S", json!({}), &["hello"], 10);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_monot"))
+        .args(["recall", "--codex"])
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("MONOT_HOME", w.monot())
+        .env("MONOT_UPDATE", "0")
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = json!({"session_id": "S", "transcript_path": transcript, "cwd": w.folder, "prompt": prompt});
+    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+    String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+/// The repos `demo`, under an SSH path when `ssh`, and `other`. `demo` has one memory written by hand, and no Monot
+/// command has run there, so the index has no row for it.
+fn two_repos(name: &str, ssh: bool) -> (World, World) {
+    let mut demo = World::new(name);
+    demo.folder = demo.root.join("demo");
+    let other = World { root: demo.root.clone(), home: demo.home.clone(), folder: demo.root.join("other") };
+    repo(&demo.folder, "demo");
+    repo(&other.folder, "other");
+    let (dir, head) = match ssh {
+        true => {
+            fs::write(demo.folder.join(".git/config"), "[remote \"origin\"]\n\turl = git@host:/srv/git/app.git\n").unwrap();
+            ("host/srv/git/app", "scope: host//srv/git/app\n")
+        }
+        false => ("github.com/someone/demo", ""),
+    };
+    let write = |dir: &str, stem: &str, head: &str, text: &str| {
+        let dir = demo.monot().join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = format!("---\nname: {stem}\ndescription: {text}\nmetadata:\n  type: gotcha\n{head}---\n\n{text}.\n");
+        fs::write(dir.join(format!("{stem}.md")), file).unwrap();
+    };
+    write(&format!("repos/{dir}"), "walrus", head, "The walrus export encoding is UTF-16");
+    // Unrelated memories, so that the walrus words are rare enough for the prompt hook's gate.
+    for i in 0..40 {
+        write("global", &format!("note-{i}"), "", &format!("Note {i} is about the deploy rota"));
+    }
+    (demo, other)
+}
+
+const ASKED: &str = "which walrus export encoding do we write";
+
+fn flagged_from_other(name: &str, ssh: bool, spelled: &str, exact: &str, reads: &[&str]) {
+    let (demo, other) = two_repos(name, ssh);
+    let mut m = Mcp::codex(&other);
+    let flagged = m.tool("flag", json!({"address": spelled, "note": "It writes UTF-8 now."}));
+    assert!(flagged.starts_with(&format!("Flagged {exact}:")), "{spelled}: {flagged}");
+    for address in reads {
+        let read = m.tool("recall", json!({"query": address}));
+        assert!(read.starts_with("Warning: this memory is flagged"), "{spelled}, {address}: {read}");
+    }
+    let pushed = prompted(&demo, ASKED);
+    assert!(!pushed.contains("UTF-16"), "{spelled}: {pushed}");
+    let mut m = Mcp::codex(&demo);
+    for args in [json!({"query": "walrus export"}), json!({"type": "gotcha"})] {
+        let found = m.tool("recall", args);
+        assert!(!found.contains("UTF-16"), "{spelled}: {found}");
+    }
+}
+
+#[test]
+fn a_codex_prompt_injects_a_memory_that_has_no_flag() {
+    for ssh in [false, true] {
+        // Both bindings stay: dropping either one removes the home.
+        let (demo, _other) = two_repos(&format!("unflagged-{ssh}"), ssh);
+        let pushed = prompted(&demo, ASKED);
+        assert!(pushed.contains("UTF-16"), "{pushed}");
+    }
+}
+
+#[test]
+fn a_codex_flag_from_another_repo_reaches_a_memory_that_has_no_row() {
+    let exact = "github.com/someone/demo/walrus";
+    let mut others = vec!["github.com/someone/demo//walrus", "github.com/someone/demo/./walrus"];
+    if cfg!(target_os = "macos") {
+        others.extend(["github.com/someone/demo/Walrus", "github.com/Someone/demo/walrus"]);
+    }
+    for (i, spelled) in others.into_iter().enumerate() {
+        flagged_from_other(&format!("no-row-{i}"), false, spelled, exact, &[exact, spelled]);
+    }
+}
+
+#[test]
+fn a_codex_flag_on_the_exact_address_warns_at_another_spelling_before_the_repo_is_indexed() {
+    let (_demo, other) = two_repos("no-row-reverse", false);
+    let mut m = Mcp::codex(&other);
+    let flagged = m.tool("flag", json!({"address": "github.com/someone/demo/walrus", "note": "It writes UTF-8 now."}));
+    assert!(flagged.starts_with("Flagged"), "{flagged}");
+    let read = m.tool("recall", json!({"query": "github.com/someone/demo//walrus"}));
+    assert!(read.starts_with("Warning: this memory is flagged"), "{read}");
+}
+
+#[test]
+fn a_codex_memory_with_no_row_keeps_the_address_that_its_scope_line_names() {
+    let exact = "host//srv/git/app/walrus";
+    flagged_from_other("no-row-ssh", true, exact, exact, &[exact, "host/srv/git/app/walrus"]);
+}
+
 #[test]
 fn a_flag_hides_a_memory_from_codex_recall_and_warns_at_its_address() {
     let w = World::new("flag-recall");

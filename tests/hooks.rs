@@ -3143,6 +3143,91 @@ fn a_flag_after_an_origin_change_takes_the_address_that_is_printed_now() {
     }
 }
 
+/// The repo `demo` with one memory written by hand, under an SSH path when `ssh`, and the repo `other`. No Monot command
+/// has run in `demo`, so the index has no row for the memory.
+fn two_repos(name: &str, ssh: bool) -> (World, World) {
+    let w = World::new(name);
+    let (origin, folder, head) = match ssh {
+        true => ("git@host:/srv/git/app.git", "host/srv/git/app", "scope: host//srv/git/app\n"),
+        false => ("https://github.com/example/demo.git", "github.com/example/demo", OLD),
+    };
+    let text = "The walrus export encoding is UTF-16";
+    w.memory(&w.home.join(".monot/repos").join(folder), "walrus", "gotcha", head, text, &format!("{text}."));
+    w.fillers(&w.home.join(".monot/global"));
+    (w.repo("demo", Some(origin)), w.repo("other", Some("https://github.com/example/other.git")))
+}
+
+const ASKED: &str = "which walrus export encoding do we write";
+
+/// `other` flags the memory as `spelled`. It then warns at every address in `reads`, and `demo` hides it everywhere.
+fn flagged_from_other(name: &str, ssh: bool, spelled: &str, exact: &str, reads: &[&str]) {
+    let (demo, other) = two_repos(name, ssh);
+    let mut m = Mcp::start(&other);
+    let (text, failed) = m.tool("flag", json!({"address": spelled, "note": "It writes UTF-8 now."}));
+    assert!(!failed && text.starts_with(&format!("Flagged {exact}:")), "{spelled}: {text}");
+    for address in reads {
+        let (read, _) = m.tool("recall", json!({"query": address}));
+        assert!(read.starts_with("Warning: this memory is flagged"), "{spelled}, {address}: {read}");
+    }
+    m.close();
+    let pushed = demo.pushed("S", ASKED).unwrap_or_default();
+    assert!(!pushed.contains("UTF-16"), "{spelled}: {pushed}");
+    let mut m = Mcp::start(&demo);
+    for args in [json!({"query": "walrus export"}), json!({"type": "gotcha"})] {
+        let (found, _) = m.tool("recall", args);
+        assert_eq!(found, "No memory matches.", "{spelled}");
+    }
+}
+
+#[test]
+fn a_prompt_injects_a_memory_that_has_no_flag() {
+    for ssh in [false, true] {
+        let (demo, _) = two_repos(&format!("unflagged-{ssh}"), ssh);
+        let pushed = demo.pushed("S", ASKED).unwrap_or_default();
+        assert!(pushed.contains("UTF-16"), "{pushed}");
+    }
+}
+
+#[test]
+fn a_flag_from_another_repo_reaches_a_memory_that_has_no_row() {
+    let exact = "github.com/example/demo/walrus";
+    let mut others = vec!["github.com/example/demo//walrus", "github.com/example/demo/./walrus"];
+    if cfg!(target_os = "macos") {
+        others.extend(["github.com/example/demo/Walrus", "github.com/Example/demo/walrus"]);
+    }
+    for (i, spelled) in others.into_iter().enumerate() {
+        flagged_from_other(&format!("no-row-{i}"), false, spelled, exact, &[exact, spelled]);
+    }
+}
+
+#[test]
+fn a_flag_on_the_exact_address_warns_at_another_spelling_before_the_repo_is_indexed() {
+    let (_, other) = two_repos("no-row-reverse", false);
+    let mut m = Mcp::start(&other);
+    assert!(!m.tool("flag", json!({"address": "github.com/example/demo/walrus", "note": "It writes UTF-8 now."})).1);
+    let (read, _) = m.tool("recall", json!({"query": "github.com/example/demo//walrus"}));
+    assert!(read.starts_with("Warning: this memory is flagged"), "{read}");
+}
+
+#[test]
+fn a_memory_with_no_row_keeps_the_address_that_its_scope_line_names() {
+    let exact = "host//srv/git/app/walrus";
+    flagged_from_other("no-row-ssh", true, exact, exact, &[exact, "host/srv/git/app/walrus"]);
+}
+
+#[test]
+fn a_built_in_memory_with_no_row_is_flagged_by_the_names_on_disk() {
+    // Only macOS opens a built-in memory under another spelling.
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let w = World::new("no-row-builtin");
+    put(&w.home.join(".claude/projects/-Users-me-app/memory/walrus.md"), "---\nname: walrus\n---\n\nThe finance team asked.\n");
+    let mut m = Mcp::start(&w);
+    let (text, failed) = m.tool("flag", json!({"address": "builtin/-users-me-APP/Walrus", "note": "The sales team asked."}));
+    assert!(!failed && text.starts_with("Flagged builtin/-Users-me-app/walrus:"), "{text}");
+}
+
 #[test]
 fn a_read_by_address_needs_no_index() {
     let (w, _) = corrected_world("read-no-index", "The walrus export writes UTF-8", 60);
