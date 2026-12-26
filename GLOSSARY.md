@@ -195,7 +195,7 @@ The part of the gate that lets a candidate through, whatever its score, when its
 _Avoid_: identifier route (that pushes a handoff record), identifier boost
 
 **Recall line**:
-The one line that stands for a memory in an injection, a pick or a search result: its type, date and address, then its body or its description.
+The one line that stands for a memory in an injection, a pick or a search result: its type, date and address, then its body or its description. When the GitHub check knows the status of an issue or a pull request that the memory names, the line ends with it.
 _Avoid_: injected line, memory line
 
 **Echo**:
@@ -510,6 +510,10 @@ _Avoid_: installer, setup script, bootstrap, first install's command
 **Update check**:
 The background work that looks for a newer release and installs it. It has two steps: the binary step, then the plugin step. It never runs on the prompt path.
 _Avoid_: auto-updater, upgrade, sync
+
+**GitHub check**:
+Off until the `github` line of `extract.toml` lists the repo. The background work that asks GitHub, through the user's own `gh`, for the status of the issues and pull requests that the memories of a session's repo name: open, closed, merged, or closed without a merge. It starts at session start and after a turn, never on the prompt path, and it writes only `github/state.json` in the home, never a memory. A recall line and a read by address show the stored status with the time of its check. After 1 hour the status expires, and the line calls it the last known status until the next check. A status from before the memory's last change is not shown.
+_Avoid_: sync, issue tracking, live status
 
 **Binary step**:
 The first step of the update check: it finds a newer release, downloads its binary, checks it and swaps it in.

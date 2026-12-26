@@ -4,6 +4,7 @@ mod dashboard;
 mod doctor;
 mod extract;
 mod git;
+mod github;
 mod grep;
 mod history;
 mod index;
@@ -138,6 +139,7 @@ fn run(args: &[String], started: u128) {
         ["pick", "--job"] => pick::job(started),
         ["deliver"] => pick::deliver(started),
         ["update", "--job"] => update::job(),
+        ["github", "--job"] => github::job(),
         ["import", "--job"] => extract::import::job(),
         ["stats", "--job"] => stats::job(),
         _ => return,
@@ -333,6 +335,7 @@ fn handoff() -> Result<Value> {
         detach(&["extract", "--job"], Stdio::null()).map(drop),
         detach(&["update", "--job"], Stdio::null()).map(drop),
         detach(&["stats", "--job"], Stdio::null()).map(drop),
+        read_input().map_or(Ok(()), |input| github::start(&input)),
     ];
     let mut out = json!({});
     let notices = match shown {
@@ -1276,7 +1279,7 @@ fn capture_job() -> Result<()> {
     }
     save_session(&sid, &s)?;
     detach(&["extract", "--job"], Stdio::null())?;
-    Ok(())
+    github::start(&job)
 }
 
 /// The last turn of a Codex session at its Stop, whether it counts, and the bytes from older files. A transcript that

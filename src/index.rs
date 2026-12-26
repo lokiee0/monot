@@ -1,4 +1,4 @@
-use crate::{git, record, turn};
+use crate::{git, github, record, turn};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::HashMap;
@@ -29,6 +29,8 @@ pub const HOT_CHARS: usize = 1500;
 pub const HOT_SESSIONS: i64 = 3;
 /// Claude Code's own MEMORY.md line rule (ticket 19).
 const LINE_TEXT: usize = 200;
+/// The least that a line's text and its GitHub status share when three lines are tight.
+const SHORTEST: usize = github::STATUS_CHARS + 20;
 const TERMS: usize = 40;
 /// Claude Code's own recall reads each memory file up to 4,096 bytes (ticket 03); the body is indexed the same way,
 /// identifiers from the whole body.
@@ -84,6 +86,15 @@ pub struct Candidate {
     pub flag: Option<(i64, String)>,
     /// The uses file counts 5 or more deliveries and no used-signal yes: demotion drops it.
     pub never_used: bool,
+    /// The GitHub status that the recall line ends with, or empty.
+    pub github: String,
+}
+
+impl Candidate {
+    /// The text that a GitHub reference is looked for in.
+    pub fn text(&self) -> String {
+        format!("{}\n{}", self.description, self.body)
+    }
 }
 
 /// Ticket 11: the repo's facts, the repo's built-in topic files (read-only) and the global memories.
@@ -126,6 +137,7 @@ pub fn open_for(home: &Path, user_home: &Path, repo: Option<&git::Repo>) -> rusq
         repo.and_then(git::Repo::main_checkout),
     );
     let mut ix = Index::open(home)?;
+    ix.checks = github::Checks::open(home, repo);
     ix.sync(&scopes)?;
     Ok((ix, scopes))
 }
@@ -300,11 +312,12 @@ pub fn repo_rules(home: &Path, memories: Vec<Candidate>, own: &str, now: i64) ->
 
 pub struct Index {
     conn: Connection,
+    checks: github::Checks,
 }
 
 impl Index {
     pub fn open(home: &Path) -> rusqlite::Result<Index> {
-        let mut ix = Index { conn: connect(home)? };
+        let mut ix = Index { conn: connect(home)?, checks: github::Checks::default() };
         let tx = ix.write()?;
         let (flags_new, uses_new) = create_tables(&tx)?;
         import(&tx, home, flags_new, uses_new)?;
@@ -427,7 +440,7 @@ impl Index {
             .prepare(&sql)?
             .query_map(
                 params![query, dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), limit as i64, (terms.len() as f64).sqrt(), today],
-                candidate,
+                |r| self.candidate(r),
             )?
             .collect()
     }
@@ -451,7 +464,7 @@ impl Index {
         );
         self.conn
             .prepare(&sql)?
-            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), from, to, query, terms.is_none()], candidate)?
+            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2), from, to, query, terms.is_none()], |r| self.candidate(r))?
             .collect()
     }
 
@@ -479,8 +492,14 @@ impl Index {
                  WHERE f.dir IN (?1, ?2, ?3) {filter}
                  ORDER BY {order}"
             ))?
-            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2)], candidate)?
+            .query_map(params![dir(scopes, 0), dir(scopes, 1), dir(scopes, 2)], |r| self.candidate(r))?
             .collect()
+    }
+
+    fn candidate(&self, r: &rusqlite::Row) -> rusqlite::Result<Candidate> {
+        let mut c = candidate(r)?;
+        c.github = self.checks.status(&c.address, &c.text(), c.mtime / 1_000_000, github::STATUS_CHARS);
+        Ok(c)
     }
 
     /// The index size N, rows of every scope, and each candidate's score (rule R4): the bm25 sum with each term's idf
@@ -627,6 +646,7 @@ fn candidate(r: &rusqlite::Row) -> rusqlite::Result<Candidate> {
         mtime: r.get(12)?,
         flag: r.get::<_, Option<i64>>(13)?.zip(r.get::<_, Option<String>>(14)?),
         never_used: r.get(15)?,
+        github: String::new(),
     })
 }
 
@@ -911,22 +931,30 @@ fn symbol(token: &str) -> Option<&str> {
 
 /// Tickets 19 and 21: `- <type> <date> <address>: <text>`, the body when it fits in 200 characters or the line in
 /// `room`, else the description and the body's identifiers it lacks in 200, plus an uncounted `(also names: …)` mark.
+/// The GitHub status ends the line and counts in both numbers, so the text gives way to it.
 pub fn line(c: &Candidate, room: usize) -> String {
+    line_with(c, &c.github, LINE_TEXT, room)
+}
+
+/// `line` with this status, in `short` characters instead of 200.
+fn line_with(c: &Candidate, status: &str, short: usize, room: usize) -> String {
     let prefix = prefix(c);
+    let status = if status.is_empty() { String::new() } else { format!(" {status}") };
+    let short = short.saturating_sub(status.chars().count()).max(1);
     let body = squash(&c.body);
-    let text = if body.chars().count() <= LINE_TEXT.max(room.saturating_sub(prefix.chars().count())) {
+    let text = if body.chars().count() <= short.max(room.saturating_sub(prefix.chars().count() + status.chars().count())) {
         body
     } else if c.description.trim().is_empty() {
-        cut(&body, LINE_TEXT)
+        cut(&body, short)
     } else {
-        let desc = cut(&squash(&c.description), LINE_TEXT);
+        let desc = cut(&squash(&c.description), short);
         let mut extra: Vec<String> = vec![];
         for id in idents(&c.body) {
             if c.description.contains(&id) || extra.contains(&id) {
                 continue;
             }
             let longer = desc.chars().count() + extra.iter().map(|e| e.chars().count() + 2).sum::<usize>() + id.chars().count() + 3;
-            if longer > LINE_TEXT {
+            if longer > short {
                 break;
             }
             extra.push(id);
@@ -937,27 +965,47 @@ pub fn line(c: &Candidate, room: usize) -> String {
             format!("{desc} (also names: {})", extra.join(", "))
         }
     };
-    prefix + &text
+    prefix + &text + &status
 }
 
 /// The recall lines of up to `MAX_LINES` candidates, best first, in `max` characters with `chars` already taken: each
 /// takes its short line while it fits, then each, best first, takes its whole memory if that fits in the room left.
-pub fn fit<'a>(candidates: impl IntoIterator<Item = &'a Candidate>, mut chars: usize, max: usize) -> Vec<(&'a Candidate, String)> {
-    let mut lines: Vec<(&Candidate, String)> = vec![];
+/// A GitHub status costs no memory its place: the lines are chosen without it, and then all texts give way to it.
+pub fn fit<'a>(candidates: impl IntoIterator<Item = &'a Candidate>, chars: usize, max: usize) -> Vec<(&'a Candidate, String)> {
+    let mut room = max.saturating_sub(chars);
+    let mut chosen: Vec<(&Candidate, &str)> = vec![];
     for c in candidates.into_iter().take(MAX_LINES) {
-        let short = line(c, 0);
-        if chars + short.chars().count() + 1 > max {
+        let need = line_with(c, "", LINE_TEXT, 0).chars().count() + 1;
+        if need > room {
             break;
         }
-        chars += short.chars().count() + 1;
-        lines.push((c, short));
+        room -= need;
+        chosen.push((c, &c.github));
     }
-    for (c, text) in &mut lines {
-        let whole = line(c, max - chars + text.chars().count());
-        chars = chars - text.chars().count() + whole.chars().count();
-        *text = whole;
+    let max = max.saturating_sub(chars);
+    let mut short = LINE_TEXT;
+    let (mut lines, mut left) = loop {
+        let lines: Vec<String> = chosen.iter().map(|(c, status)| line_with(c, status, short, 0)).collect();
+        let used: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+        if used <= max {
+            break (lines, max - used);
+        }
+        if short > SHORTEST {
+            short -= 10;
+        } else if let Some((_, status)) = chosen.iter_mut().rev().find(|(_, status)| !status.is_empty()) {
+            // Only with addresses of 200 characters or so: a line without its status, as before the first check.
+            *status = "";
+            short = LINE_TEXT;
+        } else {
+            break (lines, 0);
+        }
+    };
+    for ((c, status), text) in chosen.iter().zip(&mut lines) {
+        let own = left + text.chars().count();
+        *text = line_with(c, status, short, own);
+        left = own - text.chars().count();
     }
-    lines
+    chosen.into_iter().map(|(c, _)| c).zip(lines).collect()
 }
 
 fn prefix(c: &Candidate) -> String {
@@ -965,9 +1013,10 @@ fn prefix(c: &Candidate) -> String {
 }
 
 /// The identifiers of a line of `c`: `IDENT` of `eval/harness.py` over the text after the prefix, since every address
-/// holds a `/`, without repeats.
+/// holds a `/`, without repeats. The GitHub status is not the memory's text, so its references do not count.
 pub fn identifiers(c: &Candidate, line: &str) -> Vec<String> {
-    identifiers_in(&line[prefix(c).len()..])
+    let text = &line[prefix(c).len()..];
+    identifiers_in(text.strip_suffix(c.github.as_str()).unwrap_or(text))
 }
 
 /// Each `IDENT` match of `text`, without repeats.
@@ -983,7 +1032,7 @@ pub(crate) fn identifiers_in(text: &str) -> Vec<String> {
 
 /// Issue 19: the line names a path that the query names, and at most 2 identifiers that it lacks.
 pub fn echo(c: &Candidate, query: &str) -> bool {
-    let ids = identifiers(c, &line(c, 0));
+    let ids = identifiers(c, &line_with(c, "", LINE_TEXT, 0));
     ids.iter().any(|i| i.contains('/') && !i.starts_with("http") && query.contains(i.as_str()))
         && ids.iter().filter(|i| !query.contains(i.as_str())).count() <= 2
 }
@@ -1029,6 +1078,7 @@ mod tests {
             mtime: 0,
             flag: None,
             never_used: false,
+            github: String::new(),
         }
     }
 
@@ -1323,6 +1373,29 @@ mod tests {
             assert_eq!(rows, 0, "schema {other}");
         }
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn a_github_status_counts_in_the_limits_and_costs_no_memory_its_place() {
+        let status = format!("[GitHub, checked 2026-01-02T03:04Z: {}]", "#165 closed, ".repeat(6));
+        let made = |i: usize, status: &str| {
+            let mut c = candidate(&format!("walrus {i} {}", "header row ".repeat(30)), &"the header row comes first ".repeat(40));
+            c.github = status.into();
+            c
+        };
+        let plain: Vec<Candidate> = (0..3).map(|i| made(i, "")).collect();
+        let checked: Vec<Candidate> = (0..3).map(|i| made(i, &status)).collect();
+        let needed: usize = fit(&plain, 0, 10_000).len().min(3) * (line(&plain[0], 0).chars().count() + 1);
+        for max in [needed, needed + 7, needed + 300, 10_000] {
+            let (before, after) = (fit(&plain, 0, max), fit(&checked, 0, max));
+            assert_eq!((before.len(), after.len()), (3, 3), "{max}");
+            assert!(after.iter().map(|(_, l)| l.chars().count() + 1).sum::<usize>() <= max, "{max}");
+            assert!(after.iter().all(|(_, l)| l.ends_with(&status)), "{max}");
+        }
+        assert_eq!(fit(&plain, 0, needed - 1).len(), fit(&checked, 0, needed - 1).len());
+        let c = &checked[0];
+        assert!(!identifiers(c, &line(c, 0)).iter().any(|id| id == "#165"), "the status is not the memory's text");
+        assert_eq!(identifiers(c, &line(c, 0)), identifiers(&plain[0], &line(&plain[0], 0)));
     }
 
     #[test]

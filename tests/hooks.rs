@@ -3013,6 +3013,8 @@ fn a_read_by_address_needs_no_index() {
     fs::create_dir_all(w.home.join(".monot/index.db")).unwrap();
     let (text, failed) = Mcp::start(&w).tool("recall", json!({"query": format!("{APP}/walrus-encoding")}));
     assert!(!failed && text.contains("UTF-8"), "{text}");
+    let first = "Warning: Monot could not check whether this memory is flagged as wrong or out of date.\n\n";
+    assert!(text.starts_with(first), "a flag that cannot be read is not the same as no flag: {text}");
 }
 
 #[test]
@@ -7117,3 +7119,448 @@ const WHEN_FIELD: &str = "\n- when: for a preference with scope repo, the files 
     the rule starts to matter, as a list of entries file:<glob> and run:<first words of a command>, such as file:web/** or \
     run:cargo fmt. A glob is a path from the repository root; * stays inside one folder level and ** crosses levels. Keep each \
     entry narrow, never ** alone. An empty list when the rule fits any work, and for every other fact.\n";
+
+const WEB: &str = "github.com/someone/web";
+
+/// A world with the GitHub check on for `APP` and `WEB`, and a fake `gh` in its bin. The fake writes its arguments to
+/// `gh/calls`, its environment, folder and stdin to `gh/context`, and then runs `gh/<host>/<path>`, a shell script.
+fn github_world(name: &str) -> (World, PathBuf) {
+    let w = World::new(name);
+    w.branch("feat/x");
+    put(&w.home.join(".monot/extract.toml"), &format!("provider = \"claude-code\"\nextract = false\ngithub = \"{APP}, {WEB}\"\n"));
+    let (gh, log) = (w.root.join("bin/gh"), w.root.join("gh"));
+    let log = log.display();
+    put(&gh, &format!("#!/bin/sh\necho \"$*\" >> '{log}/calls'\n{{ env; pwd; cat; }} >> '{log}/context'\n. '{log}'/\"$3/$4\"\n"));
+    fs::create_dir_all(w.root.join("gh")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let repo = w.home.join(".monot/repos").join(APP);
+    (w, repo)
+}
+
+/// What the fake `gh` does for one number: a shell script.
+fn gh_does(w: &World, repo: &str, n: u32, script: &str) {
+    let (host, name) = repo.split_once('/').unwrap();
+    put(&w.root.join(format!("gh/{host}/repos/{name}/issues/{n}")), script);
+}
+
+fn gh_says(w: &World, repo: &str, n: u32, reply: &Value) {
+    gh_does(w, repo, n, &format!("cat <<'END'\n{reply}\nEND\n"));
+}
+
+fn issue(repo: &str, n: u32, state: &str) -> Value {
+    json!({"number": n, "html_url": format!("https://{repo}/issues/{n}"), "state": state, "title": "A made-up title"})
+}
+
+fn pull(repo: &str, n: u32, state: &str, merged_at: Option<&str>) -> Value {
+    json!({"number": n, "html_url": format!("https://{repo}/pull/{n}"), "state": state, "pull_request": {"merged_at": merged_at}})
+}
+
+fn gh_calls(w: &World) -> Vec<String> {
+    fs::read_to_string(w.root.join("gh/calls")).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
+fn call_for(repo: &str, n: u32) -> String {
+    let (host, name) = repo.split_once('/').unwrap();
+    format!("api --hostname {host} repos/{name}/issues/{n}")
+}
+
+fn github_job(w: &World) {
+    let (_, code) = w.run(&["github", "--job"], &json!({"cwd": w.folder.join("src")}).to_string());
+    assert_eq!(code, 0);
+}
+
+fn github_state(w: &World) -> Value {
+    serde_json::from_str(&fs::read_to_string(w.home.join(".monot/github/state.json")).unwrap()).unwrap()
+}
+
+/// Moves every time of the stored statuses, and of the memory files, into the past.
+fn github_ages(w: &World, repo: &Path, mins: i64) {
+    let mut state = github_state(w);
+    for part in ["checks", "repos"] {
+        for entry in state[part].as_object_mut().unwrap().values_mut() {
+            for key in ["at", "tried", "ok_at", "failed_at"] {
+                if let Some(at) = entry[key].as_i64().filter(|at| *at > 0) {
+                    entry[key] = json!(at - mins * 60_000);
+                }
+            }
+        }
+    }
+    put(&w.home.join(".monot/github/state.json"), &state.to_string());
+    for file in fs::read_dir(repo).unwrap().flatten() {
+        let changed = file.metadata().unwrap().modified().unwrap() - Duration::from_secs(mins as u64 * 60);
+        fs::File::options().write(true).open(file.path()).unwrap().set_modified(changed).unwrap();
+    }
+}
+
+/// The time of a stored check, as a recall line shows it.
+fn checked_at(w: &World, repo: &str, n: u32) -> String {
+    let ms = github_state(w)["checks"][format!("{repo}#{n}")]["at"].as_u64().unwrap();
+    let out = Command::new("python3")
+        .args(["-c", "import sys,datetime as d; print(d.datetime.fromtimestamp(int(sys.argv[1])//1000, d.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'))", &ms.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+const WALRUS_ORDER: &str = "Do #165 before #166, because the walrus export needs the header first.";
+
+fn walrus_order(w: &World, repo: &Path) {
+    w.fillers(repo);
+    w.memory(repo, "walrus-order", "decision", OLD, "The walrus export order", WALRUS_ORDER);
+}
+
+#[test]
+fn the_github_check_is_off_until_a_repo_is_listed() {
+    let (w, repo) = github_world("gh-off");
+    walrus_order(&w, &repo);
+    let toml = w.home.join(".monot/extract.toml");
+    for line in ["", "github = \"\"\n", &format!("github = \"{WEB}\"\n"), "github = \"-x/someone/app, github.com/someone\"\n"] {
+        put(&toml, &format!("provider = \"claude-code\"\nextract = false\n{line}"));
+        w.hook(&["handoff"], "S", json!({"source": "startup"}));
+        w.turn("S", &[user("look at the walrus export"), said("Done.", None)], "");
+        github_job(&w);
+        assert!(!w.home.join(".monot/github").exists(), "{line}");
+    }
+    assert!(gh_calls(&w).is_empty());
+}
+
+#[test]
+fn a_session_start_and_a_turn_start_the_github_check() {
+    let (w, repo) = github_world("gh-start");
+    walrus_order(&w, &repo);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    w.hook(&["handoff"], "S", json!({"source": "startup"}));
+    wait_for(&w.home.join(".monot/log/monot.jsonl"), "\"event\":\"github\"");
+    assert_eq!(gh_calls(&w), [call_for(APP, 165), call_for(APP, 166)]);
+
+    github_ages(&w, &repo, 61);
+    w.turn("S", &[user("a made-up prompt about the walrus export"), said("Done.", None)], "");
+    let started = Instant::now();
+    while log_of(&w, "github").len() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(gh_calls(&w).len(), 4);
+
+    let off = World { home: w.root.join("other-home"), ..w.clone() };
+    fs::create_dir_all(off.home.join(".monot")).unwrap();
+    fs::copy(w.home.join(".monot/extract.toml"), off.home.join(".monot/extract.toml")).unwrap();
+    let skipped = World { entrypoint: "sdk-cli", ..off };
+    skipped.hook(&["handoff"], "S", json!({"source": "startup"}));
+    assert!(!skipped.home.join(".monot/github").exists(), "a skipped session starts no check");
+}
+
+#[test]
+fn gh_gets_only_the_host_the_repo_and_the_number() {
+    let (w, repo) = github_world("gh-args");
+    walrus_order(&w, &repo);
+    let body = format!("See https://{WEB}/pull/165 and https://github.com/other/repo/issues/9 for the zebra.");
+    w.memory(&w.home.join(".monot/global"), "zebra", "reference", OLD, "The zebra link", &body);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "closed"));
+    }
+    gh_says(&w, WEB, 165, &pull(WEB, 165, "open", None));
+    github_job(&w);
+    let mut calls = gh_calls(&w);
+    calls.sort();
+    assert_eq!(calls, [call_for(APP, 165), call_for(APP, 166), call_for(WEB, 165)], "the same number in two repos is two checks");
+    let checks = github_state(&w)["checks"].clone();
+    assert_eq!((&checks[format!("{APP}#165")]["state"], &checks[format!("{WEB}#165")]["state"]), (&json!("closed"), &json!("open")));
+
+    let context = fs::read_to_string(w.root.join("gh/context")).unwrap();
+    for private in ["walrus", "zebra", "header", "CLAUDE", "MONOT_HOME", "/w/src"] {
+        assert!(!context.contains(private), "{private}: {context}");
+    }
+    assert!(context.contains("GH_PROMPT_DISABLED=1") && context.contains("GH_TELEMETRY=false"), "{context}");
+    let log = fs::read_to_string(w.home.join(".monot/log/monot.jsonl")).unwrap();
+    assert!(!log.contains("walrus") && !log.contains("made-up"), "{log}");
+
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 3, "a fresh status is not looked up again");
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 6, "an expired one is");
+}
+
+#[test]
+fn an_ambiguous_reference_makes_no_github_call() {
+    let (w, repo) = github_world("gh-ambiguous");
+    w.memory(&w.home.join(".monot/global"), "bare", "reference", OLD, "A bare number", "PR 201 and issue #202 are done.");
+    w.memory(&w.builtin_dir(), "bare", "reference", OLD, "A bare number", "PR 203 is done.");
+    w.memory(&repo, "others", "reference", OLD, "Other repos", "other/repo#204, web#205 and https://github.com/other/repo/issues/206.");
+    let fork = w.repo("fork", Some("git@github.com:someone/web.git"));
+    fs::write(fork.folder.join(".git/config"), "[remote \"origin\"]\n\turl = git@github.com:someone/web.git\n[remote \"upstream\"]\n\turl = git@github.com:first/web.git\n").unwrap();
+    w.memory(&w.home.join(".monot/repos").join(WEB), "bare", "reference", OLD, "A bare number", "PR 207 is done.");
+    let local = w.repo("local", None);
+    for world in [&w, &fork, &local] {
+        world.branch("feat/x");
+        github_job(world);
+    }
+    assert!(gh_calls(&w).is_empty(), "{:?}", gh_calls(&w));
+
+    let origin = "[remote \"origin\"]\n\turl = git@github.com:someone/web.git\n";
+    for other in ["[remote   \"upstream\"]\n", "[Remote.upstream]\n", "[include]\n\tpath = remotes\n"] {
+        fs::write(fork.folder.join(".git/config"), format!("{origin}{other}")).unwrap();
+        github_job(&fork);
+        assert!(gh_calls(&w).is_empty(), "{other}");
+    }
+    fs::write(fork.folder.join(".git/config"), origin).unwrap();
+    gh_says(&w, WEB, 207, &pull(WEB, 207, "open", None));
+    github_job(&fork);
+    assert_eq!(gh_calls(&w), [call_for(WEB, 207)], "the same number in a repo that is no fork");
+}
+
+#[test]
+fn a_recalled_memory_shows_the_status_of_its_issues_and_keeps_its_text() {
+    let (w, repo) = github_world("gh-shown");
+    walrus_order(&w, &repo);
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    gh_says(&w, APP, 166, &issue(APP, 166, "open"));
+    let ask = "what comes first in the walrus export order";
+    let before = w.pushed("A", ask).unwrap();
+    assert!(before.ends_with(WALRUS_ORDER), "no check yet, no status: {before}");
+    github_job(&w);
+    let shown = |state: &str| format!("{before} [GitHub, checked {}: {state}]", checked_at(&w, APP, 165));
+    assert_eq!(w.pushed("B", ask).unwrap(), shown("#165 open, #166 open"));
+
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_ages(&w, &repo, 61);
+    let old = format!("{before} [GitHub, last known status, checked {}: #165 open, #166 open]", checked_at(&w, APP, 165));
+    assert_eq!(w.pushed("C", ask).unwrap(), old, "an expired status does not read as current");
+    github_job(&w);
+    assert_eq!(w.pushed("D", ask).unwrap(), shown("#165 closed, #166 open"), "the order and its reason stay");
+
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(w.pushed("E", ask).unwrap(), shown("#165 open, #166 open"), "a reopened issue");
+
+    gh_says(&w, APP, 165, &pull(APP, 165, "closed", Some("2026-01-02T03:04:05Z")));
+    gh_says(&w, APP, 166, &pull(APP, 166, "closed", None));
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(w.pushed("F", ask).unwrap(), shown("#165 merged, #166 closed without a merge"));
+
+    let mut m = Mcp::start(&w);
+    let status = shown("#165 merged, #166 closed without a merge").split_off(before.len() + 1);
+    let (found, _) = m.tool("recall", json!({"query": ask}));
+    assert!(found.contains(&status), "a search: {found}");
+    let (listed, _) = m.tool("recall", json!({"query": "", "type": "decision"}));
+    assert!(listed.contains(&status), "a list: {listed}");
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+    assert!(read.starts_with(&format!("{status}\n\n")) && read.contains(WALRUS_ORDER), "a read: {read}");
+    let (flagged, failed) = m.tool("flag", json!({"address": format!("{APP}/walrus-order"), "note": "The order changed."}));
+    assert!(!failed, "{flagged}");
+    let hidden = w.pushed("G", ask).unwrap_or_default();
+    assert!(!hidden.contains("walrus-order"), "a flagged memory stays hidden: {hidden}");
+    let (read, _) = m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+    assert!(read.starts_with("Warning: this memory is flagged") && read.contains(&status), "{read}");
+}
+
+#[test]
+fn the_hot_cache_and_a_pick_show_the_github_status() {
+    let (w, repo) = github_world("gh-hot");
+    walrus_order(&w, &repo);
+    uses(&w, &[(&format!("{APP}/walrus-order"), 9, 5, 4, Some("2026-11-20"))]);
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "closed"));
+    }
+    github_job(&w);
+    let status = format!("{WALRUS_ORDER} [GitHub, checked {}: #165 closed, #166 closed]", checked_at(&w, APP, 165));
+    let toml = w.home.join(".monot/extract.toml");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap() + "hot = true\npick = true\nmodel = \"test/model\"\n").unwrap();
+    let hot = hot_of(&w.hook(&["handoff"], "S", json!({"source": "startup"}))).unwrap();
+    assert!(hot.contains(&status) && hot.chars().count() <= 1500, "{hot}");
+
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    p.install(&w);
+    for i in 0..40 {
+        fs::remove_file(repo.join(format!("note-{i}.md"))).unwrap();
+    }
+    transcript(&w, "T", &[]);
+    prompt(&w, "T", "p1", "please continue with the next thing on the list for today");
+    pick_line(&w, "p1");
+    let result: Value = serde_json::from_str(&fs::read_to_string(pick_file(&w, "T", "p1.json")).unwrap()).unwrap();
+    assert!(result["text"].as_str().unwrap().ends_with(&status), "{result}");
+    assert_eq!(p.requests().len(), 1, "the status costs no model call");
+    let sent = p.requests()[0].1.to_string();
+    assert!(!sent.contains("GitHub, checked"), "{sent}");
+}
+
+#[test]
+fn no_prompt_tool_hook_or_recall_calls_gh() {
+    let (w, repo) = github_world("gh-prompt");
+    walrus_order(&w, &repo);
+    let ask = "what comes first in the walrus export order";
+    let no_call = |sid: &str| {
+        let started = Instant::now();
+        assert!(w.pushed(sid, ask).is_some());
+        w.hook(&["deliver"], sid, json!({"prompt_id": "p1", "tool_name": "Bash", "tool_input": {"command": "ls"}}));
+        let mut m = Mcp::start(&w);
+        m.tool("recall", json!({"query": ask}));
+        m.tool("recall", json!({"query": format!("{APP}/walrus-order")}));
+        m.tool("recall", json!({"query": "", "type": "decision"}));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    };
+    for n in [165, 166] {
+        gh_does(&w, APP, n, "exec sleep 30");
+    }
+    no_call("missing");
+    assert!(gh_calls(&w).is_empty());
+
+    // The job waits for a slow gh, and gives it up at the deadline.
+    let job = { let w = w.clone(); std::thread::spawn(move || github_job(&w)) };
+    wait_for(&w.root.join("gh/calls"), "165");
+    no_call("during");
+    job.join().unwrap();
+    assert_eq!(gh_calls(&w), [call_for(APP, 165)], "a timeout stops the job's other lookups");
+    assert!(log_of(&w, "github")[0]["failed"][0]["why"].as_str().unwrap().contains("ran past 10 s"));
+
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    github_ages(&w, &repo, 16);
+    github_job(&w);
+    github_ages(&w, &repo, 61);
+    let calls = gh_calls(&w).len();
+    no_call("expired");
+    assert_eq!(gh_calls(&w).len(), calls);
+}
+
+#[test]
+fn a_github_check_changes_no_memory_and_a_later_correction_wins() {
+    let (w, repo) = github_world("gh-unchanged");
+    walrus_order(&w, &repo);
+    let flag = json!({"address": format!("{APP}/note-1"), "note": "Not true now.", "session": "F", "at": 4_000_000_000_000u64});
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{flag}\n"));
+    for n in [165, 166] {
+        gh_says(&w, APP, n, &issue(APP, n, "open"));
+    }
+    let files = || {
+        let mut all: Vec<_> = fs::read_dir(&repo).unwrap().flatten().map(|f| (f.path(), fs::read(f.path()).unwrap(), f.metadata().unwrap().modified().unwrap())).collect();
+        all.sort();
+        (all, fs::read(w.home.join(".monot/flags.jsonl")).unwrap())
+    };
+    let before = files();
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 2);
+    assert!(files() == before, "the check changed a memory or a flag");
+
+    let ask = "what comes first in the walrus export order";
+    std::thread::sleep(Duration::from_millis(20));
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", "Do #165 before #166; #165 is closed since today.");
+    let corrected = files();
+    let ctx = w.pushed("S", ask).unwrap();
+    assert!(ctx.ends_with("#165 is closed since today."), "a status from before the correction is not shown: {ctx}");
+    gh_says(&w, APP, 165, &issue(APP, 165, "closed"));
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), 4, "the correction makes its references due");
+    assert!(files() == corrected);
+    let ctx = w.pushed("T", ask).unwrap();
+    assert!(ctx.contains("since today. [GitHub, checked ") && ctx.ends_with(": #165 closed, #166 open]"), "{ctx}");
+}
+
+#[test]
+fn a_failed_github_check_keeps_the_last_status_and_its_time() {
+    let (w, repo) = github_world("gh-failed");
+    w.fillers(&repo);
+    w.memory(&repo, "walrus-order", "decision", OLD, "The walrus export order", "The walrus export waits for #165.");
+    gh_says(&w, APP, 165, &issue(APP, 165, "open"));
+    github_job(&w);
+    let ask = "what does the walrus export wait for";
+    let missing = json!({"message": "Not Found", "status": "404"});
+    let limited = json!({"message": "API rate limit exceeded", "status": "403"});
+    let say = |reply: &Value, code: i32| format!("echo '{reply}'\nexit {code}\n");
+    let mut merged_open = pull(APP, 165, "open", None);
+    merged_open["pull_request"]["merged_at"] = json!("2026-01-02T03:04:05Z");
+    let cases = [
+        ("exit 4".to_string(), "gh auth login --hostname github.com", true),
+        (say(&limited, 1), "rate limit", true),
+        ("exit 1".into(), "exit code 1", true),
+        (say(&missing, 1), "does not exist", false),
+        (say(&json!({"message": "Not Found"}), 1), "does not exist", false),
+        ("echo not json".into(), "not about that issue", false),
+        (say(&issue(APP, 166, "closed"), 0), "not about that issue", false),
+        (say(&issue(WEB, 165, "closed"), 0), "not about that issue", false),
+        (say(&issue(APP, 165, "gone"), 0), "no status that Monot knows", false),
+        (say(&merged_open, 0), "no status that Monot knows", false),
+    ];
+    for (i, (script, why, stops)) in cases.into_iter().enumerate() {
+        github_ages(&w, &repo, 61);
+        let (at, calls) = (checked_at(&w, APP, 165), gh_calls(&w).len());
+        gh_does(&w, APP, 165, &script);
+        github_job(&w);
+        let check = github_state(&w)["checks"][format!("{APP}#165")].clone();
+        assert_eq!((&check["state"], checked_at(&w, APP, 165)), (&json!("open"), at.clone()), "{script}");
+        let failed = log_of(&w, "github").last().unwrap()["failed"][0]["why"].as_str().unwrap().to_string();
+        assert!(failed.contains(why) && !failed.contains("walrus"), "{script}: {failed}");
+        assert_eq!(github_state(&w)["repos"][APP]["stopped"], stops, "{script}");
+        let ctx = w.pushed(&format!("S{i}"), ask).unwrap();
+        assert!(ctx.ends_with(&format!("waits for #165. [GitHub, last known status, checked {at}: #165 open]")), "{ctx}");
+        github_job(&w);
+        assert_eq!(gh_calls(&w).len(), calls + 1, "a failure waits before the next attempt: {script}");
+    }
+
+    let calls = gh_calls(&w).len();
+    gh_does(&w, WEB, 7, &format!("rm '{}'\nexit 4\n", w.home.join(".monot/extract.toml").display()));
+    let toml = fs::read_to_string(w.home.join(".monot/extract.toml")).unwrap();
+    w.memory(&repo, "walrus-next", "decision", OLD, "The next walrus step", &format!("See https://{WEB}/pull/7."));
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(gh_calls(&w)[calls..], [call_for(WEB, 7)], "a repo that is removed while the job runs gets no call");
+    fs::remove_file(repo.join("walrus-next.md")).unwrap();
+    put(&w.home.join(".monot/extract.toml"), &toml);
+
+    github_ages(&w, &repo, 61);
+    let calls = gh_calls(&w).len();
+    fs::remove_file(w.root.join("bin/gh")).unwrap();
+    let w = World { path: Some(w.root.join("bin")), ..w };
+    github_job(&w);
+    assert_eq!(gh_calls(&w).len(), calls);
+    let state = github_state(&w);
+    assert!(state["repos"][APP]["why"].as_str().unwrap().starts_with("gh is not on PATH"), "{state}");
+    assert_eq!(state["checks"][format!("{APP}#165")]["state"], "open");
+    assert_eq!(state["repos"][APP]["stopped"], true);
+    fs::remove_file(repo.join("walrus-order.md")).unwrap();
+    github_job(&w);
+    assert_eq!(github_state(&w)["repos"][APP]["stopped"], false, "nothing is due, so doctor does not fail for good");
+}
+
+#[test]
+fn the_github_status_takes_no_memory_its_place_and_no_character_over_the_limit() {
+    let (w, repo) = github_world("gh-room");
+    w.fillers(&repo);
+    for i in 0..3u32 {
+        let refs: String = (0..6).map(|k| format!("#{} ", 100 + i * 10 + k)).collect();
+        let description = format!("The walrus export part {i} {}", "keeps each header row in the order of its source file ".repeat(5));
+        let body = format!("The walrus export part {i} waits for {refs} {}", "and keeps the header row in the order of its source file ".repeat(20));
+        w.memory(&repo, &format!("walrus-part-{i}-{}", "x".repeat(24)), "decision", OLD, &description, &body);
+        for k in 0..6 {
+            gh_says(&w, APP, 100 + i * 10 + k, &pull(APP, 100 + i * 10 + k, "closed", None));
+        }
+    }
+    uses(&w, &(0..3).map(|i| (format!("{APP}/walrus-part-{i}-{}", "x".repeat(24)), 9, 5, 4, Some("2026-11-20"))).collect::<Vec<_>>().iter().map(|(a, b, c, d, e)| (a.as_str(), *b, *c, *d, *e)).collect::<Vec<_>>());
+    let toml = w.home.join(".monot/extract.toml");
+    fs::write(&toml, fs::read_to_string(&toml).unwrap() + "hot = true\n").unwrap();
+    let ask = "walrus export part header row order of the source file";
+    let hot = |sid: &str| {
+        let out = w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        hot_of(&out).unwrap()
+    };
+    let before = w.pushed("A", ask).unwrap();
+    // The session start that shows the hot cache also starts the job; the lock lets only one of the two run.
+    let hot_before = hot("B");
+    wait_for(&w.home.join(".monot/log/monot.jsonl"), "\"event\":\"github\"");
+    github_job(&w);
+    let (after, hot_after) = (w.pushed("C", ask).unwrap(), hot("D"));
+    let memories = |text: &str| text.matches("- decision ").count();
+    assert_eq!((memories(&before), memories(&hot_before)), (3, 3), "{before}\n{hot_before}");
+    assert_eq!((memories(&after), memories(&hot_after)), (3, 3), "{after}\n{hot_after}");
+    assert!(after.chars().count() <= 1040 && hot_after.chars().count() <= 1500, "{} {}", after.chars().count(), hot_after.chars().count());
+    for line in after.lines().chain(hot_after.lines()).filter(|l| l.starts_with("- ")) {
+        assert!(line.contains(" [GitHub, checked ") && line.ends_with(" more]"), "never cut: {line}");
+    }
+}

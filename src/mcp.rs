@@ -1,4 +1,4 @@
-use crate::{codex, git, history, index, record, scan, stats};
+use crate::{codex, git, github, history, index, record, scan, stats};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -117,10 +117,9 @@ impl Server {
     /// What a read by address starts with while a flag holds, or else nothing.
     fn flag_warning(&self, address: &str, path: &Path) -> Result<String, String> {
         let flag = index::Index::open(&self.home).and_then(|ix| ix.flag_of(address)).map_err(|e| e.to_string())?;
-        let changed = fs::metadata(path).and_then(|m| m.modified()).map_err(|e| e.to_string())?;
-        let changed_ms = changed.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        let changed = changed_ms(path).map_err(|e| e.to_string())?;
         Ok(flag
-            .filter(|(at, _)| index::flag_holds(*at, changed_ms, crate::now_ms() as i64))
+            .filter(|(at, _)| index::flag_holds(*at, changed, crate::now_ms() as i64))
             .map_or_else(String::new, |(_, note)| {
                 format!("Warning: this memory is flagged as wrong or out of date. Note of the flag: {note}\n\n")
             }))
@@ -154,10 +153,16 @@ impl Server {
         {
             // The warning comes first, so a rewrite between the two gives new text with a warning, not old text without
             // one. An index that does not open costs the warning, not the read.
-            let warning = self.flag_warning(query, &path).unwrap_or_default();
+            let warning = self.flag_warning(query, &path).unwrap_or_else(|_| {
+                "Warning: Monot could not check whether this memory is flagged as wrong or out of date.\n\n".into()
+            });
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            // After the text, so a rewrite between the two hides a status instead of showing an older one.
+            let changed = changed_ms(&path).unwrap_or(i64::MAX);
+            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(query, &text, changed, usize::MAX);
+            let status = if status.is_empty() { status } else { status + "\n\n" };
             self.log("recall", json!({"address": query}));
-            return Ok(format!("{warning}{}\n\n{text}", path.display()));
+            return Ok(format!("{warning}{status}{}\n\n{text}", path.display()));
         }
         let (kind, from, to) = (given(&p.kind), given(&p.from), given(&p.to));
         if kind.is_some() || from.is_some() || to.is_some() {
@@ -570,6 +575,12 @@ pub fn serve() -> crate::Result<()> {
             server.serve(stdio()).await?.waiting().await?;
             Ok(())
         })
+}
+
+/// When a file last changed, in milliseconds.
+fn changed_ms(path: &Path) -> std::io::Result<i64> {
+    let changed = fs::metadata(path)?.modified()?;
+    Ok(changed.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
 }
 
 /// A tool's text parameter, None when it is left out or blank.
