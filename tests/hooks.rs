@@ -1927,7 +1927,7 @@ fn history_lists_searches_and_reads_past_sessions() {
         assert!(err && text.contains(what), "{text}");
     }
     m.close();
-    assert!(w.home.join(".monot/history.db").is_file());
+    assert!(w.home.join(".monot/history-3.db").is_file());
 
     let log = fs::read_to_string(w.home.join(".monot/log/monot.jsonl")).unwrap();
     for event in ["\"mode\":\"list\"", "\"mode\":\"search\",\"query_hash\":\"", "\"mode\":\"read\",\"of\":\"M\""] {
@@ -6049,8 +6049,8 @@ fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
     }
 }
 
-/// Four servers that call `history` at once, with `meanwhile` run while they do. Each answer must have all 8 sessions.
-fn four_histories(w: &World, meanwhile: impl FnOnce()) {
+/// Four servers that call `history` at once. Each answer must have all 8 sessions.
+fn four_histories(w: &World) {
     let servers: Vec<Mcp> = (0..4).map(|_| Mcp::start(w)).collect();
     std::thread::scope(|calls| {
         let answers: Vec<_> = servers
@@ -6063,7 +6063,6 @@ fn four_histories(w: &World, meanwhile: impl FnOnce()) {
                 })
             })
             .collect();
-        meanwhile();
         for answer in answers {
             let (text, err) = answer.join().unwrap();
             assert!(!err && (0..8).all(|i| text.contains(&format!("S{i} turn 0 "))), "{text}");
@@ -6072,40 +6071,38 @@ fn four_histories(w: &World, meanwhile: impl FnOnce()) {
 }
 
 #[test]
-fn history_answers_in_full_when_several_servers_find_an_old_history_cache_at_once() {
-    let w = World::new("history-old");
-    let home = w.home.join(".monot");
-    fs::create_dir_all(&home).unwrap();
-    let lines = [
-        json!({"type": "user", "cwd": w.folder, "timestamp": "2026-01-09T08:00:00Z", "message": {"content": "Why is the walrus export slow?"}}),
-        json!({"type": "assistant", "cwd": w.folder, "message": {"content": [{"type": "text", "text": "It reads every row twice."}]}}),
-    ];
-    for i in 0..8 {
-        put(&w.home.join(format!(".claude/projects/p/S{i}.jsonl")), &lines.clone().map(|l| l.to_string() + "\n").concat());
+fn several_servers_at_once_answer_history_in_full_and_leave_an_old_cache_as_it_is() {
+    for old in [true, false] {
+        let w = World::new(&format!("history-old-{old}"));
+        let home = w.home.join(".monot");
+        fs::create_dir_all(&home).unwrap();
+        let lines = [
+            json!({"type": "user", "cwd": w.folder, "timestamp": "2026-01-09T08:00:00Z", "message": {"content": "Why is the walrus export slow?"}}),
+            json!({"type": "assistant", "cwd": w.folder, "message": {"content": [{"type": "text", "text": "It reads every row twice."}]}}),
+        ];
+        for i in 0..8 {
+            put(&w.home.join(format!(".claude/projects/p/S{i}.jsonl")), &lines.clone().map(|l| l.to_string() + "\n").concat());
+        }
+        if old {
+            // The cache as schema 2 made it, with a row.
+            rusqlite::Connection::open(home.join("history.db"))
+                .unwrap()
+                .execute_batch(
+                    "PRAGMA journal_mode = WAL;
+                     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
+                         seen INTEGER, mtime INTEGER, size INTEGER, offset INTEGER, done INTEGER);
+                     CREATE VIRTUAL TABLE turns USING fts5(text, at UNINDEXED, branch UNINDEXED,
+                         tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");
+                     INSERT INTO files VALUES (1, '/gone.jsonl', 'G', '', 0, 0, 0, 0, 1);
+                     INSERT INTO turns (rowid, text, at, branch) VALUES (65536, 'an old turn of the walrus', 0, 'main');
+                     PRAGMA user_version = 2;",
+                )
+                .unwrap();
+        }
+        let before = fs::read(home.join("history.db")).ok();
+        four_histories(&w);
+        assert_eq!(fs::read(home.join("history.db")).ok(), before, "old: {old}");
     }
-    // The cache as schema 2 made it.
-    let holder = rusqlite::Connection::open(home.join("history.db")).unwrap();
-    holder
-        .execute_batch(
-            "PRAGMA journal_mode = WAL;
-             CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
-                 seen INTEGER, mtime INTEGER, size INTEGER, offset INTEGER, done INTEGER);
-             CREATE VIRTUAL TABLE turns USING fts5(text, at UNINDEXED, branch UNINDEXED,
-                 tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");
-             PRAGMA user_version = 2;",
-        )
-        .unwrap();
-    four_histories(&w, || {});
-
-    // Another process upgrades the cache after these servers have read the old version. They must keep its tables.
-    let number = |pragma: &str| holder.query_row(&format!("PRAGMA {pragma}"), [], |r| r.get::<_, i64>(0)).unwrap();
-    let (schema, tables) = (number("user_version"), number("schema_version"));
-    holder.execute_batch(&format!("PRAGMA user_version = 2; BEGIN IMMEDIATE; PRAGMA user_version = {schema};")).unwrap();
-    four_histories(&w, || {
-        std::thread::sleep(Duration::from_secs(1));
-        holder.execute_batch("COMMIT").unwrap();
-    });
-    assert_eq!(number("schema_version"), tables, "a server dropped the upgraded tables");
 }
 
 #[test]
@@ -6113,7 +6110,7 @@ fn the_history_tool_waits_for_the_process_that_makes_the_history_cache() {
     let w = World::new("history-lock");
     let home = w.home.join(".monot");
     fs::create_dir_all(&home).unwrap();
-    let holder = rusqlite::Connection::open(home.join("history.db")).unwrap();
+    let holder = rusqlite::Connection::open(home.join("history-3.db")).unwrap();
     holder.execute_batch("BEGIN IMMEDIATE").unwrap();
     let mut m = Mcp::start(&w);
     let release = std::thread::spawn(move || {

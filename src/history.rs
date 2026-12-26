@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
-/// Bumped when the cache's tables or what its rows hold change; an older `history.db` is rebuilt.
+/// Bumped when the cache's tables or what its rows hold change. It is in the file's name, so that every version of
+/// Monot reads and writes only its own cache.
 const SCHEMA: i64 = 3;
 pub const READ_CHARS: usize = 8000;
 const NOTE_CHARS: usize = 300;
@@ -116,6 +117,28 @@ pub fn identity_of(home: &Path, s: &Session, folders: &mut HashMap<String, Optio
         })
 }
 
+fn cache_file(home: &Path) -> PathBuf {
+    home.join(format!("history-{SCHEMA}.db"))
+}
+
+/// The cache of 0.36.0 and before holds readable text of past sessions, and a session that still runs such a version
+/// uses it. So it goes only after a day with no change.
+fn drop_old_cache(home: &Path) {
+    let files = ["history.db", "history.db-wal", "history.db-shm"].map(|name| home.join(name));
+    let day = Duration::from_secs(24 * 60 * 60);
+    let recent = |file: &PathBuf| fs::metadata(file).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().map_or(true, |age| age < day));
+    if files.iter().any(recent) {
+        return;
+    }
+    for file in files {
+        if let Err(e) = fs::remove_file(file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            crate::log(json!({"event": "error", "cmd": "history", "error": e.to_string()}));
+        }
+    }
+}
+
 /// The history cache: redacted turns of the transcripts that the coding agents keep, deletable at any time.
 pub struct Cache {
     conn: Connection,
@@ -124,14 +147,10 @@ pub struct Cache {
 impl Cache {
     pub fn open(home: &Path) -> rusqlite::Result<Cache> {
         let _ = crate::create_private_dir(home);
-        let mut conn = Connection::open(home.join("history.db"))?;
+        let mut conn = Connection::open(cache_file(home))?;
         index::to_wal(&conn, Duration::from_secs(10))?;
-        // One transaction: of two sessions that find an old cache, the second must not drop what the first one filled.
+        // One transaction, so that no other session finds one table without the other.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version != SCHEMA {
-            tx.execute_batch("DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS turns;")?;
-        }
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
                  seen INTEGER, mtime INTEGER, size INTEGER, offset INTEGER, done INTEGER);
@@ -139,7 +158,6 @@ impl Cache {
                  closing_start UNINDEXED, closing_end UNINDEXED,
                  tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");",
         )?;
-        tx.pragma_update(None, "user_version", SCHEMA)?;
         tx.commit()?;
         Ok(Cache { conn })
     }
@@ -442,7 +460,8 @@ pub fn list<'a>(sessions: impl Iterator<Item = &'a Session>, k: usize) -> Vec<St
 
 /// A home with no cache gets none.
 pub fn prune(home: &Path) -> rusqlite::Result<()> {
-    if !home.join("history.db").is_file() {
+    drop_old_cache(home);
+    if !cache_file(home).is_file() {
         return Ok(());
     }
     let mut cache = Cache::open(home)?;
@@ -561,9 +580,9 @@ mod tests {
         assert!(read.starts_with("Session A: turns 0 to 2 of 3, numbered 0 to 2.\n\n[turn 0 2026-01-10T08:00:00Z feat/walrus]\n[user] Why does"), "{read}");
         assert!(read.contains("The CI token is [REDACTED:github-pat].") && !read.contains("monot__"), "{read}");
         assert!(read.ends_with("[turn 2 2026-01-10T08:06:00Z no-branch]\n[task notification]\n[assistant] The build passed."), "{read}");
-        for file in ["history.db", "history.db-wal"] {
-            let bytes = fs::read(w.home.join(file)).unwrap_or_default();
-            assert!(!bytes.windows(token.len()).any(|b| b == token.as_bytes()), "{file} holds the secret");
+        for file in [cache_file(&w.home), w.home.join(format!("history-{SCHEMA}.db-wal"))] {
+            let bytes = fs::read(&file).unwrap_or_default();
+            assert!(!bytes.windows(token.len()).any(|b| b == token.as_bytes()), "{file:?} holds the secret");
         }
 
         let (cache, sessions) = w.cache(None);
@@ -777,11 +796,49 @@ mod tests {
         assert_eq!(cache.conn.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         drop(cache);
 
-        fs::remove_file(w.home.join("history.db")).unwrap();
+        fs::remove_file(cache_file(&w.home)).unwrap();
         prune(&w.home).unwrap();
-        assert!(!w.home.join("history.db").exists(), "pruning makes no cache");
+        assert!(!cache_file(&w.home).exists(), "pruning makes no cache");
         let (cache, _) = w.cache(Some(APP));
         assert_eq!(found(&cache, "heron"), ["U turn 0"], "a deleted cache is rebuilt");
+        fs::remove_dir_all(w.tmp).unwrap();
+    }
+
+    #[test]
+    fn prune_deletes_the_old_cache_a_day_after_its_last_change() {
+        let w = world("old-cache");
+        w.transcript("-w-app", "kept", &[ask("2026-01-10T08:00:00Z", "main", "Find the heron."), say("Found.")]);
+        let mut cache = Cache::open(&w.home).unwrap();
+        let sessions = cache.scoped(&w.home, transcripts(&w.user), None).unwrap();
+        cache.index(&sessions).unwrap();
+        drop(cache);
+
+        let old = ["history.db", "history.db-wal", "history.db-shm"].map(|f| w.home.join(f));
+        let changed = |file: &Path, hours: u64| {
+            let then = std::time::SystemTime::now() - Duration::from_secs(hours * 3600);
+            fs::File::options().write(true).open(file).unwrap().set_modified(then).unwrap();
+        };
+        for file in &old {
+            fs::write(file, "").unwrap();
+        }
+        for newer in &old {
+            old.iter().for_each(|file| changed(file, 25));
+            changed(newer, 23);
+            prune(&w.home).unwrap();
+            assert!(old.iter().all(|file| file.exists()), "one of the three changed within a day: {newer:?}");
+        }
+        old.iter().for_each(|file| changed(file, 25));
+        changed(&cache_file(&w.home), 25);
+        prune(&w.home).unwrap();
+        assert!(old.iter().all(|file| !file.exists()), "{old:?}");
+        assert_eq!(Cache::open(&w.home).unwrap().search("heron", None, None, None, 5).unwrap().len(), 1, "the new cache stays");
+
+        // With no new cache too, and none is made.
+        fs::remove_file(cache_file(&w.home)).unwrap();
+        fs::write(&old[0], "").unwrap();
+        changed(&old[0], 25);
+        prune(&w.home).unwrap();
+        assert!(!old[0].exists() && !cache_file(&w.home).exists());
         fs::remove_dir_all(w.tmp).unwrap();
     }
 

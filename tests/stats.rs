@@ -1144,7 +1144,7 @@ fn the_job_drops_a_deleted_transcripts_turns_from_the_history_cache() {
     ]);
     assert!(h.tool_text("history", json!({"query": "walrus", "all": true})).starts_with("S turn 0 "));
     let count = |table: &str| {
-        let db = rusqlite::Connection::open(h.path(".monot/history.db")).unwrap();
+        let db = rusqlite::Connection::open(h.path(".monot/history-3.db")).unwrap();
         db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap()
     };
     assert_eq!((count("files"), count("turns")), (1, 1));
@@ -1153,10 +1153,10 @@ fn the_job_drops_a_deleted_transcripts_turns_from_the_history_cache() {
     h.job();
     assert_eq!((count("files"), count("turns")), (0, 0));
 
-    for file in ["history.db-wal", "history.db-shm"] {
+    for file in ["history-3.db-wal", "history-3.db-shm"] {
         let _ = fs::remove_file(h.path(".monot").join(file));
     }
-    h.put(".monot/history.db", "not a database, and long enough to pass for a header");
+    h.put(".monot/history-3.db", "not a database, and long enough to pass for a header");
     h.again();
     h.job();
     let log = fs::read_to_string(h.path(".monot/log/monot.jsonl")).unwrap();
