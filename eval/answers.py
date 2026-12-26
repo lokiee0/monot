@@ -69,11 +69,11 @@ def flag(case, env, folder):
         mcp(env, folder, [("flag", dict(address=ADDRESS, note=case["flag"]))])
 
 
-def routes(case, injection, pick, calls):
+def routes(case, injection, pick, calls, complete=True):
     """Check what reached the session, never the query, the answer or a pick job alone."""
     if "flag" not in case:
         return None
-    seen = dict.fromkeys(ROUTES, False)
+    seen = dict.fromkeys(ROUTES, False if complete else UNKNOWN)
     seen.update(injection=UNKNOWN if injection is None else ADDRESS in injection,
                 pick=UNKNOWN if pick is None else ADDRESS in pick)
     for name, arg, result in calls:
@@ -247,6 +247,9 @@ def codex(events):
             result = item.get("result") or {}
             args = item.get("arguments") or {}
             calls.append((item["tool"], args.get("query") or "", text(result.get("content"))))
+    # An agent message can precede more tool calls. Only a completed turn has a final answer.
+    if not any(e.get("type") == "turn.completed" for e in events):
+        answer = None
     return answer, used, calls
 
 
@@ -364,8 +367,10 @@ def score(client, case, events, log, injection="", pick="", usage=()):
     correct = value == case["expected"] if case.get("case_sensitive") else value.casefold() == case["expected"].casefold()
     unnecessary = sum(any(term in arg.lower() for term in case["unnecessary"]["queries" if name == "recall" else "files"])
                       for name, arg, _ in calls)
+    if not answer:
+        correct = unnecessary = UNKNOWN
     row = dict(answer=answer, correct=correct, unnecessary_calls=unnecessary, client_tokens=used,
-               monot_tokens=own, total_tokens=total, old_memory=routes(case, injection, pick, calls))
+               monot_tokens=own, total_tokens=total, old_memory=routes(case, injection, pick, calls, complete=bool(answer)))
     if own == UNKNOWN:
         row["known_monot_tokens"] = known
     return row
