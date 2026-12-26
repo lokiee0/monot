@@ -103,6 +103,13 @@ def words(text):
     return set(re.findall(r"[a-z]{4,}", text.lower()))
 
 
+def identifiers(text):
+    """The ticket IDs, PR numbers, commit hashes, paths and backticked symbols of `text`, by the patterns of harness.py."""
+    patterns = (harness.TICKET, harness.LOWER, harness.PR, harness.GH_PR, harness.PR_URL, harness.COMMIT, harness.PATH,
+                harness.IDENT)
+    return {m.group(1 if p.groups else 0).strip("`").rstrip(".,;:") for p in patterns for m in p.finditer(text)}
+
+
 def silent(sessions):
     """A replay in which nothing reached any session."""
     return dict(got={(s["sid"], i): dict(gate=[], pick=[]) for s in sessions for i in range(len(s["turns"]))},
@@ -147,6 +154,32 @@ class PublicSetTest(unittest.TestCase):
                     text = fh.read()
                 self.assertNotIn(harness.HOME, text, name)
                 self.assertNotIn("/Users/", text, name)
+
+    def test_the_crowd_is_180_memories_a_repo_that_share_no_identifier_with_the_set(self):
+        memories, sessions = public.load()
+        theirs = set()
+        for path in list(memories.values()) + [s["path"] for s in sessions]:
+            with open(path, encoding="utf-8") as fh:
+                theirs |= identifiers(fh.read().replace("\\n", "\n"))
+        self.assertTrue({"TID-142", "212", "4be91c7", "src/tidepool/retry.py", "RateFor"} <= theirs)
+        taken = {a.rsplit("/", 1)[1] for a in memories}
+        for repo in sorted({s["repo"] for s in sessions}):
+            with open(os.path.join(public.SET, "crowd", repo + ".json"), encoding="utf-8") as fh:
+                crowd = json.load(fh)
+            names = [m["name"] for m in crowd]
+            self.assertEqual((len(crowd), len(set(names))), (public.CROWD_MAX, public.CROWD_MAX), repo)
+            self.assertFalse(set(names) & taken, repo)
+            for m in crowd:
+                self.assertEqual(sorted(m), ["body", "description", "name", "type"], m.get("name"))
+                self.assertRegex(m["name"], r"^[a-z0-9]+(-[a-z0-9]+)*$")
+                self.assertIn(m["type"], ("decision", "gotcha"), m["name"])
+                self.assertLessEqual(len(m["description"]), 200, m["name"])
+                # test_nothing_in_the_set_names_a_real_home covers this machine's home; these are anybody's.
+                text = "\n".join((m["name"], m["description"], m["body"]))
+                self.assertNotRegex(text, r"/Users/|/home/")
+                for found in identifiers(text):
+                    self.assertFalse([x for x in theirs if x == found or ("/" in found and x.endswith("/" + found))],
+                                     "%s shares %s with the set" % (m["name"], found))
 
     def test_measure_counts_each_number(self):
         root = tiny_set()
@@ -253,6 +286,32 @@ class PublicSetTest(unittest.TestCase):
         self.assertEqual((m["pick", "injections"], m["pick", "false"], m["habit_lines"]), (1, 0, 3))
         self.assertEqual(m["not_delivered"], public.measure(sessions, gate)["not_delivered"],
                          "no label of the tiny set names the preference")
+
+    @unittest.skipUnless(os.path.exists(BINARY), "needs cargo build --release, or MONOT_BINARY")
+    def test_a_picked_crowd_memory_counts_as_not_useful(self):
+        root, out = tiny_set(), tempfile.mkdtemp()
+        for folder in (root, out):
+            self.addCleanup(shutil.rmtree, folder)
+        os.makedirs(os.path.join(root, "crowd"))
+        with open(os.path.join(root, "crowd", "app.json"), "w") as fh:
+            json.dump([dict(name=name, type="decision", description="Parrots sleep", body="Parrots sleep at noon.")
+                       for name in ("parrot-naps", "parrot-left-out")], fh)
+        test_harness.HarnessTest.provider(self, lambda text: "parrot-naps")
+        cases, numbers = os.path.join(out, "cases.jsonl"), os.path.join(out, "numbers.json")
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            public.main(["--binary", BINARY, "--crowd", "1", "--cases", cases, "--json", numbers], root)
+        with open(cases) as fh:
+            lines = [json.loads(line) for line in fh]
+        self.assertEqual(len(lines), 4, "one line per case")
+        self.assertEqual(lines[0], dict(session="one", prompt_id="p1", near_miss=["app/export-old-home"], gate=lines[0]["gate"],
+                                        useful=["app/export-null-rows", "builtin/app/export-owner"],
+                                        pick=["crowd/app/parrot-naps"]))
+        with open(numbers) as fh:
+            n = json.load(fh)
+        self.assertEqual((n["set"]["memories"], n["set"]["crowd"]), (15, 1))
+        self.assertEqual(n["default_install"]["precision"]["pick"], dict(numerator=0, denominator=1))
+        self.assertIn("2 handoff pairs, and 1 crowd memories in each repo.", printed.getvalue())
 
     def test_the_scratch_world_is_in_a_folder_that_names_nobody(self):
         runtime = tempfile.mkdtemp(dir=public.scratch_dir())
