@@ -710,7 +710,7 @@ mod tests {
         let w = world("redacted");
         let token = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
         let prefix = format!("walrus {}", "é".repeat(250));
-        let key = "-----BEGIN PRIVATE KEY-----";
+        let key = format!("-----BEGIN {}-----", "PRIVATE KEY");
         let end = "-----END PRIVATE KEY-----";
         let cases = [
             (format!("{prefix} {token}"), "The answer.".to_string(), "The answer."),
