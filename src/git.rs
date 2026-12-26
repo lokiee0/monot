@@ -76,6 +76,12 @@ impl Repo {
             })
     }
 
+    /// The clone has an `upstream` remote, or remotes that its config file does not show.
+    pub fn may_be_fork(&self) -> bool {
+        let config = fs::read_to_string(self.common.join("config")).unwrap_or_default();
+        !config.contains("[remote \"origin\"]") || config.contains("[remote \"upstream\"]")
+    }
+
     pub fn head(&self, branch: &str) -> Option<String> {
         self.git(&["rev-parse", &format!("refs/heads/{branch}")])
     }

@@ -24,7 +24,7 @@ TRACKED = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=Tr
 BINARY = (".ico", ".lock", ".mp4", ".png", ".svg", ".webp", ".zst")
 
 # Commands and MCP tools are only ever added: old plugins and old homes call them. Add a new one here.
-HOOK_COMMANDS = {"mcp", "handoff", "habits", "recall", "capture", "extract", "pick", "deliver", "update"}
+HOOK_COMMANDS = {"mcp", "handoff", "habits", "recall", "capture", "extract", "pick", "deliver", "update", "github"}
 USER_COMMANDS = {"version", "import", "restore", "suggestions", "dashboard", "doctor", "stats", "why"}
 MCP_TOOLS = {"recall", "remember", "forget", "flag", "stats", "history"}
 
