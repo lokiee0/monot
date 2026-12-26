@@ -651,19 +651,25 @@ fn spelled(path: &Path, depth: usize) -> bool {
     })
 }
 
-/// `app//x` and `app/./x` open the file of `app/x`. The file's `scope` line, or a record's `repo` line, says which repo
-/// part is its own: `git@host:/srv/app` gives `host//srv/app`. A file that names none keeps only that one empty part.
+/// `app//x` and `app/./x` open the file of `app/x`. A memory's `scope` line says which repo part is its own:
+/// `git@host:/srv/app` gives `host//srv/app`. A file that names none keeps only that one empty part. A handoff record
+/// takes no flag and has two names, its `repo` line and its folder, which `main::siblings` uses.
 fn parted(address: &str, path: &Path) -> bool {
-    let kept = |p: &&str| !p.is_empty() && *p != ".";
-    let split = address.split_once("/handoffs/").or_else(|| address.rsplit_once('/'));
-    let Some((repo, rest)) = split else { return false };
+    let kept = |p: &str| !p.is_empty() && p != ".";
+    let plain = |part: &str| part.split('/').all(kept);
     let text = fs::read_to_string(path).unwrap_or_default();
     let front = text.split("\n---").next().unwrap_or_default();
-    let named = front.lines().find_map(|l| l.strip_prefix("scope: ").or_else(|| l.strip_prefix("repo: "))).unwrap_or_default();
-    rest.split('/').all(|p| kept(&p))
-        && match named.split('/').filter(kept).eq(repo.split('/').filter(kept)) {
+    let line = |key| front.lines().find_map(|l: &str| l.strip_prefix(key));
+    if let (Some(named), Some((repo, rest))) = (line("repo: "), address.rsplit_once("/handoffs/")) {
+        return plain(rest) && (repo == named || plain(repo));
+    }
+    let Some((repo, stem)) = address.rsplit_once('/') else { return false };
+    let named = line("scope: ").unwrap_or_default();
+    let same = named.split('/').filter(|p| kept(p)).eq(repo.split('/').filter(|p| kept(p)));
+    kept(stem)
+        && match same {
             true => named == repo,
-            false => repo.split('/').enumerate().all(|(i, p)| kept(&p) || i == 1 && p.is_empty()),
+            false => repo.split('/').enumerate().all(|(i, p)| kept(p) || i == 1 && p.is_empty()),
         }
 }
 

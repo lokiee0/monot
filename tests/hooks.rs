@@ -3104,6 +3104,8 @@ fn the_exact_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
     for (address, text) in [
         ("host//srv/git/app/heron", "The heron drops nulls."),
         ("host//srv/git/app/handoffs/feat--x", "The record of host//srv/git/app."),
+        // The hook of a sibling repo names a record by its folder, and a record takes no flag.
+        ("host/srv/git/app/handoffs/feat--x", "The record of host//srv/git/app."),
         ("github.com/someone/app/handoffs/feat--x", "The record of github.com/someone/app."),
         ("global/kiwi-rule", "Kiwi imports run on Mondays."),
         ("builtin/-Users-me-app/walrus", "The finance team asked."),
@@ -3116,7 +3118,7 @@ fn the_exact_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
         let (got, failed) = m.tool("flag", json!({"address": address, "note": "It keeps nulls now."}));
         assert!(failed, "{address}: {got}");
     }
-    for address in ["host/srv/git/app/handoffs/feat--x", "github.com/someone/app/handoffs//feat--x"] {
+    for address in ["host//srv/git/app//handoffs/feat--x", "github.com/someone/app/handoffs//feat--x"] {
         let (got, _) = m.tool("recall", json!({"query": address}));
         assert!(!got.contains("The record of"), "{address}: {got}");
     }
