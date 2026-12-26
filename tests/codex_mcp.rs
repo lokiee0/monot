@@ -835,23 +835,27 @@ fn the_recall_tool_reads_a_builtin_address_in_codex_only_with_monot_in_claude_co
 }
 
 #[test]
-fn codex_takes_only_the_exact_address_of_a_memory() {
-    let w = World::new("spelling");
-    let mut m = Mcp::codex(&w);
-    m.tool("remember", remember("heron-limit"));
+fn every_spelling_of_an_address_reads_and_flags_one_memory_in_codex() {
+    let address = format!("{APP}/heron-limit");
     // Each opens `heron-limit.md`, the last one on macOS only.
-    let others = [format!("{APP}//heron-limit"), format!("{APP}/./heron-limit"), format!("{APP}/Heron-Limit")];
-    for address in &others {
-        let flagged = m.tool("flag", json!({"address": address, "note": "The limit is 50 now."}));
-        assert!(!flagged.starts_with("Flagged"), "{address}: {flagged}");
-        let forgot = m.tool("forget", json!({"id": address}));
-        assert!(!forgot.starts_with("Forgot"), "{address}: {forgot}");
+    let mut others = vec![format!("{APP}//heron-limit"), format!("{APP}/./heron-limit")];
+    if cfg!(target_os = "macos") {
+        others.push(format!("{APP}/Heron-Limit"));
     }
-    let flagged = m.tool("flag", json!({"address": format!("{APP}/heron-limit"), "note": "The limit is 50 now."}));
-    assert!(flagged.starts_with("Flagged"), "{flagged}");
-    for address in &others {
-        let read = m.tool("recall", json!({"query": address}));
-        assert!(!read.contains("limit is 40"), "{address}: {read}");
+    for (i, other) in others.iter().enumerate() {
+        let w = World::new(&format!("spelling-{i}"));
+        let mut m = Mcp::codex(&w);
+        m.tool("remember", remember("heron-limit"));
+        let flagged = m.tool("flag", json!({"address": other, "note": "The limit is 50 now."}));
+        assert!(flagged.starts_with(&format!("Flagged {address}:")), "{other}: {flagged}");
+        for args in [json!({"query": "heron"}), json!({"type": "decision"})] {
+            let found = m.tool("recall", args);
+            assert!(!found.contains("limit is 40"), "{other}: {found}");
+        }
+        for spelled in others.iter().chain([&address]) {
+            let read = m.tool("recall", json!({"query": spelled}));
+            assert!(read.starts_with("Warning: this memory is flagged"), "{other}, {spelled}: {read}");
+        }
     }
 }
 

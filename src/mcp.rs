@@ -125,6 +125,14 @@ impl Server {
             }))
     }
 
+    /// The address that searches and flags know the file by. The repo's memories are indexed first, so that one that was
+    /// just written has its row.
+    fn indexed(&self, given: &str, path: &Path) -> Result<String, String> {
+        index::open_for(&self.home, &self.user_home, self.repo().as_ref())
+            .and_then(|(ix, _)| ix.address_of(path, given))
+            .map_err(|e| e.to_string())
+    }
+
     /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
     fn reaches_builtin(&self, path: &Path) -> bool {
         if !crate::codex() {
@@ -153,15 +161,17 @@ impl Server {
         {
             // The warning comes first, so a rewrite between the two gives new text with a warning, not old text without
             // one. An index that does not open costs the warning, not the read.
-            let warning = self.flag_warning(query, &path).unwrap_or_else(|_| {
+            let found = self.indexed(query, &path);
+            let warning = found.clone().and_then(|address| self.flag_warning(&address, &path)).unwrap_or_else(|_| {
                 "Warning: Monot could not check whether this memory is flagged as wrong or out of date.\n\n".into()
             });
+            let address = found.as_deref().unwrap_or(query);
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
             // After the text, so a rewrite between the two hides a status instead of showing an older one.
             let changed = changed_ms(&path).unwrap_or(i64::MAX);
-            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(query, &text, changed, usize::MAX);
+            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(address, &text, changed, usize::MAX);
             let status = if status.is_empty() { status } else { status + "\n\n" };
-            self.log("recall", json!({"address": query}));
+            self.log("recall", json!({"address": address}));
             return Ok(format!("{warning}{status}{}\n\n{text}", path.display()));
         }
         let (kind, from, to) = (given(&p.kind), given(&p.from), given(&p.to));
@@ -289,6 +299,10 @@ impl Server {
         if !path.is_file() {
             return Err(format!("no memory at {address}"));
         }
+        // The replaced copies are found by the file's own name, which another spelling need not have.
+        let address = &self.indexed(address, &path).unwrap_or_else(|_| address.into());
+        let (path, _) = file_of(address, &self.home, &self.user_home)
+            .ok_or_else(|| format!("{address} is not a memory address"))?;
         let copies = delete_fact(&path).map_err(|e| e.to_string())?;
         self.log("forget", json!({"address": address, "replaced": copies}));
         Ok(match copies {
@@ -329,6 +343,8 @@ impl Server {
         for rule in &rules {
             crate::log(json!({"event": "redacted", "session": self.session, "rule": rule, "section": "flag"}));
         }
+        // The flag holds the address that searches compare with. A lookup that fails keeps the one given.
+        let address = &self.indexed(address, &path).unwrap_or_else(|_| address.into());
         let at = crate::now_ms() as i64;
         let line = json!({"address": address, "note": note, "session": self.session, "at": at});
         crate::create_private_dir(&self.home)
@@ -607,8 +623,7 @@ pub(crate) fn last_place(transcript: &Path) -> Option<Value> {
 }
 
 /// Ticket 19: an address is a path under its root, so the file is found by joining strings. `None` for anything
-/// that is not a relative path of the known shapes, and for any spelling but the exact address of a file that exists:
-/// a flag holds an address, so a second spelling would read past it.
+/// that is not a plain relative path of the known shapes.
 pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(PathBuf, Kind)> {
     let rel = Path::new(address);
     let plain = !address.is_empty()
@@ -618,7 +633,7 @@ pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(P
         return None;
     }
     let parts: Vec<&str> = address.split('/').collect();
-    let (path, kind) = match parts.as_slice() {
+    match parts.as_slice() {
         ["builtin", slug, stem] => Some((
             user_home
                 .join(".claude/projects")
@@ -637,40 +652,7 @@ pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(P
             Some((home.join("repos").join(format!("{address}.md")), kind))
         }
         _ => None,
-    }?;
-    let exact = !path.is_file() || spelled(&path, rel.components().count()) && parted(address, &path);
-    exact.then_some((path, kind))
-}
-
-/// macOS opens `Walrus.md` as `walrus.md`, so each of the path's last `depth` parts must be as its folder lists it.
-// ken: lists a folder per part; keep the listing when an address lookup shows in a profile.
-fn spelled(path: &Path, depth: usize) -> bool {
-    path.ancestors().take(depth).all(|p| {
-        let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return false };
-        fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| e.file_name() == name))
-    })
-}
-
-/// `app//x` and `app/./x` open the file of `app/x`. A memory's `scope` line says which repo part is its own:
-/// `git@host:/srv/app` gives `host//srv/app`. A file that names none keeps only that one empty part. A handoff record
-/// takes no flag and has two names, its `repo` line and its folder, which `main::siblings` uses.
-fn parted(address: &str, path: &Path) -> bool {
-    let kept = |p: &str| !p.is_empty() && p != ".";
-    let plain = |part: &str| part.split('/').all(kept);
-    let text = fs::read_to_string(path).unwrap_or_default();
-    let front = text.split("\n---").next().unwrap_or_default();
-    let line = |key| front.lines().find_map(|l: &str| l.strip_prefix(key));
-    if let (Some(named), Some((repo, rest))) = (line("repo: "), address.rsplit_once("/handoffs/")) {
-        return plain(rest) && (repo == named || plain(repo));
     }
-    let Some((repo, stem)) = address.rsplit_once('/') else { return false };
-    let named = line("scope: ").unwrap_or_default();
-    let same = named.split('/').filter(|p| kept(p)).eq(repo.split('/').filter(|p| kept(p)));
-    kept(stem)
-        && match same {
-            true => named == repo,
-            false => repo.split('/').enumerate().all(|(i, p)| kept(p) || i == 1 && p.is_empty()),
-        }
 }
 
 /// Ticket 26: a replaced fact's old texts sit beside it as `replaced/<stem>.<timestamp>.md`.

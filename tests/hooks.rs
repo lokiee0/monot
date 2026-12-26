@@ -3062,32 +3062,42 @@ fn a_raised_rule_is_as_new_as_the_session_that_typed_it_again() {
 }
 
 #[test]
-fn another_spelling_of_an_address_is_no_memory_address() {
-    let w = World::new("spelling");
-    let repo = w.home.join(".monot/repos").join(APP);
-    let mut m = Mcp::start(&w);
-    let args = json!({"text": "The walrus export writes UTF-16.", "description": "The walrus export writes UTF-16", "type": "gotcha", "scope": "repo", "name": "walrus"});
-    assert!(!m.tool("remember", args).1);
+fn every_spelling_of_an_address_reads_and_flags_its_one_memory() {
+    let address = format!("{APP}/walrus");
     // Each opens `walrus.md`, the last two on macOS only.
-    let others = ["github.com/someone/app//walrus", "github.com/someone/app/./walrus", "github.com//someone/app/walrus",
-        "github.com/someone/app/Walrus", "github.com/someone/App/walrus"];
-    for address in others {
-        let (text, failed) = m.tool("flag", json!({"address": address, "note": "It writes UTF-8 now."}));
-        assert!(failed, "{address}: {text}");
-        let (text, failed) = m.tool("forget", json!({"id": address}));
-        assert!(failed && repo.join("walrus.md").is_file(), "{address}: {text}");
+    let mut others = vec!["github.com/someone/app//walrus", "github.com/someone/app/./walrus", "github.com//someone/app/walrus"];
+    if cfg!(target_os = "macos") {
+        others.extend(["github.com/someone/app/Walrus", "github.com/someone/App/walrus"]);
     }
-    let (text, failed) = m.tool("flag", json!({"address": format!("{APP}/walrus"), "note": "It writes UTF-8 now."}));
-    assert!(!failed, "{text}");
-    for address in others {
-        let (text, _) = m.tool("recall", json!({"query": address}));
-        assert!(!text.contains("UTF-16"), "{address}: {text}");
+    for (i, other) in others.iter().enumerate() {
+        let w = World::new(&format!("spelling-{i}"));
+        let repo = w.home.join(".monot/repos").join(APP);
+        let mut m = Mcp::start(&w);
+        let args = json!({"text": "The walrus export writes UTF-16.", "description": "The walrus export writes UTF-16", "type": "gotcha", "scope": "repo", "name": "walrus"});
+        assert!(!m.tool("remember", args).1);
+        let (text, failed) = m.tool("flag", json!({"address": other, "note": "It writes UTF-8 now."}));
+        assert!(!failed && text.starts_with(&format!("Flagged {address}:")), "{other}: {text}");
+        for args in [json!({"query": "walrus"}), json!({"type": "gotcha"})] {
+            let (found, _) = m.tool("recall", args);
+            assert!(!found.contains("UTF-16"), "{other}: {found}");
+        }
+        for spelled in others.iter().copied().chain([address.as_str()]) {
+            let (read, _) = m.tool("recall", json!({"query": spelled}));
+            assert!(read.starts_with("Warning: this memory is flagged"), "{other}, {spelled}: {read}");
+            let line = log_of(&w, "mcp").pop().unwrap();
+            assert_eq!(line["address"], json!(address), "{other}, {spelled}: {line}");
+        }
+        // Forgetting by another spelling takes the replaced copies too.
+        let copy = repo.join("replaced/walrus.2026-01-01T000000Z.md");
+        put(&copy, "An older text.");
+        let (text, failed) = m.tool("forget", json!({"id": other}));
+        assert!(!failed && !copy.exists(), "{other}: {text}");
     }
 }
 
 #[test]
-fn the_exact_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
-    let w = World::new("exact-address");
+fn an_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
+    let w = World::new("linked-home");
     fs::create_dir_all(w.root.join("real-home")).unwrap();
     std::os::unix::fs::symlink(w.root.join("real-home"), &w.home).unwrap();
     // `git@host:/srv/git/app.git` gives the repo identity `host//srv/git/app`.
@@ -3104,7 +3114,6 @@ fn the_exact_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
     for (address, text) in [
         ("host//srv/git/app/heron", "The heron drops nulls."),
         ("host//srv/git/app/handoffs/feat--x", "The record of host//srv/git/app."),
-        // The hook of a sibling repo names a record by its folder, and a record takes no flag.
         ("host/srv/git/app/handoffs/feat--x", "The record of host//srv/git/app."),
         ("github.com/someone/app/handoffs/feat--x", "The record of github.com/someone/app."),
         ("global/kiwi-rule", "Kiwi imports run on Mondays."),
@@ -3113,17 +3122,25 @@ fn the_exact_address_opens_its_memory_in_a_linked_home_and_under_an_ssh_path() {
         let (got, failed) = m.tool("recall", json!({"query": address}));
         assert!(!failed && got.contains(text), "{address}: {got}");
     }
-    // The memory names its own repo, so the address without the empty part is not its address.
-    for address in ["host/srv/git/app/heron", "host//srv/git/app//heron"] {
-        let (got, failed) = m.tool("flag", json!({"address": address, "note": "It keeps nulls now."}));
-        assert!(failed, "{address}: {got}");
+}
+
+#[test]
+fn a_flag_after_an_origin_change_takes_the_address_that_is_printed_now() {
+    for spelled in ["host/srv/git/app/heron", "host/srv/git/app/./heron"] {
+        let w = World::new(&format!("new-origin-{}", spelled.len()));
+        let repo = w.repo("moved", Some("git@host:/srv/git/app.git"));
+        let mut m = Mcp::start(&repo);
+        let args = json!({"text": "The heron drops nulls.", "description": "The heron drops nulls", "type": "gotcha", "scope": "repo", "name": "heron"});
+        assert!(!m.tool("remember", args).1);
+        assert!(!m.tool("flag", json!({"address": "host//srv/git/app/heron", "note": "It keeps nulls now."})).1);
+        put(&repo.folder.join(".git/config"), "[remote \"origin\"]\n\turl = https://host/srv/git/app\n");
+        let (found, _) = m.tool("recall", json!({"query": "heron"}));
+        assert!(found.contains("host/srv/git/app/heron: "), "{found}");
+        let (text, failed) = m.tool("flag", json!({"address": spelled, "note": "It keeps nulls now."}));
+        assert!(!failed && text.starts_with("Flagged host/srv/git/app/heron:"), "{spelled}: {text}");
+        let (found, _) = m.tool("recall", json!({"query": "heron"}));
+        assert_eq!(found, "No memory matches.", "{spelled}");
     }
-    for address in ["host//srv/git/app//handoffs/feat--x", "github.com/someone/app/handoffs//feat--x"] {
-        let (got, _) = m.tool("recall", json!({"query": address}));
-        assert!(!got.contains("The record of"), "{address}: {got}");
-    }
-    let (got, failed) = m.tool("flag", json!({"address": "host//srv/git/app/heron", "note": "It keeps nulls now."}));
-    assert!(!failed, "{got}");
 }
 
 #[test]
