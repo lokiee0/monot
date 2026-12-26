@@ -153,6 +153,7 @@ class Score(unittest.TestCase):
         self.assertIn("UserPromptSubmit", settings["hooks"])
         self.assertNotIn("--append-system-prompt", args)
         self.assertFalse(any("developer_instructions" in arg for arg in answers.command("codex", True, "context")))
+        self.assertIn("mcp_servers.monot.required=true", answers.command("codex", True, "context"))
 
     def test_extraction_keeps_intermediate_text_and_file_calls_once(self):
         case = answers.CASES["outdated"]
@@ -221,6 +222,7 @@ else:
     print("notice before the answer")
     print(json.dumps(dict(diagnostic="notice")))
     if "--include-hook-events" in sys.argv and os.environ.get("CLAUDE_CODE_EMIT_USER_PROMPT_SUBMIT_HOOK_EVENTS") == "1":
+        print(json.dumps(dict(type="system", subtype="init", tools=["Read", "mcp__plugin_monot_monot__recall"])))
         settings = json.loads(sys.argv[sys.argv.index("--settings") + 1])
         cmd = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         output = open(shlex.split(cmd)[1]).read()
@@ -374,6 +376,21 @@ if os.path.exists(%r):
         done = [dict(event="extract", session="s1")]
         with patch.object(answers.harness, "read", side_effect=[ValueError, done, done]):
             self.assertEqual(answers.wait_extraction(log, "s1", "claude"), done)
+
+    def test_missing_worker_retries(self):
+        log = self.root / "log/monot.jsonl"
+        lock = self.root / "extract/lock-codex"
+        lock.parent.mkdir()
+        log.parent.mkdir()
+        log.touch()
+        done = dict(event="extract", session="s1")
+
+        def retry():
+            lock.touch()
+            log.write_text(json.dumps(done) + "\n")
+
+        with patch.object(answers.time, "monotonic", side_effect=[0, 311, 311, 312, 312, 313]):
+            self.assertEqual(answers.wait_extraction(log, "s1", "codex", retry), [done])
 
     def test_partial_usage_keeps_known_counts(self):
         path = self.root / "usage.jsonl"

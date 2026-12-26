@@ -391,8 +391,23 @@ def command(client, on, context_file):
         if on:
             args += ["-c", "mcp_servers.monot.command=" + json.dumps(harness.BINARY),
                      "-c", 'mcp_servers.monot.args=["mcp","--codex"]',
+                     "-c", "mcp_servers.monot.required=true",
                      "-c", 'mcp_servers.monot.enabled_tools=["recall"]']
     return args + ["-"] if client == "codex" else args
+
+
+def wait_worker(log_path, client, timeout):
+    lock = log_path.parents[1] / "extract" / ("lock-codex" if client == "codex" else "lock")
+    with lock.open("rb") as fh:
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise RuntimeError("extraction worker did not release its lock")
+                time.sleep(0.1)
 
 
 def wait_extraction(log_path, sid, client, retry=None):
@@ -407,18 +422,14 @@ def wait_extraction(log_path, sid, client, retry=None):
             break
         time.sleep(0.1)
     # The worker holds this lock through retries, log writes and the final queue update.
-    lock = log_path.parents[1] / "extract" / ("lock-codex" if client == "codex" else "lock")
-    with lock.open("rb") as fh:
-        end = time.monotonic() + 1210
-        while True:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= end:
-                    raise RuntimeError("extraction worker did not release its lock")
-                time.sleep(0.1)
-        log = harness.read(log_path)
+    try:
+        wait_worker(log_path, client, 1210)
+    except FileNotFoundError:
+        if not retry:
+            raise
+        retry()
+        return wait_extraction(log_path, sid, client)
+    log = harness.read(log_path)
     if any(e.get("event") == "extract" and e.get("session") == sid for e in log):
         return log
     if retry:
@@ -533,6 +544,10 @@ def live(client, case, on, root, login):
     if not events:
         error = error or "client returned no events"
     delivered = None
+    if on and client == "claude":
+        tools = next((e.get("tools", []) for e in events if e.get("subtype") == "init"), [])
+        if harness.MCP_RECALL not in tools:
+            error = error or "Claude did not list the recall tool"
     if on and client == "claude" and context:
         delivered = claude_delivery(events, context)
         if delivered is False:
@@ -554,7 +569,11 @@ def live(client, case, on, root, login):
             hook("extract", hook_event_name="SessionEnd", reason="other")
             log = wait_extraction(log_path, sid, client, lambda: hook("extract", "--job"))
         except KeyboardInterrupt:
-            wait_extraction(log_path, sid, client)
+            # Wait only for an active worker, not for a log line a worker might never write.
+            try:
+                wait_worker(log_path, client, harness.PICK_WAIT)
+            except (OSError, RuntimeError):
+                pass
             raise
         except RUN_ERRORS as e:
             log = None
@@ -566,6 +585,8 @@ def live(client, case, on, root, login):
             if item.get("event") == "error":
                 error = error or item.get("error") or "Monot hook failed"
     row = score(client, case, events, log, injection, pick, usage)
+    if on:
+        row["recall_tool"] = (harness.MCP_RECALL in tools) if client == "claude" else (True if not run.returncode else UNKNOWN)
     if on and client == "claude" and context:
         row["context_delivered"] = UNKNOWN if delivered is None else delivered
     if error:
@@ -598,7 +619,7 @@ def compare(budget, login):
                 row = dict(client=client, case=name, monot="on" if on else "off", **settings,
                            prompt=case["prompt"], expected=case["expected"], files=case["files"],
                            unnecessary=case["unnecessary"],
-                           recall_tool=on, answer=UNMEASURED,
+                           recall_tool=UNMEASURED if on else False, answer=UNMEASURED,
                            correct=UNMEASURED, unnecessary_calls=UNMEASURED, client_tokens=UNMEASURED,
                            monot_tokens=UNMEASURED, total_tokens=UNMEASURED, old_memory=UNMEASURED)
                 rows.append(row)
