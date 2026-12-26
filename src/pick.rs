@@ -136,8 +136,12 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     // Later in a session the branch's words would push out memories that match the newest turn.
     let words = || branch.as_deref().filter(|b| git::is_task(b)).map(branch_words).unwrap_or_default();
     let newest = turns.last().map_or_else(words, extract::short_form);
-    let memories = listed(memories, &[prompt, &newest], &ix, &scopes, found)?;
+    let memories = listed(memories, &[prompt, &newest], &ix, &scopes, found, &scanner)?;
     line["listed"] = json!(memories.len());
+    if memories.is_empty() {
+        line["skip"] = json!("no_memories");
+        return Ok(None);
+    }
     let Some((user, sent)) = message(&memories, &turns, prompt, &named, branch.as_deref(), &scanner) else {
         line["skip"] = json!("too_big");
         return Ok(None);
@@ -169,7 +173,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     let content = content.map_err(|(Fail::Strike(e) | Fail::Stop(e))| e)?;
     let reply: Value = serde_json::from_str(&content).map_err(|_| "invalid json")?;
     let ids = reply["ids"].as_array().ok_or("invalid json")?;
-    let Some((c, _)) = ids.first().and_then(Value::as_str).and_then(|id| {
+    let Some(((c, _), _)) = ids.first().and_then(Value::as_str).and_then(|id| {
         memories
             .iter()
             .zip(1..)
@@ -248,16 +252,26 @@ fn branch_words(branch: &str) -> String {
     format!("{name} {words} {}", words.replace('_', " "))
 }
 
-/// The memories of a request, by address: all of `memories` while their list fits `LIST_CHARS`. Else they are taken until
-/// one does not fit: the matches of each of `texts` in turn, best first, then the rest in the order given. Each text
-/// has a search of its own, so a long newest turn cannot push the prompt's words out of the search terms.
+/// The memories of a request, by address, each with its text in the list. The secret scan reads each text apart, so that
+/// a secret in one cannot take another. All of `memories` are listed while they fit `LIST_CHARS`. Else they are taken until one does not fit: the matches of each of `texts` in turn, best
+/// first, then the rest in the order given. Each text has a search of its own, so a long newest turn cannot push the
+/// prompt's words out of the search terms. A memory whose line alone passes `LIST_CHARS` is left out before that.
 fn listed(
-    mut memories: Vec<index::Candidate>,
+    memories: Vec<index::Candidate>,
     texts: &[&str],
     ix: &index::Index,
     scopes: &[index::Scope],
     found: usize,
-) -> crate::Result<Vec<index::Candidate>> {
+    scanner: &scan::Scanner,
+) -> crate::Result<Vec<(index::Candidate, String)>> {
+    let mut memories: Vec<_> = memories
+        .into_iter()
+        .map(|c| {
+            let text = scanner.redact(&format!("{}: {}", c.name, c.description)).0;
+            (c, text)
+        })
+        .filter(|(_, text)| list_line(found, text).chars().count() <= LIST_CHARS)
+        .collect();
     if fitting(&memories) < memories.len() {
         let mut rank = HashMap::new();
         for text in texts {
@@ -266,38 +280,37 @@ fn listed(
                 rank.entry(c.id).or_insert(next);
             }
         }
-        memories.sort_by_key(|c| rank.get(&c.id).copied().unwrap_or(usize::MAX));
+        memories.sort_by_key(|(c, _)| rank.get(&c.id).copied().unwrap_or(usize::MAX));
         memories.truncate(fitting(&memories));
     }
-    memories.sort_by(|a, b| a.address.cmp(&b.address));
+    memories.sort_by(|(a, _), (b, _)| a.address.cmp(&b.address));
     Ok(memories)
 }
 
 /// How many of `memories`, from the first, fit a list of `LIST_CHARS` characters. Their numbers have the same digits in
 /// any order, so the count holds for the list by address too.
-fn fitting(memories: &[index::Candidate]) -> usize {
+fn fitting(memories: &[(index::Candidate, String)]) -> usize {
     let mut used = 0;
     memories
         .iter()
         .zip(1..)
-        .take_while(|(c, n)| {
-            used += list_line(*n, c).chars().count() + usize::from(*n > 1);
+        .take_while(|((_, text), n)| {
+            used += list_line(*n, text).chars().count() + usize::from(*n > 1);
             used <= LIST_CHARS
         })
         .count()
 }
 
-fn list_line(n: usize, c: &index::Candidate) -> String {
-    format!("- m{n}: {}: {}", c.name, c.description)
+fn list_line(n: usize, text: &str) -> String {
+    format!("- m{n}: {text}")
 }
 
 /// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
-/// prompt (notes call 6), with the characters of named text sent. The list is scanned line by line, so that a secret in
-/// one line cannot take another. All but the list share `REST_CHARS`: None when the system prompt, the branch and the
-/// prompt alone pass it. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of
-/// `NO_TURN`.
+/// prompt (notes call 6), with the characters of named text sent. All but the list share `REST_CHARS`: None when the
+/// system prompt, the branch and the prompt alone pass it. The named text takes at most `NAMED_CHARS` of the room they
+/// leave, and never the room of `NO_TURN`.
 fn message(
-    memories: &[index::Candidate],
+    memories: &[(index::Candidate, String)],
     turns: &[turn::Turn],
     prompt: &str,
     named: &str,
@@ -307,7 +320,7 @@ fn message(
     let list: Vec<String> = memories
         .iter()
         .zip(1..)
-        .map(|(c, n)| scanner.redact(&list_line(n, c)).0)
+        .map(|((_, text), n)| list_line(n, text))
         .collect();
     let list = list.join("\n");
     let asked = scanner.redact(prompt).0;

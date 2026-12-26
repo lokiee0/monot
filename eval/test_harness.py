@@ -143,11 +143,15 @@ class HarnessTest(unittest.TestCase):
         home = os.path.dirname(harness.EVAL)
         with open(os.path.join(home, "extract.toml"), "w") as fh:
             fh.write('provider = "claude-code"\nmodel = "made-up"\n')
+        os.makedirs(os.path.join(home, "global"))
+        with open(os.path.join(home, "global", "kiwi.md"), "w") as fh:  # with no memory to list, a pick job makes no call
+            fh.write("---\nname: kiwi\ndescription: Kiwis are green\nmetadata:\n  type: project\n  source: made-up 2026-01-01T00:00:00Z\n---\n\n"
+                     "Kiwis are green.\n")
         fake = tempfile.mkdtemp()
         with open(os.path.join(fake, "claude"), "w") as fh:
             fh.write("#!/bin/sh\nexit 1\n")
         os.chmod(os.path.join(fake, "claude"), 0o755)
-        with unittest.mock.patch.dict(os.environ, PATH=fake + ":/usr/bin:/bin"):
+        with unittest.mock.patch.dict(os.environ, MONOT_HOME=home, PATH=fake + ":/usr/bin:/bin"):
             report = self.report(harness.BINARY, picks=True)
         for row in ("process start included, with picks on: each prompt starts "
                     "the pick job, against a made-up provider that cannot answer: p50",

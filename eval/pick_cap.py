@@ -33,13 +33,13 @@ OUT = os.path.join(harness.EVAL, "pick-cap")
 BINARY = shutil.which("monot") or os.path.expanduser("~/.local/bin/monot")
 DAY_MS = 86400 * 1000
 CAPS = (15, 20, 30, None)
-NO_CALL = ("cap", "running", "too_big")
+NO_CALL = ("cap", "running", "too_big", "no_memories")
 # The prompt hook logs the cap line before the same prompt's recall line (src/main.rs), so that line is up to 5 s later.
 RECALL_MS = 5000
 
 
 def made_call(e):
-    """A pick line whose job counted a call in the session state: it got past the too_big and cap checks."""
+    """A pick line whose job counted a call in the session state: it got past the no_memories, too_big and cap checks."""
     return e.get("skip") not in NO_CALL and (e.get("skip") != "error" or e.get("tokens_in", 0) > 0)
 
 

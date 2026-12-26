@@ -14,7 +14,7 @@ def pick(at, sid="s1", skip=None, memory=None, tokens=100, pid=None):
 class Windows(unittest.TestCase):
     def setUp(self):
         self.events = [pick(1), pick(2), pick(3, skip="too_big", tokens=0), pick(4, skip="error", tokens=50),
-                       pick(5, skip="cap", tokens=0), pick(6, skip="cap", tokens=0),
+                       pick(5, skip="no_memories", tokens=0), pick(5, skip="cap", tokens=0), pick(6, skip="cap", tokens=0),
                        dict(event="ledger_cleared", at=7, session="s1"),
                        pick(8), pick(9, skip="cap", tokens=0), pick(10, sid="s2")]
 

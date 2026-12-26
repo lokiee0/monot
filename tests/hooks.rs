@@ -4558,25 +4558,63 @@ fn a_list_of_exactly_36000_characters_goes_whole_and_one_more_leaves_a_memory_ou
     let w = World::new("pick-edge");
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
-    // 40 lines of 899 characters and 39 line ends are 35,999 characters; `extra` go to the last line.
-    let fill = |extra: usize| {
+    // 40 lines of 899 characters and 39 line ends are 35,999 characters; `extra` go to the last line, `first` ends line 1.
+    let fill = |extra: usize, first: &str| {
         for i in 0..40 {
             let head = format!("- m{}: note-{i:02}: ", i + 1).chars().count();
-            let text = "é".repeat(899 - head + if i == 39 { extra } else { 0 });
+            let end = if i == 0 { first } else { "" };
+            let text = "é".repeat(899 - head - end.len() + if i == 39 { extra } else { 0 }) + end;
             w.memory(&repo, &format!("note-{i:02}"), "project", "updated: E 2026-02-01T00:00:00Z\n", &text, "Body.");
         }
     };
-    let p = Provider::start(vec![answer(json!({"ids": []})), answer(json!({"ids": []}))]);
+    let p = Provider::start((0..3).map(|_| answer(json!({"ids": []}))).collect());
     picks_on(&w, &p);
     transcript(&w, "S", &[]);
-    for (n, (extra, listed, chars)) in [(1, 40, 36_000), (2, 39, 35_099)].into_iter().enumerate() {
-        fill(extra);
+    // The scan puts `[REDACTED:monot-named-secret]` in place of `1234`, 25 characters more, and the list counts those.
+    let secret = " PASSWORD=1234";
+    for (n, (extra, first, listed, chars)) in [(1, "", 40, 36_000), (2, "", 39, 35_099), (1, secret, 39, 35_124)].into_iter().enumerate() {
+        fill(extra, first);
         let id = format!("p{n}");
         prompt(&w, "S", &id, "why does the walrus export drop the header row today");
         let line = pick_line(&w, &id);
         assert_eq!((&line["memories"], &line["listed"]), (&json!(40), &json!(listed)), "{line}");
         assert_eq!(list_chars(p.requests()[n].1["messages"][1]["content"].as_str().unwrap()), chars);
     }
+}
+
+#[test]
+fn a_memory_longer_than_the_list_hides_no_other_memory() {
+    let w = World::new("pick-giant");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "a-giant", "project", "", &format!("The walrus export header row {}", "lorem ".repeat(7_000)), "Body.");
+    w.memory(&repo, "walrus-header", "decision", "", "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
+    let line = pick_line(&w, "p1");
+    assert_eq!((&line["memories"], &line["listed"], &line["memory"]), (&json!(2), &json!(1), &json!(WALRUS)), "{line}");
+}
+
+#[test]
+fn a_pick_with_no_memory_to_list_calls_no_model() {
+    let w = World::new("pick-empty");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "walrus-header", "decision", "", "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    fs::create_dir_all(w.home.join(".monot/sessions")).unwrap();
+    fs::write(w.home.join(".monot/sessions/S.json"), json!({"ledger": [WALRUS]}).to_string()).unwrap();
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
+    let line = pick_line(&w, "p1");
+    assert_eq!((&line["skip"], &line["listed"], &line["memory"]), (&json!("no_memories"), &json!(0), &Value::Null), "{line}");
+    assert!(p.requests().is_empty() && log_of(&w, "error").is_empty());
+    assert_eq!(session_of(&w, "S")["picks"].as_u64().unwrap_or(0), 0, "it does not count toward pick_cap");
+    let (out, code) = why(&w, &[]);
+    assert!(code == 0 && !out.contains("no_memories"), "{out}");
 }
 
 #[test]
