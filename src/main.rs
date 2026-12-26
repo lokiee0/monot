@@ -28,7 +28,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -114,6 +114,10 @@ fn run(args: &[String], started: u128) {
             }
         }
         return;
+    }
+    // A hook has 5 s, so all of its waits for the index end together after 4 s. A job has no timeout.
+    if !args.contains(&"--job") {
+        let _ = index::WAITS_END.set(Instant::now() + Duration::from_secs(4));
     }
     if CODEX.get() == Some(&Codex::Hook) {
         return codex_hook(&args, started);

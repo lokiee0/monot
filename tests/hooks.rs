@@ -6011,6 +6011,102 @@ fn a_session_start_hook_waits_for_a_locked_index_and_gives_up_inside_its_5_secon
 }
 
 #[test]
+fn the_lock_waits_of_one_hook_end_together_inside_its_5_seconds() {
+    // A new index waits at the switch to WAL and an existing one at the transaction of the open. Both then wait at the sync.
+    for existing in [false, true] {
+        let w = two_hooks_world(&format!("index-waits-{existing}"));
+        let home = w.home.join(".monot");
+        let input = json!({"session_id": "H", "cwd": w.folder, "source": "startup"}).to_string();
+        if existing {
+            assert!(w.run(&["habits"], &input).0.contains("global/small-commits"));
+        }
+        // The hook reads the GitHub state between the open and the sync. A pipe there stops it until the lock is back.
+        fs::write(home.join("extract.toml"), format!("github = \"{APP}\"\n")).unwrap();
+        fs::create_dir_all(home.join("github")).unwrap();
+        let state = home.join("github/state.json");
+        assert!(Command::new("mkfifo").arg(&state).status().unwrap().success());
+        let holder = rusqlite::Connection::open(home.join("index.db")).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let started = Instant::now();
+        let mut hook = w.spawn(&["habits"]);
+        hook.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        holder.execute_batch("ROLLBACK").unwrap();
+        // Opens only once the hook reads it.
+        let pipe = fs::File::create(&state).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        std::thread::sleep(Duration::from_millis(3500).saturating_sub(started.elapsed()));
+        drop(pipe);
+        let out = String::from_utf8(hook.wait_with_output().unwrap().stdout).unwrap();
+        let took = started.elapsed();
+        holder.execute_batch("ROLLBACK").unwrap();
+        assert!(took < Duration::from_secs(5), "existing: {existing}, {took:?}");
+        assert!(!out.contains("global/small-commits"), "existing: {existing}, {out}");
+        let errors: Vec<Value> = log_of(&w, "error").iter().map(|e| e["error"].clone()).collect();
+        assert_eq!(errors, [json!("database is locked")], "existing: {existing}");
+    }
+}
+
+/// Four servers that call `history` at once, with `meanwhile` run while they do. Each answer must have all 8 sessions.
+fn four_histories(w: &World, meanwhile: impl FnOnce()) {
+    let servers: Vec<Mcp> = (0..4).map(|_| Mcp::start(w)).collect();
+    std::thread::scope(|calls| {
+        let answers: Vec<_> = servers
+            .into_iter()
+            .map(|mut m| {
+                calls.spawn(move || {
+                    let answer = m.tool("history", json!({"query": "walrus", "all": true, "k": 8}));
+                    m.close();
+                    answer
+                })
+            })
+            .collect();
+        meanwhile();
+        for answer in answers {
+            let (text, err) = answer.join().unwrap();
+            assert!(!err && (0..8).all(|i| text.contains(&format!("S{i} turn 0 "))), "{text}");
+        }
+    });
+}
+
+#[test]
+fn history_answers_in_full_when_several_servers_find_an_old_history_cache_at_once() {
+    let w = World::new("history-old");
+    let home = w.home.join(".monot");
+    fs::create_dir_all(&home).unwrap();
+    let lines = [
+        json!({"type": "user", "cwd": w.folder, "timestamp": "2026-01-09T08:00:00Z", "message": {"content": "Why is the walrus export slow?"}}),
+        json!({"type": "assistant", "cwd": w.folder, "message": {"content": [{"type": "text", "text": "It reads every row twice."}]}}),
+    ];
+    for i in 0..8 {
+        put(&w.home.join(format!(".claude/projects/p/S{i}.jsonl")), &lines.clone().map(|l| l.to_string() + "\n").concat());
+    }
+    // The cache as schema 2 made it.
+    let holder = rusqlite::Connection::open(home.join("history.db")).unwrap();
+    holder
+        .execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
+                 seen INTEGER, mtime INTEGER, size INTEGER, offset INTEGER, done INTEGER);
+             CREATE VIRTUAL TABLE turns USING fts5(text, at UNINDEXED, branch UNINDEXED,
+                 tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    four_histories(&w, || {});
+
+    // Another process upgrades the cache after these servers have read the old version. They must keep its tables.
+    let number = |pragma: &str| holder.query_row(&format!("PRAGMA {pragma}"), [], |r| r.get::<_, i64>(0)).unwrap();
+    let (schema, tables) = (number("user_version"), number("schema_version"));
+    holder.execute_batch(&format!("PRAGMA user_version = 2; BEGIN IMMEDIATE; PRAGMA user_version = {schema};")).unwrap();
+    four_histories(&w, || {
+        std::thread::sleep(Duration::from_secs(1));
+        holder.execute_batch("COMMIT").unwrap();
+    });
+    assert_eq!(number("schema_version"), tables, "a server dropped the upgraded tables");
+}
+
+#[test]
 fn the_history_tool_waits_for_the_process_that_makes_the_history_cache() {
     let w = World::new("history-lock");
     let home = w.home.join(".monot");

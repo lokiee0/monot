@@ -124,20 +124,23 @@ pub struct Cache {
 impl Cache {
     pub fn open(home: &Path) -> rusqlite::Result<Cache> {
         let _ = crate::create_private_dir(home);
-        let conn = Connection::open(home.join("history.db"))?;
+        let mut conn = Connection::open(home.join("history.db"))?;
         index::to_wal(&conn, Duration::from_secs(10))?;
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        // One transaction: of two sessions that find an old cache, the second must not drop what the first one filled.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version != SCHEMA {
-            conn.execute_batch("DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS turns;")?;
+            tx.execute_batch("DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS turns;")?;
         }
-        conn.execute_batch(
+        tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, session TEXT, identity TEXT,
                  seen INTEGER, mtime INTEGER, size INTEGER, offset INTEGER, done INTEGER);
              CREATE VIRTUAL TABLE IF NOT EXISTS turns USING fts5(text, at UNINDEXED, branch UNINDEXED,
                  closing_start UNINDEXED, closing_end UNINDEXED,
                  tokenize = \"unicode61 remove_diacritics 0 tokenchars '_'\");",
         )?;
-        conn.pragma_update(None, "user_version", SCHEMA)?;
+        tx.pragma_update(None, "user_version", SCHEMA)?;
+        tx.commit()?;
         Ok(Cache { conn })
     }
 
