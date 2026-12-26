@@ -258,6 +258,7 @@ If Claude Code gives no confirmation of hook delivery, the runner reports the af
 `client_tokens` includes cached input and output. `monot_tokens` counts pick and extraction usage from the log once.
 The runner checks each Monot model reply for missing usage fields before Monot adds the counts.
 It waits for the extraction worker to release its lock before it removes the temporary home.
+If the wait times out, the runner stops and reports the known counts. A detached call can still finish after the report.
 `total_tokens` adds the two. Compare the totals for each pair to see the extra tokens.
 
 The budget applies across all rows. A session can exceed the remaining budget.

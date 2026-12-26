@@ -379,6 +379,8 @@ if os.path.exists(%r):
         done = [dict(event="extract", session="s1")]
         with patch.object(answers.harness, "read", side_effect=[ValueError, done, done]):
             self.assertEqual(answers.wait_extraction(log, "s1", "claude"), done)
+        with patch.object(answers.harness, "read", side_effect=[ValueError, done]):
+            self.assertEqual(answers.read_log(log), done)
 
     def test_missing_worker_retries(self):
         log = self.root / "log/monot.jsonl"

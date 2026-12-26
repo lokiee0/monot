@@ -410,6 +410,17 @@ def wait_worker(log_path, client, timeout):
                 time.sleep(0.1)
 
 
+def read_log(path):
+    """A detached worker can be appending the last line while the reader opens the log."""
+    for attempt in range(10):
+        try:
+            return harness.read(path)
+        except (OSError, ValueError):
+            if attempt == 9:
+                raise
+            time.sleep(0.1)
+
+
 def wait_extraction(log_path, sid, client, retry=None):
     """SessionEnd starts a detached worker. It can still be writing the last log line."""
     end = time.monotonic() + 310
@@ -429,7 +440,7 @@ def wait_extraction(log_path, sid, client, retry=None):
             raise
         retry()
         return wait_extraction(log_path, sid, client)
-    log = harness.read(log_path)
+    log = read_log(log_path)
     if any(e.get("event") == "extract" and e.get("session") == sid for e in log):
         return log
     if retry:
@@ -505,7 +516,7 @@ def live(client, case, on, root, login):
         injection = hook("recall", hook_event_name="UserPromptSubmit", prompt_id="p1", prompt=case["prompt"])
         log_path = home / ".monot/log/monot.jsonl"
         running = home / ".monot/picks" / sid / "p1.running"
-        if not any(e.get("event") == "recall" and e.get("session") == sid for e in harness.read(log_path)):
+        if not any(e.get("event") == "recall" and e.get("session") == sid for e in read_log(log_path)):
             if running.exists():
                 harness.wait_pick(log_path, sid, "p1")
             raise RuntimeError("recall did not log a result")
@@ -578,6 +589,11 @@ def live(client, case, on, root, login):
         except RUN_ERRORS as e:
             log = None
             error = str(e)
+            # The failed wait can race the worker's last provider call. Check again before reading usage.
+            try:
+                wait_worker(log_path, client, harness.PICK_WAIT)
+            except (OSError, RuntimeError):
+                error += " (worker completion unconfirmed)"
     usage = []
     if on:
         usage = read_usage(usage_file)
