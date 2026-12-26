@@ -7301,7 +7301,13 @@ fn an_ambiguous_reference_makes_no_github_call() {
     }
     assert!(gh_calls(&w).is_empty(), "{:?}", gh_calls(&w));
 
-    fs::write(fork.folder.join(".git/config"), "[remote \"origin\"]\n\turl = git@github.com:someone/web.git\n").unwrap();
+    let origin = "[remote \"origin\"]\n\turl = git@github.com:someone/web.git\n";
+    for other in ["[remote   \"upstream\"]\n", "[Remote.upstream]\n", "[include]\n\tpath = remotes\n"] {
+        fs::write(fork.folder.join(".git/config"), format!("{origin}{other}")).unwrap();
+        github_job(&fork);
+        assert!(gh_calls(&w).is_empty(), "{other}");
+    }
+    fs::write(fork.folder.join(".git/config"), origin).unwrap();
     gh_says(&w, WEB, 207, &pull(WEB, 207, "open", None));
     github_job(&fork);
     assert_eq!(gh_calls(&w), [call_for(WEB, 207)], "the same number in a repo that is no fork");
@@ -7475,6 +7481,7 @@ fn a_failed_github_check_keeps_the_last_status_and_its_time() {
         (say(&limited, 1), "rate limit", true),
         ("exit 1".into(), "exit code 1", true),
         (say(&missing, 1), "does not exist", false),
+        (say(&json!({"message": "Not Found"}), 1), "does not exist", false),
         ("echo not json".into(), "not about that issue", false),
         (say(&issue(APP, 166, "closed"), 0), "not about that issue", false),
         (say(&issue(WEB, 165, "closed"), 0), "not about that issue", false),
@@ -7497,6 +7504,16 @@ fn a_failed_github_check_keeps_the_last_status_and_its_time() {
         assert_eq!(gh_calls(&w).len(), calls + 1, "a failure waits before the next attempt: {script}");
     }
 
+    let calls = gh_calls(&w).len();
+    gh_does(&w, WEB, 7, &format!("rm '{}'\nexit 4\n", w.home.join(".monot/extract.toml").display()));
+    let toml = fs::read_to_string(w.home.join(".monot/extract.toml")).unwrap();
+    w.memory(&repo, "walrus-next", "decision", OLD, "The next walrus step", &format!("See https://{WEB}/pull/7."));
+    github_ages(&w, &repo, 61);
+    github_job(&w);
+    assert_eq!(gh_calls(&w)[calls..], [call_for(WEB, 7)], "a repo that is removed while the job runs gets no call");
+    fs::remove_file(repo.join("walrus-next.md")).unwrap();
+    put(&w.home.join(".monot/extract.toml"), &toml);
+
     github_ages(&w, &repo, 61);
     let calls = gh_calls(&w).len();
     fs::remove_file(w.root.join("bin/gh")).unwrap();
@@ -7506,6 +7523,10 @@ fn a_failed_github_check_keeps_the_last_status_and_its_time() {
     let state = github_state(&w);
     assert!(state["repos"][APP]["why"].as_str().unwrap().starts_with("gh is not on PATH"), "{state}");
     assert_eq!(state["checks"][format!("{APP}#165")]["state"], "open");
+    assert_eq!(state["repos"][APP]["stopped"], true);
+    fs::remove_file(repo.join("walrus-order.md")).unwrap();
+    github_job(&w);
+    assert_eq!(github_state(&w)["repos"][APP]["stopped"], false, "nothing is due, so doctor does not fail for good");
 }
 
 #[test]

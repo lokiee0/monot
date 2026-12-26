@@ -76,10 +76,12 @@ impl Repo {
             })
     }
 
-    /// The clone has an `upstream` remote, or remotes that its config file does not show.
+    /// The clone has an `upstream` remote, or its config file does not show every remote.
     pub fn may_be_fork(&self) -> bool {
-        let config = fs::read_to_string(self.common.join("config")).unwrap_or_default();
-        !config.contains("[remote \"origin\"]") || config.contains("[remote \"upstream\"]")
+        let config = fs::read_to_string(self.common.join("config")).unwrap_or_default().to_lowercase();
+        let config: String = config.split_whitespace().collect();
+        !config.contains("[remote\"origin\"]")
+            || ["[remote\"upstream\"]", "[remote.upstream]", "[include"].iter().any(|s| config.contains(s))
     }
 
     pub fn head(&self, branch: &str) -> Option<String> {

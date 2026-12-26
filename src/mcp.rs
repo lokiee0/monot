@@ -156,8 +156,9 @@ impl Server {
             let warning = self.flag_warning(query, &path).unwrap_or_else(|_| {
                 "Warning: Monot could not check whether this memory is flagged as wrong or out of date.\n\n".into()
             });
-            let changed = changed_ms(&path).unwrap_or(i64::MAX);
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            // After the text, so a rewrite between the two hides a status instead of showing an older one.
+            let changed = changed_ms(&path).unwrap_or(i64::MAX);
             let status = github::Checks::open(&self.home, self.repo().as_ref()).status(query, &text, changed, usize::MAX);
             let status = if status.is_empty() { status } else { status + "\n\n" };
             self.log("recall", json!({"address": query}));
