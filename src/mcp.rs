@@ -152,8 +152,10 @@ impl Server {
             && path.is_file()
             && (!matches!(kind, Kind::Builtin) || self.reaches_builtin(&path))
         {
+            // The warning comes first, so a rewrite between the two gives new text with a warning, not old text without
+            // one. An index that does not open costs the warning, not the read.
+            let warning = self.flag_warning(query, &path).unwrap_or_default();
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-            let warning = self.flag_warning(query, &path)?;
             self.log("recall", json!({"address": query}));
             return Ok(format!("{warning}{}\n\n{text}", path.display()));
         }
@@ -170,6 +172,7 @@ impl Server {
         let k = p.k.unwrap_or(DEFAULT_K).clamp(1, MAX_K);
         let now = crate::now_ms() as i64;
         let mut found = ix
+            // `usize::MAX` reaches SQLite as the i64 -1, which is no limit.
             .search(&index::terms(query), &scopes, usize::MAX)
             .map_err(|e| e.to_string())?;
         // Flagged memories go before the limit, so the next match takes the place.
@@ -596,8 +599,8 @@ pub(crate) fn last_place(transcript: &Path) -> Option<Value> {
 /// that is not a plain relative path of the known shapes.
 pub(crate) fn file_of(address: &str, home: &Path, user_home: &Path) -> Option<(PathBuf, Kind)> {
     let rel = Path::new(address);
-    let plain = !address.is_empty()
-        && !address.ends_with('/')
+    // `components` drops an empty or `.` part, and a flag is found only by the address as written.
+    let plain = address.split('/').all(|p| !p.is_empty() && p != ".")
         && rel.components().all(|c| matches!(c, Component::Normal(_)));
     if !plain {
         return None;

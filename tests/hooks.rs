@@ -2796,14 +2796,26 @@ fn flag_walrus(w: &World, mins: u64) {
 
 /// Extracts session A, which said UTF-16 in a turn that started `from` and ended `to` minutes ago and which ends a
 /// minute ago. `kind` is its fact's type, and the merge call answers `decisions`.
-fn finish_utf16_session(w: &World, kind: &str, (from, to): (u64, u64), decisions: Value) {
-    let mut said_it = with_turn(fact(kind, "walrus-utf16", "The walrus export writes UTF-16", "The walrus export writes UTF-16 files."), json!(0));
-    said_it["seen"] = json!(0);
-    let p = Provider::start(vec![answer(json!({"facts": [said_it]})), answer(json!({"decisions": decisions}))]);
+fn finish_utf16_session(w: &World, kind: &str, turn: (u64, u64), decisions: Value) {
+    finish_walrus_session(w, "A", walrus_fact(kind, "walrus-utf16", "UTF-16"), turn, 1, decisions);
+}
+
+/// The fact that the export writes `encoding`, stated by the session's first turn.
+fn walrus_fact(kind: &str, name: &str, encoding: &str) -> Value {
+    let text = format!("The walrus export writes {encoding}");
+    let mut stated = with_turn(fact(kind, name, &text, &format!("{text} files.")), json!(0));
+    stated["seen"] = json!(0);
+    stated
+}
+
+/// Extracts session `sid`, whose turn that states `stated` started `from` and ended `to` minutes ago and which ends
+/// `end` minutes ago. The merge call answers `decisions`; a run with nothing to compare sends none.
+fn finish_walrus_session(w: &World, sid: &str, stated: Value, (from, to): (u64, u64), end: u64, decisions: Value) {
+    let p = Provider::start(vec![answer(json!({"facts": [stated]})), answer(json!({"decisions": decisions}))]);
     extraction_on(w, &p);
-    w.turn("A", &[ago(from, user("The walrus export writes UTF-16")), ago(to, said("Noted.", None)),
-                  ago(1, user("Thanks")), ago(1, said("Sure.", None))], "");
-    extracted_to_end(w, "A");
+    w.turn(sid, &[ago(from, user("Check the walrus export")), ago(to, said("Noted.", None)),
+                  ago(end, user("Thanks")), ago(end, said("Sure.", None))], "");
+    extracted_to_end(w, sid);
 }
 
 fn utf16(fact: usize, action: &str) -> Value {
@@ -2862,6 +2874,100 @@ fn a_session_newer_than_the_correction_still_changes_the_memory() {
             let text = read(&repo, "walrus-encoding");
             assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "{action} {turn:?}: {text}");
         }
+    }
+}
+
+/// Sessions X and Y run at the same time. X is extracted first, so its memory is dated at X's end.
+fn overlapping(name: &str, x: (&str, (u64, u64), u64), y: (&str, (u64, u64), u64), action: &str) -> String {
+    let w = World::new(name);
+    w.branch("feat/x");
+    finish_walrus_session(&w, "X", walrus_fact("gotcha", "walrus-encoding", x.0), x.1, x.2, json!([]));
+    let mut decision = utf16(0, action);
+    decision["description"] = json!(format!("The walrus export writes {}", y.0));
+    decision["body"] = json!(format!("The walrus export writes {} files.", y.0));
+    finish_walrus_session(&w, "Y", walrus_fact("gotcha", "walrus-again", y.0), y.1, y.2, json!([decision]));
+    read(&w.home.join(".monot/repos").join(APP), "walrus-encoding")
+}
+
+#[test]
+fn an_overlapping_session_that_states_it_later_changes_the_memory() {
+    for action in ["replace", "reconcile"] {
+        let text = overlapping(&format!("overlap-later-{action}"), ("UTF-16", (120, 119), 1), ("UTF-8", (60, 59), 30), action);
+        assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{action}: {text}");
+    }
+}
+
+#[test]
+fn an_overlapping_session_that_states_it_earlier_does_not_change_the_memory() {
+    // Y's turn ends before X's correction, or starts before it and ends after it.
+    for (i, turn) in [(120, 119), (120, 30)].into_iter().enumerate() {
+        for action in ["replace", "reconcile"] {
+            let text = overlapping(&format!("overlap-earlier-{action}-{i}"), ("UTF-8", (60, 59), 40), ("UTF-16", turn, 1), action);
+            assert!(text.ends_with("\n\nThe walrus export writes UTF-8 files.\n"), "{action} {turn:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_rewrite_from_a_flag_is_as_old_as_the_flag() {
+    for action in ["replace", "reconcile"] {
+        let (w, repo) = corrected_world(&format!("flag-date-{action}"), "The walrus export writes UTF-16", 180);
+        let yesterday = SystemTime::now() - Duration::from_secs(86_400);
+        fs::File::options().write(true).open(repo.join("walrus-encoding.md")).unwrap().set_modified(yesterday).unwrap();
+        flag_walrus(&w, 60);
+        // C rewrites the memory from the note and ends after D stated a further change.
+        let mut fix = utf16(1, "reconcile");
+        fix["description"] = json!("The walrus export writes UTF-8");
+        fix["body"] = json!("The walrus export writes UTF-8 files.");
+        finish_walrus_session(&w, "C", walrus_fact("gotcha", "kiwi-note", "kiwi rows"), (30, 29), 1,
+            json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, fix]));
+        assert!(read(&repo, "walrus-encoding").ends_with("\n\nThe walrus export writes UTF-8 files.\n"));
+        finish_walrus_session(&w, "D", walrus_fact("gotcha", "walrus-utf16", "UTF-16"), (45, 44), 40, json!([utf16(0, action)]));
+        let text = read(&repo, "walrus-encoding");
+        assert!(text.ends_with("\n\nThe walrus export writes UTF-16 files.\n"), "{action}: {text}");
+    }
+}
+
+#[test]
+fn a_flag_that_arrives_during_the_merge_call_is_not_cleared_by_the_older_note() {
+    let (w, repo) = corrected_world("reflagged", "The walrus export writes UTF-16", 180);
+    let yesterday = SystemTime::now() - Duration::from_secs(86_400);
+    fs::File::options().write(true).open(repo.join("walrus-encoding.md")).unwrap().set_modified(yesterday).unwrap();
+    flag_walrus(&w, 60);
+    let stored = read(&repo, "walrus-encoding");
+    let decisions = json!([{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}, utf16(1, "reconcile")]);
+    let replies = vec![answer(json!({"facts": [walrus_fact("gotcha", "kiwi-note", "kiwi rows")]})), answer(json!({"decisions": decisions}))];
+    let world = w.clone();
+    let p = Provider::start_with(replies, move |i| {
+        if i == 1 {
+            let args = json!({"address": format!("{APP}/walrus-encoding"), "note": "It writes Latin-1 now."});
+            assert!(!Mcp::start(&world).tool("flag", args).1);
+        }
+    });
+    extraction_on(&w, &p);
+    w.turn("C", &[ago(30, user("Check the walrus export")), ago(29, said("Noted.", None))], "");
+    extracted_to_end(&w, "C");
+
+    assert_eq!(read(&repo, "walrus-encoding"), stored);
+    let line = log_of(&w, "dedupe").into_iter().find(|e| e["address"] == format!("{APP}/walrus-encoding")).unwrap();
+    assert_eq!(line["why"], "older", "{line}");
+}
+
+#[test]
+fn a_read_by_address_needs_no_index() {
+    let (w, _) = corrected_world("read-no-index", "The walrus export writes UTF-8", 60);
+    fs::create_dir_all(w.home.join(".monot/index.db")).unwrap();
+    let (text, failed) = Mcp::start(&w).tool("recall", json!({"query": format!("{APP}/walrus-encoding")}));
+    assert!(!failed && text.contains("UTF-8"), "{text}");
+}
+
+#[test]
+fn an_address_with_an_empty_or_dot_part_is_not_an_address() {
+    let (w, _) = corrected_world("odd-address", "The walrus export writes UTF-8", 60);
+    let mut m = Mcp::start(&w);
+    for address in [format!("{APP}//walrus-encoding"), format!("{APP}/./walrus-encoding")] {
+        let (text, failed) = m.tool("flag", json!({"address": address, "note": "It writes UTF-16 now."}));
+        assert!(failed && text.contains("is not a memory address"), "{address}: {text}");
     }
 }
 
