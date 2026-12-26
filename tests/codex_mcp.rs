@@ -825,5 +825,29 @@ fn the_recall_tool_reads_a_builtin_address_in_codex_only_with_monot_in_claude_co
         assert_eq!(in_codex.contains("finance team"), claude, "{in_codex}");
         let in_claude = read(&mut Mcp::claude(&w));
         assert!(in_claude.contains("finance team"), "as before: {in_claude}");
+
+        let flag = json!({"address": format!("builtin/{slug}/walrus"), "note": "The sales team asked."});
+        Mcp::codex(&w).tool("flag", flag);
+        let flagged = read(&mut Mcp::codex(&w));
+        assert_eq!(flagged.contains("finance team"), claude, "a flag opens no other file: {flagged}");
+        assert_eq!(flagged.contains("Note of the flag: The sales team asked.\n\n"), claude, "{flagged}");
     }
+}
+
+#[test]
+fn a_flag_hides_a_memory_from_codex_recall_and_warns_at_its_address() {
+    let w = World::new("flag-recall");
+    let mut m = Mcp::codex(&w);
+    m.tool("remember", remember("heron-old"));
+    m.tool("remember", remember("heron-new"));
+    let address = format!("{APP}/heron-old");
+    let before = m.tool("recall", json!({"query": address}));
+    let flagged = m.tool("flag", json!({"address": address, "note": "The limit is 50 now."}));
+    assert!(flagged.contains("recall searches leave it out"), "{flagged}");
+    for args in [json!({"query": "heron", "k": 1}), json!({"query": "heron"}), json!({"type": "decision"})] {
+        let found = m.tool("recall", args);
+        assert!(found.lines().count() == 1 && found.contains("/heron-new: "), "{found}");
+    }
+    let read = m.tool("recall", json!({"query": address}));
+    assert_eq!(read, format!("Warning: this memory is flagged as wrong or out of date. Note of the flag: The limit is 50 now.\n\n{before}"));
 }

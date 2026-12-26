@@ -585,6 +585,8 @@ struct Fact {
     turn: String,
     /// For a state fact, when the session last saw its status, in ms; None when unknown (issue 39).
     seen: Option<i64>,
+    /// When the turn that states the fact ended, in ms; None when unknown.
+    stated: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -689,6 +691,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
             let seen = turn_of("seen").filter(|_| f.kind == "state").and_then(|(_, end)| last_time(&data[..*end]));
             Some(Fact {
                 turn: turn_of("turn").map_or_else(String::new, |(t, _)| format!("{sid} {}", record::iso_ms(t.at as u128))),
+                stated: turn_of("turn").and_then(|(_, end)| last_time(&data[..*end])),
                 seen,
                 ..f
             })
@@ -840,7 +843,6 @@ fn store(run: Run) -> Result<Value, Fail> {
     let changed_after = |c: &Candidate, ms: i64| stamped(c).max(c.mtime / 1_000_000) > ms;
     // Batches of waiting lines go newest first, so a later batch's line of the same day is the older one.
     let same_day = i64::from(waiting.is_some());
-    let older = |f: Option<&Fact>, c: &Candidate| f.and_then(|f| f.from.as_ref()).is_some_and(|(_, ms)| changed_after(c, ms - same_day));
     // An imported fact's old session was not active today, so it is no `session` that the daily stats count.
     let origin = |f: Option<&Fact>| match f.and_then(|f| f.from.as_ref()) {
         Some((old, _)) => ("from", json!(old)),
@@ -872,6 +874,48 @@ fn store(run: Run) -> Result<Value, Fail> {
     });
     decided.retain(|d| !gone.contains(&d.fact));
     let stored = |address: &str| fs::read_to_string(path_of(address)).ok().map(|text| index::parse(&text));
+    // Of each memory that this run may rewrite, before any write: its newest flag, read now as a flag can arrive during
+    // the dedupe call, and, but for a state, the time of its turn line. A later session that only confirmed a memory
+    // left the older line in place, so the line counts when its session also wrote the memory last.
+    let time_of = |line: &str| line.split_whitespace().nth(1).and_then(turn::ms_of);
+    let (mut flag_times, mut turn_times) = (HashMap::new(), HashMap::new());
+    for &address in before.keys() {
+        if let Some((at, _)) = ix.flag_of(address)? {
+            flag_times.insert(address.to_string(), at);
+        }
+        let sid_of = |line: &str| line.split_whitespace().next().map(str::to_string);
+        let stated = |m: &Memory| m.kind != "state" && sid_of(&m.turn) == sid_of(if m.updated.is_empty() { &m.source } else { &m.updated });
+        if let Some(at) = stored(address).filter(stated).and_then(|m| time_of(&m.turn)) {
+            turn_times.insert(address.to_string(), at);
+        }
+    }
+    // When the session stated a fact: a status when it last saw it, else at the end of the turn that states it.
+    let stated_at = |f: &Fact| match &f.from {
+        Some((_, ms)) => *ms,
+        None => f.seen.or(f.stated).map_or(ended as i64, |ms| ms.min(ended as i64)),
+    };
+    let flagged_after = |f: &Fact, address: &str| flag_times.get(address).is_some_and(|&at| at > stated_at(f));
+    // A memory's stamp is the end of its session, which a session that stated something later can have ended before. A
+    // turn line holds its turn's start, so it is compared with the start of the fact's turn.
+    let newer_than = |c: &Candidate, f: &Fact| match turn_times.get(c.address.as_str()) {
+        Some(&at) => at > f.seen.or_else(|| time_of(&f.turn)).unwrap_or_else(|| stated_at(f)),
+        None => stamped(c) > stated_at(f),
+    };
+    // A correction outlives an older session, whatever the model decides: no fact rewrites a memory that was flagged
+    // after it, or that is newer. A status still adds a detail to a newer memory that nobody flagged.
+    let older = |f: Option<&Fact>, d: &Decision, c: &Candidate| {
+        f.is_some_and(|f| {
+            flagged_after(f, &c.address)
+                || match &f.from {
+                    Some((_, ms)) => changed_after(c, ms - same_day),
+                    // Only of a rewrite that could happen: a refused one still writes its fact as new.
+                    None => {
+                        let own_or_global = c.address.starts_with(&own) || f.global && d.action == "replace" && c.address.starts_with("global/");
+                        own_or_global && newer_than(c, f) && !(d.action == "replace" && f.seen.is_some())
+                    }
+                }
+        })
+    };
     let outranks = |f: &Fact, address: &str| {
         address.starts_with(&own) && stored(address).is_some_and(|m| m.kind == "preference" && m.by > f.rank)
     };
@@ -886,9 +930,13 @@ fn store(run: Run) -> Result<Value, Fail> {
             let later = f.from.as_ref().map_or_else(|| stamped(c) > ended as i64, |(_, ms)| changed_after(c, *ms));
             c.address == d.address && later
         });
-        let Some(seen) = unmoved.filter(|_| !stale) else { continue };
+        let Some(seen) = unmoved.filter(|_| !stale && !flagged_after(f, &d.address)) else { continue };
         let Some(old) = stored(&d.address).filter(|m| m.kind == "preference" && m.by < Rank::You) else { continue };
-        let raised = Memory { by: Rank::You, updated: stamp(Some(f)), ..old };
+        // A turn line of the session that types the rule again moves to this turn, or it would date the rule too early.
+        let updated = stamp(Some(f));
+        let same = old.turn.split_whitespace().next() == updated.split_whitespace().next();
+        let turn = if same { f.turn.clone() } else { old.turn.clone() };
+        let raised = Memory { by: Rank::You, turn, updated, ..old };
         crate::write_atomic(&path_of(&d.address), &index::render(&raised))?;
         date_file(&path_of(&d.address), Some(f))?;
         *seen = stat(&d.address);
@@ -948,10 +996,22 @@ fn store(run: Run) -> Result<Value, Fail> {
         let (description, body) = with_full_paths(kind, &d.description, &d.body, line);
         let scope = if d.address.starts_with("global/") { "global" } else { e.identity.as_str() };
         let f = facts.get(d.fact);
-        let last = stored(&d.address).and_then(|m| [m.updated, m.source].iter().find_map(|s| turn::ms_of(s.split_whitespace().nth(1)?)));
+        // With a turn line the memory's time is that turn's, not the end of the session that wrote it.
+        let last = turn_times.get(d.address.as_str()).copied().or_else(|| {
+            stored(&d.address).and_then(|m| [m.updated, m.source].iter().find_map(|s| time_of(s)))
+        });
         // An older status can add a detail to a newer memory, whose time must not go back.
         let dated = f.map(|f| Fact { seen: f.seen.max(f.seen.and(last)), ..f.clone() });
-        let copy = replace(path, scope, kind, &Decision { description, body, ..d.clone() }, f, &stamp(dated.as_ref()), secs, since(f))?;
+        // A turn line says when a memory was stated. Under a later time, of a status checked again or of a newer memory,
+        // it would say too early, so only a state keeps it, which is compared by that time.
+        let told = dated.as_ref().map(|t| {
+            let turn = if kind != "state" && t.seen > t.stated { String::new() } else { t.turn.clone() };
+            Fact { turn, ..t.clone() }
+        });
+        // A rewrite from a flag's note holds what was true at the flag, so it takes that time, not the run's.
+        let flag_at = d.fact.checked_sub(facts.len()).and_then(|k| flagged.get(k)).and_then(|(c, _)| Some(c.flag.as_ref()?.0));
+        let changed = flag_at.map_or_else(|| stamp(dated.as_ref()), |at| format!("{sid} {}", record::iso_ms(at as u128)));
+        let copy = replace(path, scope, kind, &Decision { description, body, ..d.clone() }, told.as_ref(), &changed, secs, since(f))?;
         date_file(path, f).map(|()| copy)
     };
     // A repo fact skipped onto a global memory that this run also replaces may sit inside that rewrite.
@@ -1006,7 +1066,7 @@ fn store(run: Run) -> Result<Value, Fail> {
                 }
                 "skip"
             }
-            Some(d) if d.action == "replace" && cands.iter().chain(&rules).any(|c| c.address == d.address && older(Some(f), c)) => {
+            Some(d) if d.action == "replace" && cands.iter().chain(&given).chain(&rules).chain(flagged.iter().map(|(c, _)| c)).any(|c| c.address == d.address && older(Some(f), d, c)) => {
                 line["why"] = json!("older");
                 line["address"] = json!(d.address);
                 "skip"
@@ -1075,8 +1135,17 @@ fn store(run: Run) -> Result<Value, Fail> {
             } else if !found.iter().flatten().any(|c| c.address == d.address) && given.iter().any(|c| c.address == d.address) {
                 line["received"] = json!(true);
             }
+            // A flag's note is as old as its flag. It rewrites its own memory whatever that one's last change, and another
+            // memory only when that one is not newer. A newer flag, also one from during the call, waits for the next run.
+            let note = i.checked_sub(facts.len()).and_then(|k| flagged.get(k)).and_then(|(c, _)| Some((&c.address, c.flag.as_ref()?.0)));
+            let outdated = |c: &Candidate| {
+                note.is_some_and(|(own_address, at)| {
+                    [own_address, &c.address].iter().any(|&a| flag_times.get(a).is_some_and(|&newest| newest > at))
+                        || *own_address != c.address && turn_times.get(c.address.as_str()).copied().unwrap_or_else(|| stamped(c)) > at
+                })
+            };
             let why = match target {
-                Some(c) if older(facts.get(i), c) => Some("older"),
+                Some(c) if outdated(c) || older(facts.get(i), d, c) => Some("older"),
                 Some(_) => refused(d, &changed)
                     .or_else(|| facts.get(i).is_some_and(|f| outranks(f, &d.address)).then_some("outranked")),
                 None => Some("not a candidate"),
@@ -1135,6 +1204,7 @@ fn remembered(
         if let Some(at) = at && live && c.address.starts_with(own) {
             out.push(Fact {
                 seen: (c.kind == "state").then_some(at),
+                stated: Some(at),
                 kind: c.kind,
                 name: c.name,
                 description: c.description,
@@ -1696,6 +1766,7 @@ fn fact_of(v: &Value) -> Result<Fact, &'static str> {
         from: None,
         turn: String::new(),
         seen: None,
+        stated: None,
         rank: Rank::Brief,
         // An entry that does not parse is dropped, not the fact.
         when: o.get("when").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter_map(crate::rules::entry).collect(),
