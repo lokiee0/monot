@@ -233,24 +233,26 @@ def claude(events):
 def codex(events):
     """A completed turn includes cached input and reasoning in its input and output totals."""
     calls, answer, used = [], None, UNKNOWN
+    complete = False
     for e in events:
         if e.get("type") == "turn.completed":
+            complete = True
             used = tokens(e.get("usage", {}), "input_tokens", "output_tokens")
         if e.get("type") != "item.completed":
             continue
         item = e["item"]
+        # A tool call after a message means that message was progress.
+        if item["type"] in ("command_execution", "mcp_tool_call"):
+            answer = None
         if item["type"] == "agent_message":
-            answer = item["text"]
+            answer = None if item.get("phase") == "commentary" else item["text"]
         elif item["type"] == "command_execution":
             calls.append(("shell", item["command"], item.get("aggregated_output")))
         elif item["type"] == "mcp_tool_call":
             result = item.get("result") or {}
             args = item.get("arguments") or {}
             calls.append((item["tool"], args.get("query") or "", text(result.get("content"))))
-    # An agent message can precede more tool calls. Only a completed turn has a final answer.
-    if not any(e.get("type") == "turn.completed" for e in events):
-        answer = None
-    return answer, used, calls
+    return answer if complete else None, used, calls
 
 
 def meter(client, home, env):

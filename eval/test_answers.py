@@ -55,6 +55,20 @@ class Score(unittest.TestCase):
             self.assertEqual(wrong["unnecessary_calls"], 0)
             self.assertIs(wrong["old_memory"]["reached"], False)
 
+    def test_codex_progress_is_not_a_final_answer(self):
+        case = answers.CASES["outdated"]
+        progress = codex("Check the test.", [])
+        progress[0]["item"]["phase"] = "commentary"
+        before_tool = codex("Check the test.", [])
+        before_tool[1:1] = codex(None, [(case["search"], "No memory matches.")])[:-1]
+        for data in (progress, before_tool):
+            row = answers.score("codex", case, data, [])
+            self.assertIsNone(row["answer"])
+            self.assertEqual(row["correct"], "unknown")
+            self.assertEqual(row["unnecessary_calls"], "unknown")
+            self.assertEqual(row["old_memory"]["reached"], "unknown")
+            self.assertEqual(row["total_tokens"], 20)
+
     def test_answers_and_usage(self):
         case = answers.CASES["outdated"]
         log = [dict(event="pick", tokens_in=3, tokens_out=2), dict(event="deliver", tokens_in=3, tokens_out=2),
