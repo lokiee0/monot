@@ -21,6 +21,7 @@ stand-in whose .git/config names the repo identity the harness gives the later s
 those worktrees are deleted. Writes rows.jsonl and report.md to ~/.monot/eval/history/.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -377,7 +378,7 @@ def main():
         print("%d/%d %s %s" % (n, len(items), it["kind"], json.dumps({s: row[s] and {k: row[s].get(k) for k in ("hits", "rank", "found")} for s in homes})), flush=True)
 
     empty = {}
-    db = sqlite3.connect(os.path.join(home, "history.db"))
+    db = sqlite3.connect(*cache_files(home, ".db"))
     live = live_identities(sessions, entries)
     for sid, ident in db.execute("SELECT session, identity FROM files"):
         empty[sid] = not ident
@@ -399,10 +400,14 @@ def main():
     shutil.rmtree(work)
 
 
+def cache_files(home, end):
+    """The history cache has its schema number in its name."""
+    return glob.glob(os.path.join(glob.escape(home), "history-*" + end))
+
+
 def drop_cache(home):
-    for f in ("history.db", "history.db-wal", "history.db-shm"):
-        if os.path.exists(os.path.join(home, f)):
-            os.unlink(os.path.join(home, f))
+    for f in cache_files(home, ".db*"):
+        os.unlink(f)
 
 
 def pctl(values, q):
