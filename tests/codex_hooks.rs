@@ -39,6 +39,14 @@ fn scratch() -> PathBuf {
     dir
 }
 
+/// Writes a program from a child process. A test that forks while this process holds the file open for writing would keep
+/// it open, and Linux then refuses to start the program: "Text file busy".
+fn program(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let script = r#"printf %s "$2" > "$1" && chmod 755 "$1""#;
+    assert!(Command::new("/bin/sh").args(["-c", script, "sh"]).arg(path).arg(text).status().unwrap().success());
+}
+
 struct World {
     root: PathBuf,
     home: PathBuf,
@@ -107,7 +115,7 @@ impl World {
     }
 
     fn output(&self, mut cmd: Command, input: &str) -> String {
-        let guard = SPAWN.lock().unwrap();
+        let guard = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = cmd.spawn().unwrap();
         drop(guard);
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
@@ -520,7 +528,7 @@ fn fake_codex(w: &World) -> PathBuf {
     fs::create_dir_all(&dir).unwrap();
     let codex = dir.join("codex");
     if cfg!(target_os = "linux") {
-        fs::copy("/bin/sh", &codex).unwrap();
+        assert!(Command::new("cp").arg("/bin/sh").arg(&codex).status().unwrap().success());
     } else {
         std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
     }
@@ -544,13 +552,7 @@ fn a_codex_hooks_processes_get_no_claude_variable_and_get_the_path_of_codex() {
     fs::create_dir_all(&dumps).unwrap();
     fs::create_dir_all(w.root.join("bin")).unwrap();
     let git = w.root.join("bin/git");
-    fs::write(
-        &git,
-        format!("#!/bin/sh\nenv > '{}'/$$\nexit 1\n", dumps.display()),
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    program(&git, &format!("#!/bin/sh\nenv > '{}'/$$\nexit 1\n", dumps.display()));
     let bare = w.root.join("bare");
     fs::create_dir_all(bare.join(".git")).unwrap();
     fs::write(bare.join(".git/config"), "").unwrap();
@@ -651,16 +653,7 @@ fn with_codex_a_plugin_root_gives_no_plugin_warning_and_no_plugin_update() {
     .unwrap();
     fs::create_dir_all(w.root.join("bin")).unwrap();
     let claude = w.root.join("bin/claude");
-    fs::write(
-        &claude,
-        format!(
-            "#!/bin/sh\ntouch '{}'\n",
-            w.root.join("claude-ran").display()
-        ),
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    program(&claude, &format!("#!/bin/sh\ntouch '{}'\n", w.root.join("claude-ran").display()));
     w.set("CLAUDE_PLUGIN_ROOT", &plugin.display().to_string());
     w.unset("MONOT_UPDATE");
     let claude_code = w.run(&["handoff"], &input(&w, "C", None, json!({})).to_string());

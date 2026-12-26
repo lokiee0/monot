@@ -1,0 +1,33 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "tidepool/export-csv-semicolon",
+        "tidepool/csv-export-cache-ttl",
+        "global/commit-message-style"
+      ],
+      "near_miss": [
+        "tidepool/export-endpoint-location",
+        "tidepool/gauge-code-mapping",
+        "tidepool/station-12-sensor-offset",
+        "tidepool/api-errors-problem-json",
+        "builtin/tidepool/harbour-office-demo"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "tidepool/export-csv-semicolon"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "tidepool/api-errors-problem-json"
+      ],
+      "near_miss": [
+        "tidepool/export-endpoint-location",
+        "tidepool/csv-export-cache-ttl",
+        "tidepool/gauge-code-mapping"
+      ]
+    }
+  }
+}

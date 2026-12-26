@@ -1,0 +1,39 @@
+{
+  "prompts": {
+    "p1": {
+      "useful": [
+        "lanternfish/amounts-in-cents",
+        "lanternfish/refund-sandbox-down",
+        "builtin/lanternfish/front-desk-tablet",
+        "lanternfish/e2e-needs-seeded-db"
+      ],
+      "near_miss": [
+        "lanternfish/refund-needs-manager-role",
+        "lanternfish/refund-action-location",
+        "lanternfish/payment-webhook-location",
+        "lanternfish/first-payment-adapter",
+        "lanternfish/booking-cancel-window",
+        "lanternfish/e2e-manager-login"
+      ]
+    },
+    "p2": {
+      "useful": [
+        "lanternfish/e2e-manager-login",
+        "lanternfish/e2e-needs-seeded-db",
+        "lanternfish/refund-sandbox-down"
+      ]
+    },
+    "p3": {
+      "useful": [
+        "lanternfish/refund-needs-manager-role"
+      ],
+      "near_miss": [
+        "lanternfish/e2e-manager-login",
+        "lanternfish/refund-action-location",
+        "lanternfish/amounts-in-cents",
+        "lanternfish/payment-webhook-idempotent",
+        "lanternfish/payment-webhook-location"
+      ]
+    }
+  }
+}

@@ -80,11 +80,12 @@ class Counting(unittest.TestCase):
 
 
 class HeldOut(unittest.TestCase):
-    def test_24_answered_and_24_unanswered_searches_over_the_three_repos(self):
+    def test_26_answered_and_22_unanswered_searches_over_the_three_repos(self):
         held = json.loads(replies.HELD_OUT.read_text())
         self.assertEqual(sorted(held), sorted(replies.SEARCHES))
         for repo, searches in held.items():
-            self.assertEqual((sum(a is not None for a in searches.values()), len(searches)), (8, 16), repo)
+            self.assertEqual((sum(a is not None for a in searches.values()), len(searches)),
+                             (10 if repo == "tidepool" else 8, 16), repo)
             for search, address in searches.items():
                 self.assertTrue(2 <= len(search.split()) <= 7 and 2 <= len(replies.terms(search)) <= 7, search)
                 if address:
