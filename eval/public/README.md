@@ -62,7 +62,7 @@ No CI job runs the set with picks. `cd eval && python3 -m unittest test_public` 
 
 ## A crowded store
 
-Each repo of the set has about 21 memories in scope, and a real store can have 200 and more. The crowd shows whether lookup gets worse as the store grows. It is 180 more memories for each repo, in `crowd/<repo>.json`, written for the domain of that repo and useful for no case of the set. About 70 of each 180 are on the same subject as a useful memory (retries, CSV export, VAT, slots, webhooks) and state another fact.
+Each repo of the set has about 21 memories in scope, and a real store can have 200 and more. The crowd shows whether lookup gets worse as the store grows. It is 180 more memories for each repo, in `crowd/<repo>.json`, written for the domain of that repo and useful for no case of the set. By the author's count about 70 of each 180 are on the same subject as a useful memory (retries, CSV export, VAT, slots, webhooks) and state another fact, and an independent audit, which counted only direct neighbours of a case, found 34 to 36 per repo.
 
 ```
 python3 eval/public.py --binary "$(command -v monot)" --no-picks --crowd 180
