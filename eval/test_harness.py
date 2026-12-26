@@ -181,6 +181,8 @@ class HarnessTest(unittest.TestCase):
         ids = ["ABC-12", "src/a.py", "x/y", "src/b.py", "ABC-123", "aa/aa"]
         self.assertEqual(harness.lacked(ids, prompt), ["ABC-12", "src/a.py", "x/y"])
         self.assertEqual(harness.lacked(["aa/aa"], "aa/aa/aa."), [], "an overlapping occurrence holds it")
+        self.assertEqual(harness.lacked(["`drop_empty`", "src/a.py.", "`kiwi.mode`"], "drop_empty in src/a.py, kiwi.mode"), [],
+                         "the line's backticks and the dot of its sentence are no part of the identifier")
 
     def test_level_two_metrics(self):
         cases = [dict(id="C1", session="new", at="2026-01-05T10:40:00Z", prompt="check src/export.py again", repo="github.com/x/app"),

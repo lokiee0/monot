@@ -1029,13 +1029,15 @@ impl Session {
 }
 
 /// The harness's `used_signal`. It judges a memory whose line has an identifier that the prompt lacks: the prompt's text
-/// nowhere holds it with no letter, digit, `_` or `-` right after it. Yes when the turn's assistant text or tool inputs
+/// nowhere holds it, without its backticks and last dot, with no letter, digit, `_` or `-` right after it. Yes when the turn's assistant text or tool inputs
 /// hold such an identifier, or name the memory's file name, the end of its address, as a whole word (issue 37). None for
 /// any other line, also when the turn names the file: a yes that can never be a no would make the share too high.
 fn used(t: &Turn, ids: &[String], address: &str) -> Option<bool> {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     // every start, as `match_indices` skips an occurrence that overlaps the one before
     let held = |i: &str| {
+        // the line may have backticks around it, or the dot of its sentence after it
+        let i = i.trim_matches('`').trim_end_matches('.');
         t.ask.char_indices().any(|(at, _)| t.ask[at..].strip_prefix(i).is_some_and(|rest| !word(rest.chars().next())))
     };
     let lacked: Vec<&String> = ids.iter().filter(|i| !held(i)).collect();

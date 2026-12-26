@@ -583,6 +583,10 @@ fn an_identifier_inside_a_longer_one_of_the_prompt_is_one_it_lacks() {
         ("read /w/src/b.py", "src/b.py"),
         ("see ABC-12.", "ABC-12"),
         ("aa/aa/aa.", "aa/aa"),
+        // the line has backticks or the dot of its sentence, the prompt does not
+        ("rows drop in drop_empty", "`drop_empty`"),
+        ("read src/export.rs", "src/export.rs."),
+        ("check kiwi.mode", "`kiwi.mode`"),
     ];
     for (n, (prompt, id)) in cases.iter().enumerate() {
         let sid = format!("S{n}");
@@ -591,7 +595,7 @@ fn an_identifier_inside_a_longer_one_of_the_prompt_is_one_it_lacks() {
         h.transcript(&sid, &[user("2026-01-10T05:00:01Z", prompt, json!({})), said("2026-01-10T05:00:09Z", id)]);
     }
     h.job();
-    // judged and used: the first three, where a letter, `_` or `-` follows; the prompt holds the other three
+    // judged and used: the first three, where a letter, `_` or `-` follows; the prompt holds the others
     assert_eq!(h.row("2026-01-10")["used_signal"], json!({"yes": 3, "judged": 3}));
 }
 

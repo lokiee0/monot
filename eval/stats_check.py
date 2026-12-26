@@ -147,9 +147,9 @@ def queued_of(lines):
 
 def was_used(turn, address, idents):
     """The used signal: Claude's text or tool inputs quote the address or its file name, or repeat an identifier of
-    the memory that the prompt lacks. The prompt lacks it unless its text holds it with no letter, digit, _ or - right
-    after it. None, so not judged, when the prompt lacks no identifier of the memory."""
-    held = lambda i: re.search(re.escape(i) + r"(?![A-Za-z0-9_-])", turn["ask"])
+    the memory that the prompt lacks. The prompt lacks it unless its text holds it, without its backticks and last dot,
+    with no letter, digit, _ or - right after it. None, so not judged, when the prompt lacks no identifier of the memory."""
+    held = lambda i: re.search(re.escape(i.strip("`").rstrip(".")) + r"(?![A-Za-z0-9_-])", turn["ask"])
     lacked = [i for i in idents if not held(i)]
     if not lacked:
         return None
@@ -289,7 +289,7 @@ def run(home, projects, days=3, sample=10, seed=0):
         odd["sessions with a transcript in two project folders"] += len(paths[sid]) > 1
         lines = jsonl(paths[sid][-1])
         transcripts[sid], queued[sid] = turns_of(lines, until, odd), queued_of(lines)
-    uses_lines = {u["address"]: {k: u[k] for k in ("delivered", "judged", "used", "sessions_used")}
+    uses_lines = {u["address"]: {k: u.get(k, 0) for k in ("delivered", "judged", "used", "sessions_used")}
                   for u in jsonl(os.path.join(home, "uses.jsonl"))}
     mine_days = shares(log, transcripts, complete)
     mine = uses(log, transcripts, queued, home, odd)

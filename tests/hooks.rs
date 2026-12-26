@@ -5710,37 +5710,50 @@ fn demotion_counts_only_the_deliveries_that_the_used_signal_judged() {
     assert!(ctx.contains("ledger-rounding") && !ctx.contains("ledger-cents"), "{ctx}");
 }
 
-/// The assistant's own search holds the path, so the path in its tool input is no use of the memory that names it.
+/// The assistant's own search is tool input of the turn, so what it held is no use: an identifier in another letter case,
+/// in backticks or with the dot of its sentence, and the memory's file name.
 #[test]
 fn an_identifier_that_a_grep_searched_for_is_no_use_of_its_match() {
     let w = walrus_world("grep-used");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
     let source = "source: E 2026-01-02T03:04:05Z\n";
     let app = |stem: &str| format!("github.com/someone/app/{stem}");
-    put(&w.folder.join("src/export.rs"), "");
-    // three identifiers beside the path, or the match of a path search is an echo and is left out
-    w.memory(&repo, "export-both", "pointer", source, "The export", "src/export.rs drops empty rows, see ABC-12, ABC-13 and ABC-14.");
-    w.memory(&repo, "export-ticket", "pointer", source, "The export ticket", "ABC-99 is about the empty rows.");
-    let command = format!("rg 'src/export\\.rs' {PAST}");
-    let out = ran(&w, "S", &command);
-    assert!(out.contains("/export-both:"), "{out}");
-    let out = ran(&w, "S", &format!("rg ABC-99 {PAST}"));
-    assert!(out.contains("/export-ticket:"), "{out}");
-    let lines = log_of(&w, "grep_match");
-    assert_eq!(lines[0]["unsearched"], json!({app("export-both"): ["ABC-12", "ABC-13", "ABC-14"]}), "{}", lines[0]);
-    assert_eq!(lines[1]["unsearched"], json!({app("export-ticket"): []}), "{}", lines[1]);
+    for file in ["src/export.rs", "src/kiwi.rs", "src/rows.rs"] {
+        put(&w.folder.join(file), "");
+    }
+    // a memory, its body, the search that brings it, and the identifiers that the search did not hold
+    let cases: [(&str, &str, &str, &[&str]); 5] = [
+        // the search holds the file name, so nothing can judge the match; three identifiers beside the path, or the match of
+        // a path search is an echo and is left out
+        ("export", "src/export.rs drops empty rows, see ABC-12, ABC-13 and ABC-14.", "rg 'src/export\\.rs'", &[]),
+        ("lower-ticket", "ABC-77 is about the kiwi rows.", "rg -i 'abc-77'", &[]),
+        ("importer-switch", "The `drop_empty` switch of the importer stays off.", "rg 'drop_empty'", &[]),
+        ("path-end", "The kiwi tables live in src/kiwi.rs.", "rg 'src/kiwi\\.rs'", &[]),
+        ("empty-rows", "src/rows.rs drops empty rows, see ABC-21, ABC-22 and ABC-23.", "rg 'src/rows\\.rs'", &["ABC-21", "ABC-22", "ABC-23"]),
+    ];
+    for (stem, body, _, _) in cases {
+        w.memory(&repo, stem, "pointer", source, "A pointer", body);
+    }
+    let mut content = vec![];
+    for (stem, _, search, unsearched) in cases {
+        let command = format!("{search} {PAST}");
+        let out = ran(&w, "S", &command);
+        assert!(out.contains(&format!("/{stem}:")), "{search}: {out}");
+        let line = log_of(&w, "grep_match").pop().unwrap();
+        assert_eq!(line["unsearched"], json!({app(stem): unsearched}), "{search}");
+        content.push(json!({"type": "tool_use", "id": stem, "name": "Bash", "input": {"command": command}}));
+    }
+    content.push(json!({"type": "text", "text": "src/export.rs, ABC-77, `drop_empty` and src/kiwi.rs. say nothing; ABC-22 says why."}));
 
     let turn = [
         json!({"type": "user", "timestamp": "2026-01-10T08:00:00Z", "promptId": "p1", "message": {"content": "why are rows gone"}}),
-        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content":
-            [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}},
-             {"type": "text", "text": "No past session says why src/export.rs does that, also not for ABC-99."}]}}),
+        json!({"type": "assistant", "timestamp": "2026-01-10T08:00:05Z", "message": {"content": content}}),
     ];
     put(&w.home.join(".claude/projects/-w/S.jsonl"), &turn.map(|l| format!("{l}\n")).concat());
     w.run(&["stats", "--job"], "");
     let rows = fs::read_to_string(w.home.join(".monot/stats/daily.jsonl")).unwrap();
     let row: Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();
-    assert_eq!((&row["grep_delivered"], &row["grep_used"]), (&json!(2), &json!({"yes": 0, "judged": 1})), "{row}");
+    assert_eq!((&row["grep_delivered"], &row["grep_used"]), (&json!(5), &json!({"yes": 1, "judged": 1})), "{row}");
 }
 
 fn habit_list(w: &World, sid: &str, source: &str) -> Option<String> {

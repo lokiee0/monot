@@ -82,11 +82,14 @@ pub fn due(input: &Value, sid: &str, started: u128) -> crate::Result<Option<(Str
     let (addresses, lines): (Vec<String>, Vec<String>) = found.into_iter().unzip();
     // The turn's tool input holds what the search held, so the used signal would take the search itself for a use. The
     // count reads the other identifiers only, under a key that a line of an older version does not have.
-    let searched = format!("{}\n{}", input["tool_input"], words.join("\n"));
+    let searched = format!("{}\n{}", input["tool_input"], words.join("\n")).to_lowercase();
+    let held = |text: &str| searched.contains(&text.trim_matches(['`', '.']).to_lowercase());
     let mut unsearched = line.as_object_mut().and_then(|l| l.remove("identifiers")).unwrap_or_default();
-    for list in unsearched.as_object_mut().into_iter().flat_map(|by_address| by_address.values_mut()) {
+    for (address, list) in unsearched.as_object_mut().into_iter().flatten() {
+        // The turn names the file in the search itself, so nothing can judge this match.
+        let named = held(address.rsplit('/').next().unwrap_or(""));
         if let Some(list) = list.as_array_mut() {
-            list.retain(|id| id.as_str().is_some_and(|id| !searched.contains(id)));
+            list.retain(|id| !named && id.as_str().is_some_and(|id| !held(id)));
         }
     }
     line["unsearched"] = unsearched;

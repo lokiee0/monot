@@ -1185,8 +1185,9 @@ def line_idents(path):
 
 
 def lacked(idents, prompt):
-    """The identifiers the prompt lacks: its text nowhere holds one with no letter, digit, `_` or `-` right after it."""
-    return [i for i in idents if not re.search(re.escape(i) + r"(?![A-Za-z0-9_-])", prompt)]
+    """The identifiers the prompt lacks: its text nowhere holds one, without its backticks and last dot, with no letter,
+    digit, `_` or `-` right after it."""
+    return [i for i in idents if not re.search(re.escape(i.strip("`").rstrip(".")) + r"(?![A-Za-z0-9_-])", prompt)]
 
 
 def used_signal(case, s, path, address, idents=None):
