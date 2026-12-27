@@ -9173,15 +9173,16 @@ fn extraction_drops_an_unchecked_rule_from_outside_that_nobody_adopted() {
 }
 
 #[test]
-fn a_rule_that_remember_replaces_has_no_by_line() {
+fn a_rule_that_remember_replaces_never_rises_in_rank() {
     let (w, repo) = rules_world("remember-rank");
     let mut m = Mcp::start(&w);
-    for (name, by) in [("yours", "you"), ("pasted", "brief"), ("unknown", "")] {
+    for (name, by, after) in [("yours", "you", None), ("pasted", "brief", Some("brief")), ("unknown", "", None)] {
         stored_rule(&w, &repo, name, by);
         let text = format!("Deploy {name} on Tuesdays only");
         let args = with(with(memo("repo", "x", &text), "type", "preference"), "replaces", &format!("{APP}/{name}"));
         assert!(!m.tool("remember", args).1);
         let file = read(&repo, name);
-        assert!(file.contains(&text) && !file.contains("\nby: "), "{file}");
+        let line = file.lines().find_map(|l| l.strip_prefix("by: "));
+        assert!(file.contains(&text) && line == after, "{file}");
     }
 }

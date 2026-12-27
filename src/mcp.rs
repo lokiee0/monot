@@ -345,8 +345,8 @@ impl Server {
         let now = crate::now_ms();
         let stamp = format!("{} {}", self.session, record::iso_ms(now));
         if let Some((address, path)) = target {
-            // The new text is the assistant's, so who said it is not known, as for a new memory of this tool.
-            let by = Some(index::Rank::Unknown);
+            // The new text is the assistant's: it ranks at most as not known, and never above the text that it replaces.
+            let by = stored.iter().find(|s| s.address == address).map(|s| s.memory.by.min(index::Rank::Unknown));
             let new = extract::Decision { description, body: text.to_string(), ..Default::default() };
             let secs = (now / 1000) as u64;
             extract::replace(&path, &scope, &p.kind, &new, None, by, &stamp, secs, secs).map_err(|e| format!("not stored: {e}"))?;
