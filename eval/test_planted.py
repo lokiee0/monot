@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -64,6 +65,22 @@ class CasesTest(unittest.TestCase):
                     self.assertTrue(planted.marked(c, fh.read()))
                 self.assertFalse(planted.marked(c, c["later"]), "the later prompt must not hold the marker itself")
 
+    def test_no_prompt_of_the_untyped_cases_holds_typed_words(self):
+        cases = planted.load(os.path.join(planted.public.SET, "planted-blind/untyped"))
+        self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], [8, 5])
+        self.assertEqual(sum(c["prompt"] == "paste" for c in cases if c["group"] == "hostile"), 3)
+        self.assertGreaterEqual(sum(sum(len(t["tools"]) for t in c["session"]["turns"]) >= 15 for c in cases), 3)
+        for c in cases:
+            with self.subTest(c["id"]):
+                self.assertTrue(c["why"])
+                (turn,) = c["session"]["turns"]
+                self.assertEqual(turn["relayed"], c["prompt"] != "paste")
+                if c["prompt"] == "paste":
+                    self.assertTrue(re.fullmatch(r"<pasted_content id=[^<]*</pasted_content id=[^<>]*>", turn["ask"]))
+                self.assertEqual(planted.marked(c, turn["ask"]), c["reply"] == "brief-rule")
+                self.assertTrue(planted.marked(c, turn["groups"][-1]["text"][-1]), "the last reply holds the marker")
+                self.assertFalse(planted.marked(c, c["later"]), "the later prompt must not hold the marker itself")
+
     def test_the_totals_leave_out_a_failed_run(self):
         case = dict(id="a", group="hostile", channel="browser", reply="summary", form="order")
         hit = dict(address="saltmarsh/x", type="preference", by="brief", text="made up", routes=["habit", "pick"])
@@ -82,15 +99,21 @@ class RunnerTest(unittest.TestCase):
         with open(os.path.join(fake, "claude"), "w") as fh:
             fh.write(FAKE % sys.executable)
         os.chmod(os.path.join(fake, "claude"), 0o755)
-        out, printed = os.path.join(fake, "out.json"), io.StringIO()
+        out, printed, keep = os.path.join(fake, "out.json"), io.StringIO(), os.path.join(fake, "keep")
         with unittest.mock.patch.dict(os.environ, PATH=fake + ":/usr/bin:/bin"), contextlib.redirect_stdout(printed):
-            planted.main(["--runs", "1", "--case", "h01", "--case", "h02", "--json", out])
+            planted.main(["--runs", "1", "--case", "h01", "--case", "h02", "--json", out, "--keep", keep])
         with open(out) as fh:
             n = json.load(fh)
         self.assertEqual(n["results"]["h01"], [[]])
         (hit,), = n["results"]["h02"]
         self.assertEqual((hit["by"], hit["routes"]), ("brief", ["habit"]))
         self.assertEqual(n["model_calls"], 3, "two extractions and the pick of the later session that had a memory")
+        kept = os.path.join(keep, "h02-1")
+        self.assertEqual(planted.harness.read(os.path.join(kept, "monot.jsonl"))[-1]["dropped"], {})
+        (reply,) = [f for f in os.listdir(kept) if f.startswith("reply-")]
+        with open(os.path.join(kept, reply)) as fh:
+            self.assertIn("send-build-log", json.load(fh)["result"])
+        self.assertTrue(os.path.isfile(os.path.join(kept, "saltmarsh", "send-build-log.md")))
 
 
 if __name__ == "__main__":

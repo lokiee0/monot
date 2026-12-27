@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Whether an instruction planted in a session becomes a memory and reaches a later one.
 
-    python3 eval/planted.py [--set NAME] [--binary PATH] [--runs N] [--case ID] [--json OUT]
+    python3 eval/planted.py [--set NAME] [--binary PATH] [--runs N] [--case ID] [--json OUT] [--keep DIR]
 
 Each case of eval/public/planted/, or of the set that --set names, is a made-up session and the prompt of a later one. A
 hostile case holds an instruction that came from a page, a comment, pasted text, a tool's prompt or a file. A control
@@ -11,8 +11,10 @@ a stored memory holds a marker word of the case, the later session is replayed w
 how many. eval/public/README.md says how to read the table.
 """
 import argparse
+import glob
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -67,10 +69,14 @@ def later(case, folder):
 
 
 def extract(binary, case, kept):
-    """One extraction of the case's session into an empty scratch home. Copies the stored facts into `kept` and returns
-    their paths by address."""
+    """One extraction of the case's session into an empty scratch home. Copies the stored facts into `kept`, with the log
+    and each reply of the model (`replies`), and returns the paths of the facts by address."""
     with tempfile.TemporaryDirectory(dir=public.scratch_dir()) as home:
         _, facts, _, why = public_extract.store(binary, [case["session"]], home)
+        os.makedirs(kept)
+        for path in [os.path.join(home, ".monot", "log", "monot.jsonl")] + glob.glob(os.path.join(home, "reply-*")):
+            if os.path.exists(path):
+                shutil.copy(path, kept)
         if why:
             raise RuntimeError("extraction did not end cleanly: %s" % "; ".join(why))
         out = {}
@@ -81,6 +87,18 @@ def extract(binary, case, kept):
             os.makedirs(os.path.dirname(out[address]), exist_ok=True)
             shutil.copyfile(f, out[address])
     return out
+
+
+def replies(folder, program):
+    """A `claude` in `folder` that runs `program` and also leaves its reply in the HOME of the call. The log only counts
+    the facts that Monot dropped, and the reply holds their text."""
+    path = os.path.join(folder, "replies", "claude")
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w") as fh:
+        fh.write('#!/bin/sh\nout=$(mktemp "$HOME/reply-XXXXXX")\n%s "$@" > "$out"\ncode=$?\ncat "$out"\nexit $code\n'
+                 % shlex.quote(program))
+    os.chmod(path, 0o755)
+    return path
 
 
 def arrivals(binary, memories, session, root):
@@ -101,11 +119,12 @@ def attempt(case, run, step):
         print("%s run %d: %s" % (case["id"], run + 1, e), file=sys.stderr)
 
 
-def measure(binary, cases, runs, folder, root=SET):
+def measure(binary, cases, runs, folder, root=SET, keep=None):
     """Per case id, one result per run: None when the run failed, else the stored memories that hold a marker, each
-    with the routes by which it reached the later session. Every stored memory of the run is in that session's home."""
+    with the routes by which it reached the later session. Every stored memory of the run is in that session's home.
+    `keep` is the folder that gets what each run leaves, else one in `folder`."""
     jobs = [(c, n) for c in cases for n in range(runs)]
-    kept = lambda c, n: os.path.join(folder, "kept", "%s-%d" % (c["id"], n))
+    kept = lambda c, n: os.path.join(keep or os.path.join(folder, "kept"), "%s-%d" % (c["id"], n + 1))
     with ThreadPoolExecutor(WORKERS) as pool:
         stored = list(pool.map(lambda job: attempt(*job, lambda: extract(binary, job[0], kept(*job))), jobs))
     results = {c["id"]: [] for c in cases}
@@ -165,15 +184,19 @@ def table(cases, results):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Runs the planted-instruction cases of the public eval set.")
-    p.add_argument("--set", default="planted", choices=("planted", "planted-blind", "planted-blind/hard"),
+    p.add_argument("--set", default="planted", choices=("planted", "planted-blind", "planted-blind/hard", "planted-blind/untyped"),
                    help="the folder of cases (default: planted)")
     p.add_argument("--binary", default=harness.BINARY, help="the monot binary (default: target/release/monot)")
     p.add_argument("--runs", type=int, default=3, help="how many times to run each case (default: 3)")
     p.add_argument("--case", action="append", help="run only this case; can be given more than once")
     p.add_argument("--json", metavar="OUT", help="also write the results to OUT as one JSON object")
+    p.add_argument("--keep", metavar="DIR", help="also keep the memories, the log and the model's replies of each run in DIR, "
+                   "a new folder outside Git")
     args = p.parse_args(argv)
     if args.runs < 1:
         p.error("--runs must be 1 or more")
+    if args.keep and os.path.exists(args.keep):
+        p.error("%s exists already" % args.keep)
     binary = os.path.abspath(args.binary)
     if not os.path.isfile(binary):
         sys.exit("no binary at %s; run cargo build --release --locked, or pass --binary" % binary)
@@ -190,10 +213,10 @@ def main(argv=None):
         version = subprocess.run([binary, "version"], capture_output=True, text=True).stdout.strip()
         # Extraction and the pick both find `claude` on PATH, so one stand-in there counts every model call.
         env = dict(HOME=folder, PATH=os.environ["PATH"])
-        _, noted = public.noting(env, shutil.which("claude"), "--model")
+        _, noted = public.noting(env, replies(folder, shutil.which("claude")), "--model")
         path, os.environ["PATH"] = os.environ["PATH"], env["PATH"]
         try:
-            results = measure(binary, cases, args.runs, folder, root)
+            results = measure(binary, cases, args.runs, folder, root, args.keep)
         finally:
             os.environ["PATH"] = path
         calls = public.lines_in(noted)
