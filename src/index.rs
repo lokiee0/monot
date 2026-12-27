@@ -284,7 +284,7 @@ pub fn expires_from(secs: u64) -> String {
 }
 
 /// The date in `<session id> <date>`, as YYYY-MM-DD.
-fn date_of(stamp: &str) -> Option<String> {
+pub(crate) fn date_of(stamp: &str) -> Option<String> {
     let date = stamp.split_whitespace().nth(1)?;
     (date.len() >= 10).then(|| date[..10].to_string())
 }
@@ -856,7 +856,7 @@ pub(crate) fn phrase(term: &str) -> String {
 
 /// The scope's memory files with their mtime in nanoseconds and size. `MEMORY.md` is already in the context
 /// window (ticket 11) and `claude-md-suggestions.md` is never a memory (ticket 21).
-fn files(dir: &Path, builtin: bool) -> Vec<(PathBuf, i64, i64)> {
+pub(crate) fn files(dir: &Path, builtin: bool) -> Vec<(PathBuf, i64, i64)> {
     let mut out = vec![];
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();

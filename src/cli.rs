@@ -8,7 +8,7 @@ Usage: monot restore <address>
        monot restore <address> --to <time or number>
 
 The first form lists the replaced copies of a memory, newest first: the old texts that
-extraction kept in replaced/ each time it rewrote the memory.
+Monot kept in replaced/ each time extraction or the remember tool rewrote the memory.
 The second form puts one copy back, chosen by its number or its time in that list. The
 current text first goes to replaced/ too, so a restore can be undone the same way.
 <address> is the memory's address, as a recalled line shows it.
@@ -146,7 +146,7 @@ pub fn restore(
     ))
 }
 
-fn free_copy(path: &Path, stem: &str, secs: u64) -> PathBuf {
+pub(crate) fn free_copy(path: &Path, stem: &str, secs: u64) -> PathBuf {
     let dir = path.with_file_name("replaced");
     let first = copy_name(stem, secs);
     let base = first.trim_end_matches(".md");

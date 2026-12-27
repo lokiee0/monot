@@ -16,6 +16,14 @@ const MAX_K: usize = 20;
 const WEAK_WORDS: usize = 8;
 const WEAK: &str = "Weak match: no memory below holds half of the words of this search. Check that one answers it, or say that memory does not hold the answer.";
 const DESCRIPTION_CHARS: usize = 150;
+/// Two memories look alike when this share of all their words is in both, for the whole text or the description alone.
+const ALIKE: f64 = 0.25;
+const MAX_ALIKE: usize = 3;
+/// English words that say nothing about what a memory is about.
+const COMMON: &str = "about after all also an and any are as at be because been before being but by can could did do does \
+    done each for from had has have how if in into is it its just may me might more most must my no not of on only or \
+    other our out over per shall she he should so some such than that the their them then there these they this to \
+    under until up us very via was we were what when where which while who will with would you your";
 const TAIL_BYTES: u64 = 64 * 1024;
 const NOTE_CHARS: usize = 300;
 const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot injects nothing and records nothing. \
@@ -54,6 +62,15 @@ struct RememberParams {
     scope: String,
     /// A kebab-case file name, which becomes the memory's address; made from the text when left out.
     name: Option<String>,
+    /// For a second call after "not stored yet", or to correct a memory. An address: `text` and `description` become the whole content of that memory of the same `scope`, and `monot restore` can bring the old one back. `none`: store a separate memory.
+    replaces: Option<String>,
+}
+
+/// A fact of one scope that has not expired.
+struct Stored {
+    address: String,
+    memory: index::Memory,
+    flagged: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -135,6 +152,61 @@ impl Server {
             .map_err(|e| e.to_string())
     }
 
+    /// The facts in a scope's folder that have not expired.
+    // ken: reads every file of the scope per call; ask the index when a scope of thousands makes `remember` slow.
+    fn stored(&self, dir: &Path, scope: &str) -> Vec<Stored> {
+        // An index that does not open costs the flag marks, not the save.
+        let ix = index::Index::open(&self.home).ok();
+        let now = crate::now_ms() as i64;
+        let today = record::iso(crate::now_secs());
+        index::files(dir, false)
+            .into_iter()
+            .filter_map(|(path, mtime, _)| {
+                let memory = index::parse(&fs::read_to_string(&path).ok()?);
+                if !memory.expires.is_empty() && memory.expires.as_str() <= &today[..10] {
+                    return None;
+                }
+                let address = format!("{scope}/{}", path.file_stem()?.to_string_lossy());
+                let flag = ix.as_ref().and_then(|ix| ix.flag_of(&address).ok().flatten());
+                let flagged = flag.is_some_and(|(at, _)| index::flag_holds(at, mtime / 1_000_000, now));
+                Some(Stored { address, memory, flagged })
+            })
+            .collect()
+    }
+
+    /// The memory that `replaces` names, as its address and file: a fact of the call's scope.
+    fn replaceable(&self, given: &str, dir: &Path, scope: &str) -> Result<(String, PathBuf), String> {
+        let (path, kind) = file_of(given, &self.home, &self.user_home)
+            .ok_or_else(|| format!("{given} is not a memory address; give one, or `none`"))?;
+        match kind {
+            Kind::Builtin => {
+                return Err(format!(
+                    "{given} is a Claude Code memory file, not Monot's: edit {} yourself",
+                    path.display()
+                ));
+            }
+            Kind::Handoff => {
+                return Err(format!(
+                    "{given} is a handoff record: the next turn on its branch rewrites it, or edit {} yourself",
+                    path.display()
+                ));
+            }
+            Kind::Fact => {}
+        }
+        if !path.is_file() {
+            return Err(format!("no memory at {given}"));
+        }
+        let address = self.indexed(given, &path).unwrap_or_else(|_| given.into());
+        match address.rsplit_once('/') {
+            Some((of, "claude-md-suggestions")) if of == scope => Err(format!("no memory at {given}")),
+            Some((of, stem)) if of == scope => {
+                let file = dir.join(format!("{stem}.md"));
+                Ok((address, file))
+            }
+            _ => Err(format!("{address} is not a memory of this call's scope, {scope}")),
+        }
+    }
+
     /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
     fn reaches_builtin(&self, path: &Path) -> bool {
         if !crate::codex() {
@@ -213,7 +285,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Store one fact for later sessions, as a Markdown memory file. Use it when the user says \"remember this\". A description or text that holds a secret is refused.",
+        description = "Store one fact for later sessions, as a Markdown memory file. Use it when the user says \"remember this\". When stored memories look alike, it answers \"not stored yet\" and lists them: then call it again with `replaces`. To save a document that the user gives, make one call for each lasting fact and name the document in its `text`; do not pass the whole document. A description or text that holds a secret is refused.",
         annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     fn remember(&self, Parameters(p): Parameters<RememberParams>) -> Result<String, String> {
@@ -247,6 +319,44 @@ impl Server {
                 "not stored: the description or text holds a secret (secret scan rule {rule}); rotate it"
             ));
         }
+        let replaces = given(&p.replaces);
+        let target = match replaces.as_deref() {
+            None | Some("none") => None,
+            Some(address) => Some(self.replaceable(address, &dir, &scope)?),
+        };
+        let stored = self.stored(&dir, &scope);
+        let plain = |s: &str| index::squash(&s.to_lowercase());
+        // `parse` drops the quotes around a stored description, so the new one drops them too.
+        let unquoted = plain(description.trim_matches(['"', '\'']));
+        let repeat = stored.iter().find(|s| {
+            !s.flagged && plain(&s.memory.description) == unquoted && plain(&s.memory.body) == plain(text)
+        });
+        if let Some(Stored { address, .. }) = repeat {
+            self.log("remember", json!({"outcome": "repeat", "of": address}));
+            return Ok(format!("Already stored as {address}"));
+        }
+        let now = crate::now_ms();
+        let stamp = format!("{} {}", self.session, record::iso_ms(now));
+        if let Some((address, path)) = target {
+            let new = extract::Decision { description, body: text.to_string(), ..Default::default() };
+            let secs = (now / 1000) as u64;
+            extract::replace(&path, &scope, &p.kind, &new, None, &stamp, secs, secs).map_err(|e| e.to_string())?;
+            self.log("remember", json!({"outcome": "replaced", "address": address}));
+            return Ok(format!("Replaced {address} ({}); `monot restore` can bring the old text back", path.display()));
+        }
+        if replaces.is_none() {
+            let mut alike: Vec<(f64, &Stored)> = stored
+                .iter()
+                .map(|s| (likeness((&description, text), (&s.memory.description, &s.memory.body)), s))
+                .filter(|(share, _)| *share >= ALIKE)
+                .collect();
+            if !alike.is_empty() {
+                alike.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.address.cmp(&b.1.address)));
+                alike.truncate(MAX_ALIKE);
+                self.log("remember", json!({"outcome": "look-alikes", "look_alikes": alike.len()}));
+                return Err(not_stored_yet(&alike));
+            }
+        }
         let stem = index::free_stem(
             &dir,
             &index::name_of(
@@ -256,7 +366,6 @@ impl Server {
                     .unwrap_or(text),
             ),
         );
-        let now = crate::now_ms();
         let file = index::render(&index::Memory {
             by: index::Rank::Unknown,
             when: vec![],
@@ -269,7 +378,7 @@ impl Server {
             },
             kind: p.kind,
             scope: scope.clone(),
-            source: format!("{} {}", self.session, record::iso_ms(now)),
+            source: stamp,
             turn: String::new(),
             updated: String::new(),
             body: text.to_string(),
@@ -277,7 +386,7 @@ impl Server {
         let path = dir.join(format!("{stem}.md"));
         crate::write_atomic(&path, &file).map_err(|e| e.to_string())?;
         let address = format!("{scope}/{stem}");
-        self.log("remember", json!({"address": address}));
+        self.log("remember", json!({"outcome": "stored", "address": address}));
         Ok(format!("Stored as {address} ({})", path.display()))
     }
 
@@ -638,6 +747,39 @@ pub fn serve() -> crate::Result<()> {
         })
 }
 
+/// The words of a text that the look-alike check compares.
+fn words(text: &str) -> BTreeSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '#'))
+        .filter(|w| w.chars().count() >= 2 && !COMMON.split_whitespace().any(|c| c == *w))
+        .map(str::to_string)
+        .collect()
+}
+
+/// How much two memories look alike, each given as its description and body: the words in both divided by the words of
+/// either, for the whole text or for the description alone, whichever is higher.
+fn likeness(a: (&str, &str), b: (&str, &str)) -> f64 {
+    let share = |a: BTreeSet<String>, b: BTreeSet<String>| {
+        let both = a.intersection(&b).count();
+        both as f64 / (a.len() + b.len() - both).max(1) as f64
+    };
+    let whole = |(description, body): (&str, &str)| words(&format!("{description} {body}"));
+    share(whole(a), whole(b)).max(share(words(a.0), words(b.0)))
+}
+
+/// The answer of `remember` when it wrote nothing because of the look-alikes, best first.
+fn not_stored_yet(alike: &[(f64, &Stored)]) -> String {
+    let mut out = String::from("not stored yet: these stored memories look alike.\n");
+    for (_, Stored { address, memory, flagged }) in alike {
+        let date = index::date_of(&memory.updated).or_else(|| index::date_of(&memory.source));
+        let date = date.unwrap_or_else(|| "no date".into());
+        let flagged = if *flagged { ", flagged as wrong" } else { "" };
+        out += &format!("- {address} ({date}{flagged}): {}\n", memory.description);
+    }
+    out + "Read one with `recall` of its address. Then call `remember` again with `replaces`: the address of the memory \
+        that your fact corrects or adds to, with `text` as the whole new content, or `none` to store a separate memory."
+}
+
 /// When a file last changed, in milliseconds.
 fn changed_ms(path: &Path) -> std::io::Result<i64> {
     let changed = fs::metadata(path)?.modified()?;
@@ -857,6 +999,25 @@ mod tests {
         transcript(&server, &format!("{}{filler}", line(&app)));
         assert!(identity(&server).is_none());
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn words_keep_letters_digits_underscores_and_hashes_without_common_words() {
+        let got: Vec<String> = words("The run_export of #42 is in src/slugs.py, a 5 and Über-limit!").into_iter().collect();
+        assert_eq!(got, ["#42", "limit", "py", "run_export", "slugs", "src", "über"]);
+    }
+
+    #[test]
+    fn likeness_is_the_share_of_words_in_both_over_the_whole_text_or_the_description() {
+        let same = |a: &str, b: &str| likeness(("", a), ("", b));
+        assert_eq!(same("alpha bravo", "Bravo, ALPHA."), 1.0);
+        assert_eq!(same("alpha bravo delta", "alpha bravo golf"), 0.5);
+        assert_eq!(same("alpha bravo delta golf", "alpha hotel india kilo"), 1.0 / 7.0);
+        assert_eq!(same("alpha bravo", "alpha hotel india"), ALIKE, "the limit itself is alike");
+        assert_eq!(same("", ""), 0.0);
+        assert_eq!(same("the of and", "the of and"), 0.0, "common words alone make nothing alike");
+        // Equal descriptions count, however far apart the bodies are.
+        assert_eq!(likeness(("zoo rota", "alpha bravo delta golf hotel"), ("zoo rota", "india kilo lima mike oscar")), 1.0);
     }
 
     #[test]

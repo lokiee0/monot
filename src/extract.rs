@@ -570,7 +570,7 @@ impl From<rusqlite::Error> for Fail {
 }
 
 #[derive(Clone)]
-struct Fact {
+pub(crate) struct Fact {
     kind: String,
     name: String,
     description: String,
@@ -596,13 +596,13 @@ struct Fact {
     stated: Option<i64>,
 }
 
-#[derive(Clone)]
-struct Decision {
-    fact: usize,
-    action: String,
-    address: String,
-    description: String,
-    body: String,
+#[derive(Clone, Default)]
+pub(crate) struct Decision {
+    pub(crate) fact: usize,
+    pub(crate) action: String,
+    pub(crate) address: String,
+    pub(crate) description: String,
+    pub(crate) body: String,
 }
 
 /// One run over one session: the extraction call, then the dedupe call, and only when both succeed, the writes.
@@ -1202,8 +1202,9 @@ fn store(run: Run) -> Result<Value, Fail> {
     Ok(detail)
 }
 
-/// The session's remembered facts: its own memories whose `source` names the session at a time after `since`, the end of
-/// what its previous run read. The memories that runs write carry the end of what they read, so they are left out.
+/// The session's remembered facts: its own memories whose `source` or `updated` names the session at a time after `since`,
+/// the end of what its previous run read. `remember` writes `updated` when it replaces a memory. The memories that runs
+/// write carry the end of what they read, so they are left out.
 fn remembered(
     ix: &index::Index,
     scopes: &[index::Scope],
@@ -1214,8 +1215,10 @@ fn remembered(
 ) -> rusqlite::Result<Vec<Fact>> {
     let mut out = vec![];
     for c in ix.all(scopes)? {
-        let mut stamp = c.source.split_whitespace();
-        let at = stamp.next().filter(|s| *s == sid).and(stamp.next()).and_then(turn::ms_of).filter(|ms| *ms > since);
+        let at = [&c.updated, &c.source].into_iter().find_map(|line| {
+            let mut stamp = line.split_whitespace();
+            stamp.next().filter(|s| *s == sid).and(stamp.next()).and_then(turn::ms_of).filter(|ms| *ms > since)
+        });
         let live = c.expires.is_empty() || c.expires.as_str() > today;
         if let Some(at) = at && live && c.address.starts_with(own) {
             out.push(Fact {
@@ -1599,7 +1602,7 @@ fn write_new(
 /// Ticket 26: the old text goes to `replaced/<stem>.<UTC second>.md`, then the file is rewritten in place, so the
 /// address stays; `source` stays too, and `updated` records the replace. Returns the copy's file name.
 #[allow(clippy::too_many_arguments)]
-fn replace(
+pub(crate) fn replace(
     path: &Path,
     identity: &str,
     kind: &str,
@@ -1618,8 +1621,10 @@ fn replace(
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let copy = crate::mcp::copy_name(&stem, secs);
-    crate::write_atomic(&path.with_file_name("replaced").join(&copy), &text)?;
+    // Two rewrites can fall in one second, and the first old text stays.
+    let backup = crate::cli::free_copy(path, &stem, secs);
+    let copy = backup.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    crate::write_atomic(&backup, &text)?;
     crate::write_atomic(
         path,
         &index::render(&Memory {
