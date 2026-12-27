@@ -396,6 +396,12 @@ fn codex_names_the_session_in_each_call() {
         found.starts_with("older (Codex) turn 0 ") && !found.contains("running"),
         "{found}"
     );
+
+    m.tool_of(Some("running"), "remember", remember("third"));
+    let status = fs::read_to_string(w.monot().join("status/running")).unwrap();
+    assert!(status.contains(" · lookups 2 · saved 1 · "), "{status}");
+    let status = fs::read_to_string(w.monot().join("status/older")).unwrap();
+    assert!(status.contains(" · lookups 1 · ") && !status.contains("saved"), "each call counts in its own session: {status}");
 }
 
 #[test]

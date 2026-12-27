@@ -1549,25 +1549,42 @@ fn save_session(sid: &str, s: &Value) -> Result<()> {
     )?)
 }
 
-/// Ticket 18: one line for the user's own statusline script. `took` is the time of the last prompt, or `skipped`.
+/// Ticket 18: one line for the user's own statusline script. `took` is the time of the last prompt, or `skipped`. A
+/// count of 0 is left out, except the first one. `picked` is not `picks`, the calls that `pick_cap` limits.
 fn status(sid: &str, s: &Value, took: &str) -> Result<()> {
     let n = |key: &str| s[key].as_u64().unwrap_or(0);
-    let picks = match n("picked") {
-        0 => String::new(),
-        picked => format!(" · picks {picked}"),
-    };
+    let mut line = format!("recall {}", n("injections"));
+    for (name, key) in [("picks", "picked"), ("lookups", "lookups"), ("saved", "saved")] {
+        if n(key) > 0 {
+            line += &format!(" · {name} {}", n(key));
+        }
+    }
     Ok(write_atomic(
         &home().join("status").join(sid),
-        &format!("recall {}{picks} · {took}\n", n("injections")),
+        &format!("{line} · {took}\n"),
     )?)
 }
 
-/// The status line again after a pick, with the time that it already shows. A pick is worth more than its count, so
-/// an error here is dropped.
-fn status_picked(sid: &str, s: &Value) {
+/// Adds `n` to a count of a locked session and saves it, then writes the status line again with the time that it
+/// already shows. An error in the line is dropped: what is counted is worth more than its count.
+fn add_count(sid: &str, s: &mut Value, key: &str, n: u64) -> Result<()> {
+    s[key] = json!(s[key].as_u64().unwrap_or(0) + n);
+    save_session(sid, s)?;
     let line = fs::read_to_string(home().join("status").join(sid)).unwrap_or_default();
     if let Some((_, took)) = line.trim_end().rsplit_once(" · ") {
         let _ = status(sid, s, took);
+    }
+    Ok(())
+}
+
+/// `add_count` for a caller that holds no lock. A session without a status line had no prompt, so it gets no state.
+fn count(sid: &str, key: &str, n: u64) {
+    if n > 0
+        && plain(sid)
+        && home().join("status").join(sid).exists()
+        && let Ok((_lock, mut s)) = load_session(sid)
+    {
+        let _ = add_count(sid, &mut s, key, n);
     }
 }
 

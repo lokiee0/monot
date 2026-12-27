@@ -559,6 +559,11 @@ impl Server {
             e.extend(d.clone());
         }
         crate::log(event);
+        match tool {
+            "recall" | "history" => crate::count(&self.session, "lookups", 1),
+            "remember" if detail["address"].is_string() => crate::count(&self.session, "saved", 1),
+            _ => {}
+        }
     }
 }
 

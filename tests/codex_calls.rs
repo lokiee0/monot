@@ -644,8 +644,12 @@ fn a_waiting_codex_pick_is_checked_again_at_its_delivery() {
     checked(0);
     wait();
     checked(61);
+    fs::create_dir_all(w.monot("status")).unwrap();
+    fs::write(w.monot("status/P"), "recall 0 · 5 ms\n").unwrap();
     let text = deliver();
     assert!(text.contains("waits for #165. [GitHub, last known status, checked ") && text.contains(": #165 closed]"), "{text}");
+    let status = fs::read_to_string(w.monot("status/P")).unwrap();
+    assert!(status.starts_with("recall ") && status.contains(" · picks 1 · "), "only the pick that arrived counts: {status}");
 }
 
 #[test]

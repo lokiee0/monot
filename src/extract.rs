@@ -728,7 +728,10 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         .collect();
     let ended = last_time(&data).map_or(now, |ms| ms as u128);
     detail["proposed"] = json!(proposed.len());
-    store(Run { sid, e, s, scanner, ix, scopes, ended, facts, given, flagged, screen, usage, detail, waiting: None })
+    let detail = store(Run { sid, e, s, scanner, ix, scopes, ended, facts, given, flagged, screen, usage, detail, waiting: None })?;
+    let n = |key: &str| detail[key].as_u64().unwrap_or(0);
+    crate::count(sid, "saved", n("new") + n("replaced"));
+    Ok(detail)
 }
 
 /// The facts of a run and all that the dedupe call and the writes need.

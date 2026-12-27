@@ -1779,6 +1779,9 @@ fn mcp_tools_remember_recall_and_forget() {
     let mut names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
     assert_eq!(names, ["flag", "forget", "history", "recall", "remember", "stats"]);
+    m.tool("recall", json!({"query": "zzzz"}));
+    assert!(!w.home.join(".monot/status/M").exists() && !w.home.join(".monot/sessions/M.json").exists(), "no prompt yet, so nothing to count in");
+    w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
 
     let (text, err) = m.tool("remember", json!({"text": "The asana slug is hard-coded in src/slugs.py (ABC-1234): the vendor API rejects anything else.", "description": "The asana slug is hard-coded in src/slugs.py (ABC-1234)", "type": "decision", "scope": "repo", "name": "Asana slug"}));
     assert!(!err && text.starts_with("Stored as github.com/someone/app/asana-slug ("), "{text}");
@@ -1822,6 +1825,8 @@ fn mcp_tools_remember_recall_and_forget() {
     assert!(text.contains("\nsource: M 20"), "the whole memory names its source session and time for `history`: {text}");
     let (text, _) = m.tool("recall", json!({"query": "zzzz qqqq"}));
     assert_eq!(text, "No memory matches.");
+    let status = fs::read_to_string(w.home.join(".monot/status/M")).unwrap();
+    assert_eq!(status, "recall 0 · lookups 4 · saved 4 · skipped\n", "a refused memory is not saved");
 
     let reminder = "Reminder mails for unpaid invoices go out after 14 and 28 days.";
     w.memory(&repo, "reminder-wording", "state", "source: S 2026-04-24T09:00:00.000Z\n", reminder, reminder);
@@ -2407,8 +2412,11 @@ fn extraction_writes_dedupes_and_moves_the_cursor() {
     w.run(&["extract", "--job"], "");
     assert!(p.requests().is_empty(), "a live session is left alone until it ends or goes quiet");
 
+    w.hook(&["recall"], "S1", json!({"prompt": "<task-notification>done</task-notification>"}));
     w.hook(&["extract"], "S1", json!({"hook_event_name": "SessionEnd"}));
     let text = wait_for(&log, "\"event\":\"extract\",\"from\":0");
+    let status = fs::read_to_string(home.join("status/S1")).unwrap();
+    assert_eq!(status, "recall 0 · saved 2 · skipped\n", "one new fact and one replaced, not the dropped ones");
     let reqs = p.requests();
     assert_eq!(reqs.len(), 2);
     let body = &reqs[0].1;
