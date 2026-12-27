@@ -1961,10 +1961,13 @@ fn history_leaves_out_the_newest_transcript_of_its_folder_when_the_session_id_is
     let mut m = Mcp::start(&w);
     let left = "M 2026-01-10T08:00:00Z feat/x: Plan the heron import.";
     assert_eq!(m.tool("history", json!({})).0, left, "the server's ID M went stale with /clear; the newer N is running");
+    let status = |sid: &str| fs::read_to_string(w.home.join(".monot/status").join(sid)).unwrap();
+    assert_eq!((status("M").as_str(), status("N").as_str()), ("recall 0 · lookups 1 · skipped\n", "recall 0 · skipped\n"), "M has not ended, so N can be another live session");
+    fs::create_dir_all(w.home.join(".monot/extract")).unwrap();
+    fs::write(w.home.join(".monot/extract/M.json"), json!({"ended": true}).to_string()).unwrap();
     assert_eq!(m.tool("history", json!({"query": "heron"})).0, "M turn 0 2026-01-10T08:00:00Z feat/x: [user] Plan the heron import. [assistant] Planned.");
     assert!(m.tool("history", json!({"query": "heron", "session": "N"})).0.starts_with("N turn 0 "), "named, the running session is searched");
-    let status = |sid: &str| fs::read_to_string(w.home.join(".monot/status").join(sid)).unwrap();
-    assert_eq!((status("M").as_str(), status("N").as_str()), ("recall 0 · skipped\n", "recall 0 · lookups 3 · skipped\n"), "the calls count in the running session");
+    assert_eq!((status("M").as_str(), status("N").as_str()), ("recall 0 · lookups 1 · skipped\n", "recall 0 · lookups 2 · skipped\n"), "after /clear the calls count in the running session");
     m.close();
 }
 

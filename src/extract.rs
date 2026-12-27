@@ -325,6 +325,12 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
     change_entry(&entry_path(sid), |e| e.ended = ended)
 }
 
+/// Whether the session's end is known. A live server whose session has ended outlived a `/clear`.
+pub fn ended(sid: &str) -> bool {
+    let text = fs::read_to_string(entry_path(sid)).unwrap_or_default();
+    serde_json::from_str::<Entry>(&text).is_ok_and(|e| e.ended)
+}
+
 /// `monot extract --job`: one worker per coding agent takes its due sessions, oldest quiet clock first, and polls while
 /// one can still become due (issue #37). `MONOT_POLL=0` makes one pass. After an update the new binary's worker goes on.
 pub fn work() -> crate::Result<()> {

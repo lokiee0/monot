@@ -1,4 +1,4 @@
-use crate::{codex, git, github, history, index, record, scan, stats, turn};
+use crate::{codex, extract, git, github, history, index, record, scan, stats, turn};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -497,13 +497,15 @@ impl Server {
             .map_or_else(|| self.session.clone(), |s| s.id.clone())
     }
 
-    /// The session whose status line counts a call. Only Claude Code's transcripts are listed, which opens no file.
+    /// The session whose status line counts a call: the server's own until `/clear` ends it, because another session of
+    /// the same folder can have the newest transcript. Only Claude Code's transcripts are listed, which opens no file.
     fn counting(&self) -> String {
-        let mut all = vec![];
-        if !crate::codex() {
-            history::claude_transcripts(&self.user_home, &mut all);
-            all.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+        if crate::codex() || !extract::ended(&self.session) {
+            return self.session.clone();
         }
+        let mut all = vec![];
+        history::claude_transcripts(&self.user_home, &mut all);
+        all.sort_by(|a, b| b.mtime.cmp(&a.mtime));
         self.running(&all)
     }
 
