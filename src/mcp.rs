@@ -55,7 +55,7 @@ struct RememberParams {
     text: String,
     /// At most 150 characters: the fact itself, with its main identifier.
     description: String,
-    /// decision (what was decided and why), preference (how the user wants work done), pointer (where something lives: a repo-relative path plus a symbol name), state (the status or next step of a ticket, PR, branch or release; it expires after 14 days) or gotcha (surprising behavior and what triggers it).
+    /// decision (what was decided and why), preference (how the user wants work done), pointer (where something lives: a repo-relative path plus a symbol name), state (the status or next step of a ticket, PR, branch or release; it expires after 14 days, or after a later day that the text names as until YYYY-MM-DD) or gotcha (surprising behavior and what triggers it).
     #[serde(rename = "type")]
     kind: String,
     /// `repo` for this repository, `global` for every repository.
