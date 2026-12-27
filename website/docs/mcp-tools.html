@@ -82,6 +82,15 @@ type: "decision", from: "2026-11-09", to: "2026-11-15"
 remember that the Windows runner kills tests after 60 s
 <span class="c"># the assistant calls remember and sees</span>
 Stored as github.com/acme/exporter/windows-runner-timeout (/Users/you/.monot/repos/github.com/acme/exporter/windows-runner-timeout.md)</code></pre></div>
+<p>Before it writes, Monot compares the fact with the stored memories of the same scope, this repo or global. It calls no model for this.</p>
+<ul><li>A memory with the same type, description and text: nothing is written, and the assistant sees <code>Already stored as &lt;address&gt;</code>. A change of case or indentation is a change. A <code>state</code> never counts as the same, so saving it again can renew it. With an address in <code>replaces</code>, only that memory is compared this way.</li><li>Memories that look alike: nothing is written yet. The assistant sees up to 3 of them and calls <code>remember</code> again with <code>replaces</code>.</li><li><code>replaces</code> with an address: that memory gets the new text and keeps its address. <code>monot restore</code> brings the old text back.</li><li><code>replaces</code> with <code>none</code>: the fact is stored as a separate memory.</li></ul>
+<div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># the assistant sees</span>
+not stored yet: these stored memories look alike.
+- github.com/acme/exporter/windows-runner-timeout (2026-11-12): The Windows runner kills tests after 60 s
+<span class="c"># the assistant calls remember again</span>
+replaces: github.com/acme/exporter/windows-runner-timeout</code></pre></div>
+<p>When you give the assistant a document to save, it makes one call for each lasting fact and names the document in the text.</p>
+<details class="more"><summary>Details</summary><p>Two memories look alike when at least a quarter of their words are shared, counted over the description with the text, or over the description alone. Common English words do not count. An expired memory is left out. A flagged memory is listed and marked, and it is not counted as the same memory.</p></details>
 <h2 id="forget">forget</h2>
 <p>Deletes one memory that Monot wrote, with its saved older versions, so you cannot undo it. Claude Code's own memory files and handoff records are not deleted. Codex asks you before it runs <code>forget</code>, and <code>codex exec</code>, which runs Codex without a chat, refuses it.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># you</span>

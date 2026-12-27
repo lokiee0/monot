@@ -221,8 +221,15 @@ impl Drop for Mcp {
     }
 }
 
+/// A save of its own, though other memories of the test look alike. One equal in text and description is still a repeat.
 fn remember(name: &str) -> Value {
-    json!({"text": "The heron limit is 40.", "description": "The heron limit is 40", "type": "decision", "scope": "repo", "name": name})
+    json!({"text": "The heron limit is 40.", "description": "The heron limit is 40", "type": "decision", "scope": "repo", "name": name, "replaces": "none"})
+}
+
+fn remember_of(name: &str, text: &str) -> Value {
+    let mut args = remember(name);
+    args["text"] = json!(text);
+    args
 }
 
 fn source(w: &World, name: &str) -> String {
@@ -351,7 +358,7 @@ fn codex_names_the_session_in_each_call() {
         serde_json::from_str::<Value>(flags.trim()).unwrap()["session"],
         "two"
     );
-    m.tool("remember", remember("second"));
+    m.tool("remember", remember_of("second", "The heron limit is 40 per batch."));
     assert_eq!(
         source(&w, "second"),
         "mcp",
@@ -397,7 +404,7 @@ fn codex_names_the_session_in_each_call() {
         "{found}"
     );
 
-    m.tool_of(Some("running"), "remember", remember("third"));
+    m.tool_of(Some("running"), "remember", remember_of("third", "The heron limit is 40 per day."));
     let status = fs::read_to_string(w.monot().join("status/running")).unwrap();
     assert!(status.contains(" · lookups 2 · saved 1 · "), "{status}");
     let status = fs::read_to_string(w.monot().join("status/older")).unwrap();
@@ -1092,7 +1099,7 @@ fn a_flag_hides_a_memory_from_codex_recall_and_warns_at_its_address() {
     let w = World::new("flag-recall");
     let mut m = Mcp::codex(&w);
     m.tool("remember", remember("heron-old"));
-    m.tool("remember", remember("heron-new"));
+    m.tool("remember", remember_of("heron-new", "The heron limit is 40 again."));
     let address = format!("{APP}/heron-old");
     let before = m.tool("recall", json!({"query": address}));
     let flagged = m.tool("flag", json!({"address": address, "note": "The limit is 50 now."}));

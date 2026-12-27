@@ -366,6 +366,18 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
                     format!("remember refused: {}", text("dropped")),
                     Tone::Plain,
                 ),
+                "remember" if v["outcome"] == "look-alikes" => line(
+                    "tool",
+                    format!("remember not stored yet · {}", counted(n("look_alikes") as usize, "look-alike", "look-alikes")),
+                    Tone::Plain,
+                ),
+                "remember" if v["outcome"] == "repeat" => about(
+                    "tool",
+                    "remember already stored ",
+                    text("of"),
+                    String::new(),
+                    Tone::Plain,
+                ),
                 "recall" | "remember" | "forget" | "flag" if v["address"].is_string() => about(
                     "tool",
                     &format!("{tool} "),

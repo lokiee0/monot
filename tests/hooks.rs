@@ -1713,18 +1713,27 @@ impl Mcp {
         stdin.flush().unwrap();
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Value {
+    /// Sends a request and does not wait for the reply.
+    fn ask(&mut self, method: &str, params: Value) {
         self.next += 1;
-        let id = self.next;
-        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        self.send(json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params}));
+    }
+
+    /// The reply to the latest request.
+    fn reply(&mut self) -> Value {
         loop {
             let mut line = String::new();
-            assert!(self.out.read_line(&mut line).unwrap() > 0, "server closed before replying to {method}");
+            assert!(self.out.read_line(&mut line).unwrap() > 0, "server closed before replying to request {}", self.next);
             let v: Value = serde_json::from_str(&line).unwrap();
-            if v["id"] == id {
+            if v["id"] == self.next {
                 return v;
             }
         }
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        self.ask(method, params);
+        self.reply()
     }
 
     /// The tool's text and whether it reported an error.
@@ -1876,6 +1885,462 @@ fn mcp_tools_remember_recall_and_forget() {
         assert!(log.contains(event), "{event}\n{log}");
     }
     assert!(!log.contains(&token));
+}
+
+/// A `remember` call of a gotcha whose description is its text.
+fn memo(scope: &str, name: &str, text: &str) -> Value {
+    json!({"text": text, "description": text, "type": "gotcha", "scope": scope, "name": name})
+}
+
+fn with(mut args: Value, key: &str, value: &str) -> Value {
+    args[key] = json!(value);
+    args
+}
+
+/// The files of a folder and their text, `replaced/` and `handoffs/` included.
+fn files_in(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = vec![];
+    for path in fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        match path.is_dir() {
+            true => out.extend(files_in(&path)),
+            false => out.push((path.clone(), fs::read_to_string(&path).unwrap())),
+        }
+    }
+    out.sort();
+    out
+}
+
+const FIFTEEN: &str = "The export cache keeps a built file for fifteen minutes.";
+const SIXTY: &str = "The export cache keeps a built file for sixty minutes.";
+
+#[test]
+fn remember_writes_nothing_for_an_exact_repeat() {
+    let w = World::new("remember-repeat");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let address = format!("{APP}/export-cache");
+    let mut m = Mcp::start(&w);
+    w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
+    assert!(!m.tool("remember", memo("repo", "export-cache", FIFTEEN)).1);
+    let before = files_in(&repo);
+    let padded = format!("\n  {FIFTEEN} \n\n");
+    for args in [
+        memo("repo", "export-cache", FIFTEEN),
+        memo("repo", "other-name", &padded),
+        with(memo("repo", "x", FIFTEEN), "replaces", "none"),
+        with(memo("repo", "x", FIFTEEN), "replaces", &address),
+    ] {
+        assert_eq!(m.tool("remember", args), (format!("Already stored as {address}"), false));
+    }
+    assert_eq!(files_in(&repo), before);
+    let line = log_of(&w, "mcp").pop().unwrap();
+    assert_eq!((&line["outcome"], &line["of"], line.get("address")), (&json!("repeat"), &json!(address), None));
+    assert!(fs::read_to_string(w.home.join(".monot/status/M")).unwrap().contains(" · saved 1 · "), "a repeat is no save");
+
+    // The file's parser drops the quotes around a description.
+    let quoted = "'retry' is the name of the flag";
+    assert!(!m.tool("remember", memo("repo", "flag-name", quoted)).1);
+    assert_eq!(m.tool("remember", memo("repo", "flag-name", quoted)).0, format!("Already stored as {APP}/flag-name"));
+}
+
+#[test]
+fn remember_takes_a_change_of_case_indentation_or_type_as_a_correction() {
+    let w = World::new("remember-correction");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let mut m = Mcp::start(&w);
+    for (name, old, new) in [
+        ("config", "Use Foo in the config.", "Use foo in the config."),
+        ("deploy", "jobs:\n  build:\n    retries: 3", "jobs:\n  build:\n  retries: 3"),
+    ] {
+        let args = |text: &str| json!({"text": text, "description": text.lines().next().unwrap(), "type": "gotcha", "scope": "repo", "name": name});
+        assert!(!m.tool("remember", args(old)).1);
+        let (got, err) = m.tool("remember", args(new));
+        assert!(err && got.contains(&format!("- {APP}/{name} (")), "{name}: {got}");
+        let (got, err) = m.tool("remember", with(args(new), "replaces", &format!("{APP}/{name}")));
+        assert!(!err && got.starts_with("Replaced "), "{name}: {got}");
+        assert!(fs::read_to_string(repo.join(format!("{name}.md"))).unwrap().ends_with(&format!("\n\n{new}\n")));
+    }
+    // The same text of another type is a correction of the type.
+    let decision = with(memo("repo", "x", "Use foo in the config."), "type", "decision");
+    let (got, err) = m.tool("remember", decision.clone());
+    assert!(err && got.starts_with("not stored yet"), "{got}");
+    assert!(!m.tool("remember", with(decision, "replaces", &format!("{APP}/config"))).1);
+    assert!(fs::read_to_string(repo.join("config.md")).unwrap().contains("\n  type: decision\n"));
+}
+
+#[test]
+fn remember_never_takes_a_state_as_a_repeat_so_replaces_renews_it() {
+    let w = World::new("remember-state");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let waits = "PR 5 waits on review.";
+    w.memory(&repo, "pr", "state", "expires: 2999-01-01\n", waits, waits);
+    let before = files_in(&repo);
+    let state = with(memo("repo", "x", waits), "type", "state");
+    let mut m = Mcp::start(&w);
+    let (got, err) = m.tool("remember", state.clone());
+    assert!(err && got.contains(&format!("- {APP}/pr (")), "{got}");
+    assert_eq!(files_in(&repo), before);
+    let (got, err) = m.tool("remember", with(state, "replaces", &format!("{APP}/pr")));
+    assert!(!err && got.starts_with(&format!("Replaced {APP}/pr (")), "{got}");
+    let pr = fs::read_to_string(repo.join("pr.md")).unwrap();
+    assert!(pr.contains("\nexpires: 2") && !pr.contains("2999-01-01"), "{pr}");
+}
+
+#[test]
+fn remember_replaces_the_named_memory_though_another_holds_the_new_text() {
+    let w = World::new("remember-target");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let mut m = Mcp::start(&w);
+    assert!(!m.tool("remember", memo("repo", "x", "The heron limit is forty.")).1);
+    assert!(!m.tool("remember", with(memo("repo", "y", "The heron limit is fifty."), "replaces", "none")).1);
+    let (got, err) = m.tool("remember", with(memo("repo", "z", "The heron limit is fifty."), "replaces", &format!("{APP}/x")));
+    assert!(!err && got.starts_with(&format!("Replaced {APP}/x (")), "{got}");
+    assert!(fs::read_to_string(repo.join("x.md")).unwrap().ends_with("\n\nThe heron limit is fifty.\n"));
+}
+
+/// Two servers call `remember` at the same moment, round after round, and every text that a call reported as written
+/// must be in a memory or in a replaced copy. `before` sets each round up in the repo's memory folder.
+fn two_servers_save(test: &str, rounds: usize, before: impl Fn(&Path, &mut Mcp), args: impl Fn(&str) -> Value) {
+    let w = World::new(test);
+    let repo = w.home.join(".monot/repos").join(APP);
+    fs::create_dir_all(&repo).unwrap();
+    let mut servers = [Mcp::start(&w), Mcp::start(&w)];
+    let mut lost = vec![];
+    for round in 0..rounds {
+        before(&repo, &mut servers[0]);
+        let texts = [0, 1].map(|server| format!("Server {server} saves in round {round}."));
+        for (server, text) in servers.iter_mut().zip(&texts) {
+            server.ask("tools/call", json!({"name": "remember", "arguments": args(text)}));
+        }
+        for server in &mut servers {
+            let result = server.reply()["result"].clone();
+            assert_eq!(result["isError"], false, "{result}");
+        }
+        // Checked in each round, as the next round's setup can write over the target.
+        let kept = files_in(&repo);
+        lost.extend(texts.into_iter().filter(|text| !kept.iter().any(|(_, file)| file.contains(text.as_str()))));
+    }
+    assert!(lost.is_empty(), "{} of {} texts lost: {lost:?}", lost.len(), 2 * rounds);
+}
+
+#[test]
+fn two_servers_that_save_a_new_name_at_once_get_a_file_each() {
+    // Without the lock a round loses a text often, not always, so there are many.
+    two_servers_save("remember-race-new", 60, |_, _| {}, |text| with(memo("repo", "same-name", text), "replaces", "none"));
+}
+
+#[test]
+fn two_servers_that_replace_one_memory_at_once_keep_both_texts() {
+    // A big old text keeps each server between its read and its write for long enough that the other one reads too.
+    // The `recall` indexes it first, or the first server does that while the second one waits for the index.
+    let old = "walrus ".repeat(1_200_000);
+    let before = |repo: &Path, server: &mut Mcp| {
+        put(&repo.join("target.md"), &old);
+        server.tool("recall", json!({"query": "walrus"}));
+    };
+    two_servers_save("remember-race-replace", 10, before, |text| with(memo("repo", "x", text), "replaces", &format!("{APP}/target")));
+}
+
+#[test]
+fn a_held_memory_lock_stops_each_tool_and_restore_with_a_clear_error() {
+    let w = World::new("remember-held");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let address = format!("{APP}/export-cache");
+    w.memory(&repo, "export-cache", "gotcha", OLD, FIFTEEN, FIFTEEN);
+    put(&repo.join("replaced/export-cache.2026-01-01T000000Z.md"), "An older text.");
+    let before = files_in(&repo);
+    let mut m = Mcp::start(&w);
+    let held = fs::File::create(w.home.join(".monot/memory.lock")).unwrap();
+    held.lock().unwrap();
+    for (tool, args, what) in [
+        ("remember", memo("repo", "x", "Standup is on Mondays."), "not stored: cannot lock "),
+        ("remember", with(memo("repo", "x", SIXTY), "replaces", &address), "not stored: cannot lock "),
+        ("forget", json!({"id": address}), "not deleted: cannot lock "),
+    ] {
+        let (got, err) = m.tool(tool, args);
+        assert!(err && got.starts_with(what), "{tool}: {got}");
+    }
+    let restore = Command::new(env!("CARGO_BIN_EXE_monot"))
+        .args(["restore", &address, "--to", "1"])
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("MONOT_HOME", w.home.join(".monot"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&restore.stderr);
+    assert!(!restore.status.success() && said.contains("not restored: cannot lock "), "{said}");
+    assert_eq!(files_in(&repo), before);
+    // The list of copies writes nothing, so it needs no lock.
+    assert_eq!(w.run(&["restore", &address], "").1, 0);
+    drop(held);
+    assert!(!m.tool("remember", with(memo("repo", "x", SIXTY), "replaces", &address)).1);
+}
+
+/// Lists the one rule, starts `suggestions --drop 1` while another process holds the memory lock, lets `meanwhile` run,
+/// then releases the lock. Returns the repo's memory folder, whether the drop succeeded and its stderr.
+fn drop_that_waits(test: &str, meanwhile: impl Fn(&World, &Path)) -> (PathBuf, bool, String) {
+    let mut w = World::new(test);
+    w.cwd = Some(w.folder.clone());
+    let repo = w.home.join(".monot/repos").join(APP);
+    w.memory(&repo, "pnpm", "preference", OLD, "Use pnpm", "Use pnpm");
+    assert_eq!(w.run(&["suggestions"], "").0, "1. Use pnpm\n");
+    let held = fs::File::create(w.home.join(".monot/memory.lock")).unwrap();
+    held.lock().unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_monot"))
+        .args(["suggestions", "--drop", "1"])
+        .current_dir(&w.folder)
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("MONOT_HOME", w.home.join(".monot"))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Long enough for the command to reach the lock, and shorter than the 2 s after which it gives up.
+    std::thread::sleep(Duration::from_millis(500));
+    meanwhile(&w, &repo);
+    drop(held);
+    let out = child.wait_with_output().unwrap();
+    (repo, out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+fn a_drop_that_waits_for_the_lock_keeps_a_rule_that_changed_meanwhile() {
+    let (repo, dropped, said) = drop_that_waits("drop-race", |w, repo| {
+        w.memory(repo, "pnpm", "preference", OLD, "Use pnpm 9", "Use pnpm 9");
+    });
+    assert!(!dropped && said.contains("gone or changed"), "{said}");
+    assert!(repo.join("pnpm.md").exists(), "the new rule stays");
+}
+
+#[test]
+fn a_drop_that_waits_for_the_lock_keeps_the_number_it_was_started_with() {
+    let (repo, dropped, said) = drop_that_waits("drop-relist", |w, repo| {
+        let newer = "source: E0 2026-02-01T00:00:00.000Z\n";
+        w.memory(repo, "tabs", "preference", newer, "Use tabs", "Use tabs");
+        assert_eq!(w.run(&["suggestions"], "").0, "1. Use tabs\n2. Use pnpm\n");
+    });
+    assert!(dropped, "{said}");
+    assert!(repo.join("tabs.md").exists(), "number 1 meant the other rule when the drop started");
+    assert!(!repo.join("pnpm.md").exists());
+}
+
+#[test]
+fn extraction_takes_the_memory_lock_only_to_write() {
+    let w = World::new("remember-lock-extraction");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos").join(APP);
+    w.memory(&repo, "export-cache", "gotcha", OLD, FIFTEEN, FIFTEEN);
+    let lock = w.home.join(".monot/memory.lock");
+    let free = Arc::new(Mutex::new(vec![]));
+    let replies = || [
+        answer(json!({"facts": [fact("gotcha", "export-sixty", SIXTY, SIXTY)]})),
+        answer(json!({"decisions": [{"fact": 0, "action": "new", "address": "", "description": "", "body": ""}]})),
+    ];
+    let (seen, path) = (free.clone(), lock.clone());
+    let p = Provider::start_with(replies().into_iter().chain(replies()).collect(), move |_| {
+        seen.lock().unwrap().push(fs::File::create(&path).unwrap().try_lock().is_ok());
+    });
+    extraction_on(&w, &p);
+    w.turn("M", &[user("The export cache keeps files for sixty minutes"), said("Noted.", None)], "");
+    let held = fs::File::create(&lock).unwrap();
+    held.lock().unwrap();
+    let before = files_in(&repo);
+    w.hook(&["extract"], "M", json!({}));
+    wait_for(&w.home.join(".monot/log/monot.jsonl"), "cannot lock ");
+    assert_eq!(p.requests().len(), 2, "both model calls ran while another process held the lock");
+    assert_eq!(files_in(&repo), before);
+    drop(held);
+    // The worker that stopped holds its own lock until it exits.
+    fs::File::create(w.home.join(".monot/extract/lock")).unwrap().lock().unwrap();
+    extracted_to_end(&w, "M");
+    assert!(repo.join("export-sixty.md").exists(), "a later run writes the fact");
+    assert_eq!(free.lock().unwrap()[2..], [true, true], "extraction holds no memory lock during its calls");
+}
+
+#[test]
+fn a_rewrite_from_a_flag_is_no_remembered_fact() {
+    let w = World::new("flag-not-remembered");
+    let repo = w.home.join(".monot/repos").join(APP);
+    // A run of session M rewrote the memory from this flag's note, and gave it the flag's time.
+    let stamps = "source: E0 2025-12-01T00:00:00.000Z\nupdated: M 2026-01-01T00:00:00.000Z\n";
+    w.memory(&repo, "export-cache", "gotcha", stamps, FIFTEEN, FIFTEEN);
+    let flag = json!({"address": format!("{APP}/export-cache"), "note": "It is fifteen.", "session": "F", "at": 1_767_225_600_000_u64});
+    put(&w.home.join(".monot/flags.jsonl"), &format!("{flag}\n"));
+    let p = Provider::start(vec![answer(json!({"facts": []})), answer(json!({"decisions": []}))]);
+    extraction_on(&w, &p);
+    let call = json!({"type": "tool_use", "id": "r1", "name": "mcp__plugin_monot_monot__remember", "input": {}});
+    w.turn("M", &[user("Remember that the standup moved"), said("Saved.", Some(call))], "");
+    extracted_to_end(&w, "M");
+    assert_eq!(p.requests().len(), 1, "no remembered fact, so nothing to compare: {:?}", p.requests().get(1));
+}
+
+#[test]
+fn remember_asks_before_it_stores_a_contradiction_and_replaces_on_the_second_call() {
+    let w = World::new("remember-replace");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let address = format!("{APP}/export-cache");
+    w.memory(&repo, "export-cache", "preference", "scope: github.com/someone/app\nsource: E0 2026-01-01T00:00:00.000Z\nturn: E0 2026-01-01T00:00:00.000Z\nby: you\n", FIFTEEN, FIFTEEN);
+    let old = fs::read_to_string(repo.join("export-cache.md")).unwrap();
+    let mut m = Mcp::start(&w);
+    w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
+
+    let (text, err) = m.tool("remember", memo("repo", "export-cache", SIXTY));
+    assert!(err, "{text}");
+    assert!(text.starts_with(&format!("not stored yet: these stored memories look alike.\n- {address} (2026-01-01): {FIFTEEN}\n")), "{text}");
+    assert!(text.contains("call `remember` again with `replaces`") && text.contains("`none`"), "{text}");
+    assert_eq!(files_in(&repo), [(repo.join("export-cache.md"), old.clone())]);
+    let line = log_of(&w, "mcp").pop().unwrap();
+    assert_eq!((&line["outcome"], &line["look_alikes"], line.get("address")), (&json!("look-alikes"), &json!(1), None));
+    assert!(!fs::read_to_string(w.home.join(".monot/status/M")).unwrap().contains("saved"), "nothing was written");
+
+    let (text, err) = m.tool("remember", with(memo("repo", "another-name", SIXTY), "replaces", &address));
+    assert!(!err && text.starts_with(&format!("Replaced {address} (")), "{text}");
+    let new = fs::read_to_string(repo.join("export-cache.md")).unwrap();
+    for kept in ["name: export-cache\n", "  type: preference\n", "scope: github.com/someone/app\n", "source: E0 2026-01-01T00:00:00.000Z\n", "by: you\n", "\nupdated: M 20"] {
+        assert!(new.contains(kept), "{kept}: {new}");
+    }
+    assert!(new.contains(&format!("description: {SIXTY}\n")) && new.ends_with(&format!("\n\n{SIXTY}\n")), "{new}");
+    assert!(!new.contains("turn: ") && !new.contains("expires: ") && !repo.join("another-name.md").exists(), "{new}");
+    assert!(fs::read_to_string(w.home.join(".monot/status/M")).unwrap().contains(" · saved 1 · "), "a replace counts as a save");
+    let line = log_of(&w, "mcp").pop().unwrap();
+    assert_eq!((&line["outcome"], &line["address"]), (&json!("replaced"), &json!(address)));
+    assert!(!fs::read_to_string(w.home.join(".monot/log/monot.jsonl")).unwrap().contains("minutes"), "no memory text in the log");
+
+    // A second replace in the same second keeps both old texts.
+    let third = "The export cache keeps a built file for ninety minutes.";
+    assert!(!m.tool("remember", with(memo("repo", "x", third), "replaces", &address)).1);
+    assert_eq!(files_in(&repo.join("replaced")).len(), 2);
+    let (list, code) = w.run(&["restore", &address], "");
+    assert_eq!((list.lines().count(), code), (2, 0), "{list}");
+    assert_eq!(w.run(&["restore", &address, "--to", "2"], "").1, 0);
+    assert_eq!(fs::read_to_string(repo.join("export-cache.md")).unwrap(), old);
+
+    // A state gets a new expiry, and an expired one can be renewed.
+    w.memory(&repo, "release", "state", "expires: 2020-01-01\n", "Release waits on review", "Release waits on review");
+    let renewed = with(with(memo("repo", "x", "Release waits on review"), "type", "state"), "replaces", &format!("{APP}/release"));
+    assert!(!m.tool("remember", renewed).1);
+    let release = fs::read_to_string(repo.join("release.md")).unwrap();
+    assert!(release.contains("\nexpires: 2") && !release.contains("2020-01-01"), "{release}");
+}
+
+#[test]
+fn remember_stores_a_separate_memory_with_none_and_saves_unrelated_facts_at_once() {
+    let w = World::new("remember-none");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let mut m = Mcp::start(&w);
+    assert!(!m.tool("remember", memo("repo", "export-cache", FIFTEEN)).1);
+    let (text, err) = m.tool("remember", memo("repo", "standup", "Standup is on Mondays at ten."));
+    assert!(!err && text.starts_with(&format!("Stored as {APP}/standup (")), "{text}");
+    assert!(m.tool("remember", memo("repo", "export-cache", SIXTY)).1);
+    let (text, err) = m.tool("remember", with(memo("repo", "export-cache", SIXTY), "replaces", "none"));
+    assert!(!err && text.starts_with(&format!("Stored as {APP}/export-cache-2 (")), "{text}");
+    assert!(fs::read_to_string(repo.join("export-cache.md")).unwrap().contains(FIFTEEN));
+    assert_eq!(log_of(&w, "mcp").pop().unwrap()["outcome"], "stored");
+}
+
+#[test]
+fn remember_lists_at_most_three_look_alikes_best_first_and_marks_the_flagged_one() {
+    let w = World::new("remember-list");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let words = |n: usize| ["alpha", "bravo", "delta", "echo", "golf", "hotel", "india", "kilo"][..n].join(" ");
+    for (name, shared) in [("four", 4), ("eight", 8), ("six", 6), ("seven", 7), ("one", 1)] {
+        w.memory(&repo, name, "gotcha", OLD, &words(shared), &words(shared));
+    }
+    // Expired, so neither a look-alike nor a repeat.
+    w.memory(&repo, "old", "state", "expires: 2020-01-01\n", &words(8), &words(8));
+    let mut m = Mcp::start(&w);
+    assert!(!m.tool("flag", json!({"address": format!("{APP}/eight"), "note": "It changed."})).1);
+    // A flagged memory is no repeat, so the same text is listed and not "Already stored".
+    let (text, err) = m.tool("remember", memo("repo", "new", &words(8)));
+    assert!(err, "{text}");
+    let listed: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("- ")).collect();
+    let line = |name: &str, date: &str, n: usize| format!("{APP}/{name} ({date}): {}", words(n));
+    assert_eq!(listed, [line("eight", "2026-01-01, flagged as wrong", 8), line("seven", "2026-01-01", 7), line("six", "2026-01-01", 6)]);
+
+    // The description alone is enough, however far apart the bodies are.
+    let body = "Nothing here is like the other side: walrus heron kiwi otter badger ferret magpie newt puffin stoat vole wren.";
+    let other = "Quite another story of lemons melons peaches plums quinces dates figs limes mangoes guavas papayas.";
+    w.memory(&repo, "zoo", "gotcha", OLD, "Zoo feeding rota", body);
+    let (text, err) = m.tool("remember", json!({"text": other, "description": "Zoo feeding rota", "type": "gotcha", "scope": "repo"}));
+    assert!(err && text.contains(&format!("- {APP}/zoo (2026-01-01): Zoo feeding rota\n")), "{text}");
+}
+
+#[test]
+fn remember_compares_only_the_memories_of_the_global_scope_for_a_global_fact() {
+    let w = World::new("remember-global");
+    let global = w.home.join(".monot/global");
+    let mut m = Mcp::start(&w);
+    assert!(!m.tool("remember", memo("repo", "export-cache", FIFTEEN)).1);
+    let (text, err) = m.tool("remember", memo("global", "export-cache", FIFTEEN));
+    assert!(!err && text.starts_with("Stored as global/export-cache ("), "the repo's memory is in another scope: {text}");
+    assert_eq!(m.tool("remember", memo("global", "x", FIFTEEN)).0, "Already stored as global/export-cache");
+    let (text, err) = m.tool("remember", memo("global", "x", SIXTY));
+    assert!(err && text.contains("- global/export-cache (") && !text.contains(APP), "{text}");
+    assert!(!m.tool("remember", with(memo("global", "x", SIXTY), "replaces", "global/export-cache")).1);
+    assert!(fs::read_to_string(global.join("export-cache.md")).unwrap().contains(SIXTY));
+    assert_eq!(files_in(&global.join("replaced")).len(), 1);
+}
+
+#[test]
+fn remember_refuses_a_replaces_it_cannot_write_and_leaves_every_file() {
+    let w = World::new("remember-refuse");
+    let repo = w.home.join(".monot/repos").join(APP);
+    let builtin = w.builtin_dir();
+    w.memory(&builtin, "vendor", "project", "", FIFTEEN, FIFTEEN);
+    w.memory(&repo, "export-cache", "gotcha", OLD, FIFTEEN, FIFTEEN);
+    w.memory(&w.home.join(".monot/global"), "kiwi", "gotcha", OLD, "Kiwi", "Kiwi.");
+    put(&repo.join("handoffs/feat--x.md"), "---\nbranch: feat/x\n---\n\nThe record.\n");
+    put(&repo.join("claude-md-suggestions.md"), "- Use tabs. (E0, 2026-01-01)\n");
+    put(&w.home.join(".monot/repos/github.com/someone/other/heron.md"), "Heron.");
+    let mut m = Mcp::start(&w);
+    let before = (files_in(&w.home.join(".monot/repos")), files_in(&w.home.join(".monot/global")), files_in(&builtin));
+    let project = builtin.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    for (scope, replaces, what) in [
+        ("repo", format!("{APP}/nothing"), "no memory at"),
+        ("repo", "nope".into(), "is not a memory address"),
+        ("repo", "../../etc/passwd".into(), "is not a memory address"),
+        ("repo", format!("builtin/{project}/vendor"), "is a Claude Code memory file"),
+        ("repo", format!("{APP}/handoffs/feat--x"), "is a handoff record"),
+        ("repo", format!("{APP}/claude-md-suggestions"), "no memory at"),
+        ("repo", "global/kiwi".into(), "is not a memory of this call's scope"),
+        ("repo", "github.com/someone/other/heron".into(), "is not a memory of this call's scope"),
+        ("global", format!("{APP}/export-cache"), "is not a memory of this call's scope"),
+    ] {
+        // Also for a text that is stored already: a wrong address is never passed over.
+        for text in [SIXTY, FIFTEEN] {
+            let (got, err) = m.tool("remember", with(memo(scope, "x", text), "replaces", &replaces));
+            assert!(err && got.contains(what), "{replaces}: {got}");
+        }
+    }
+    let token = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
+    let secret = with(memo("repo", "x", "The CI token changed"), "text", &format!("The CI token is {token}"));
+    let (got, err) = m.tool("remember", with(secret, "replaces", &format!("{APP}/export-cache")));
+    assert!(err && got.contains("github-pat"), "{got}");
+    assert_eq!((files_in(&w.home.join(".monot/repos")), files_in(&w.home.join(".monot/global")), files_in(&builtin)), before);
+
+    // Another spelling of the address replaces the same file.
+    let spelled = format!("{APP}//export-cache");
+    let (got, err) = m.tool("remember", with(memo("repo", "x", SIXTY), "replaces", &spelled));
+    assert!(!err && got.starts_with(&format!("Replaced {APP}/export-cache (")), "{got}");
+}
+
+#[test]
+fn a_memory_replaced_through_remember_is_a_remembered_fact_of_the_next_run() {
+    let w = World::new("replace-remembered");
+    let repo = w.home.join(".monot/repos").join(APP);
+    w.memory(&repo, "export-cache", "gotcha", OLD, FIFTEEN, FIFTEEN);
+    let p = Provider::start(vec![answer(json!({"facts": []})), answer(json!({"decisions": []}))]);
+    extraction_on(&w, &p);
+    w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
+    let args = with(memo("repo", "x", SIXTY), "replaces", &format!("{APP}/export-cache"));
+    let mut m = Mcp::start(&w);
+    assert!(!m.tool("remember", args.clone()).1);
+    m.close();
+    let call = json!({"type": "tool_use", "id": "r1", "name": "mcp__plugin_monot_monot__remember", "input": args});
+    w.turn("M", &[user("The export cache now keeps files for sixty minutes"), said("Saved.", Some(call))], "");
+    extracted_to_end(&w, "M");
+    let reqs = p.requests();
+    let input = reqs[1].1["messages"][1]["content"].as_str().unwrap();
+    assert!(input.contains("\n\nFact 0 [gotcha, remembered] export-cache\n"), "{input}");
 }
 
 #[test]
@@ -3814,7 +4279,7 @@ fn a_memory_remembered_in_the_new_turns_reconciles_others_at_the_next_run() {
     extracted_to_end(&w, "M");
     assert!(fs::read_to_string(repo.join("queue-batches.md")).unwrap().contains("\nsource: M 2026-10-26T16:05:00.250Z\n"));
 
-    let args = json!({"text": "The retry queue moved from src/queue.py to src/worker.py.", "description": "The retry queue moved to src/worker.py", "type": "decision", "scope": "repo", "name": "queue-moved"});
+    let args = json!({"text": "The retry queue moved from src/queue.py to src/worker.py.", "description": "The retry queue moved to src/worker.py", "type": "decision", "scope": "repo", "name": "queue-moved", "replaces": "none"});
     let mut m = Mcp::start(&w);
     let (text, err) = m.tool("remember", args.clone());
     assert!(!err, "{text}");

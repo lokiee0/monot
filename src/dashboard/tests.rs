@@ -1595,6 +1595,18 @@ fn every_other_feed_detail_reads_as_decided() {
             "tool    remember refused: aws-access-token",
         ),
         (
+            mcp("s", "remember", json!({"outcome": "look-alikes", "look_alikes": 2})),
+            "tool    remember not stored yet · 2 look-alikes",
+        ),
+        (
+            mcp("s", "remember", json!({"outcome": "repeat", "of": a})),
+            "tool    remember already stored a",
+        ),
+        (
+            mcp("s", "remember", json!({"outcome": "replaced", "address": a})),
+            "tool    remember a",
+        ),
+        (
             mcp("s", "forget", json!({"address": a})),
             "tool    forget a",
         ),

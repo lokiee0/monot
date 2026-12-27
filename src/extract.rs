@@ -12,12 +12,13 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 pub mod import;
 
 pub(crate) const QUIET: Duration = Duration::from_secs(30 * 60);
 const POLL: Duration = Duration::from_secs(60);
+const MEMORY_LOCK_WAIT: Duration = Duration::from_secs(2);
 // ken: 1 MB tail, whole file past it; raise when a live check finds a worker slow on a long last line
 const TAIL: u64 = 1 << 20;
 pub(crate) const STRIKES: u32 = 3;
@@ -258,6 +259,23 @@ fn settings_lock(home: &Path) -> std::io::Result<fs::File> {
     let lock = fs::File::create(home.join("extract.toml.lock"))?;
     lock.lock()?;
     Ok(lock)
+}
+
+/// Every writer of a memory file holds this lock from its first read of the memories to its last write, so two processes
+/// cannot lose a text. No model call and no network call runs under it, so it is never `run.lock`.
+pub(crate) fn memory_lock(home: &Path) -> Result<fs::File, String> {
+    let path = home.join("memory.lock");
+    let fail = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
+    crate::create_private_dir(home).map_err(fail)?;
+    let lock = fs::File::create(&path).map_err(fail)?;
+    let started = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::WouldBlock) if started.elapsed() < MEMORY_LOCK_WAIT => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => return Err(fail(e.into())),
+        }
+    }
 }
 
 /// Reads, changes and saves a queue entry under `settings_lock`; a missing entry stays missing.
@@ -570,7 +588,7 @@ impl From<rusqlite::Error> for Fail {
 }
 
 #[derive(Clone)]
-struct Fact {
+pub(crate) struct Fact {
     kind: String,
     name: String,
     description: String,
@@ -596,13 +614,13 @@ struct Fact {
     stated: Option<i64>,
 }
 
-#[derive(Clone)]
-struct Decision {
-    fact: usize,
-    action: String,
-    address: String,
-    description: String,
-    body: String,
+#[derive(Clone, Default)]
+pub(crate) struct Decision {
+    pub(crate) fact: usize,
+    pub(crate) action: String,
+    pub(crate) address: String,
+    pub(crate) description: String,
+    pub(crate) body: String,
 }
 
 /// One run over one session: the extraction call, then the dedupe call, and only when both succeed, the writes.
@@ -879,6 +897,8 @@ fn store(run: Run) -> Result<Value, Fail> {
         vec![]
     };
 
+    // Held to the end of the run: every check below reads a memory that no other process changes before the write.
+    let _lock = memory_lock(&home).map_err(Fail::Stop)?;
     // A waiting line that left the file during the call was dropped by the person, so it becomes no rule.
     let gone: HashSet<usize> = waiting.as_ref().map_or_else(HashSet::new, |(list, lines)| {
         let left = fs::read_to_string(list).unwrap_or_default();
@@ -1202,8 +1222,10 @@ fn store(run: Run) -> Result<Value, Fail> {
     Ok(detail)
 }
 
-/// The session's remembered facts: its own memories whose `source` names the session at a time after `since`, the end of
-/// what its previous run read. The memories that runs write carry the end of what they read, so they are left out.
+/// The session's remembered facts: its own memories whose `source` or `updated` names the session at a time after `since`,
+/// the end of what its previous run read. `remember` writes `updated` when it replaces a memory. The memories that runs
+/// write carry the end of what they read, so they are left out; a rewrite from a flag carries the flag's time, and is
+/// left out by that.
 fn remembered(
     ix: &index::Index,
     scopes: &[index::Scope],
@@ -1214,8 +1236,11 @@ fn remembered(
 ) -> rusqlite::Result<Vec<Fact>> {
     let mut out = vec![];
     for c in ix.all(scopes)? {
-        let mut stamp = c.source.split_whitespace();
-        let at = stamp.next().filter(|s| *s == sid).and(stamp.next()).and_then(turn::ms_of).filter(|ms| *ms > since);
+        let at = [&c.updated, &c.source].into_iter().find_map(|line| {
+            let mut stamp = line.split_whitespace();
+            let ms = stamp.next().filter(|s| *s == sid).and(stamp.next()).and_then(turn::ms_of);
+            ms.filter(|ms| *ms > since && c.flag.as_ref().is_none_or(|(at, _)| at != ms))
+        });
         let live = c.expires.is_empty() || c.expires.as_str() > today;
         if let Some(at) = at && live && c.address.starts_with(own) {
             out.push(Fact {
@@ -1599,7 +1624,7 @@ fn write_new(
 /// Ticket 26: the old text goes to `replaced/<stem>.<UTC second>.md`, then the file is rewritten in place, so the
 /// address stays; `source` stays too, and `updated` records the replace. Returns the copy's file name.
 #[allow(clippy::too_many_arguments)]
-fn replace(
+pub(crate) fn replace(
     path: &Path,
     identity: &str,
     kind: &str,
@@ -1618,8 +1643,10 @@ fn replace(
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let copy = crate::mcp::copy_name(&stem, secs);
-    crate::write_atomic(&path.with_file_name("replaced").join(&copy), &text)?;
+    // Two rewrites can fall in one second, and the first old text stays.
+    let backup = crate::cli::free_copy(path, &stem, secs);
+    let copy = backup.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    crate::write_atomic(&backup, &text)?;
     crate::write_atomic(
         path,
         &index::render(&Memory {
