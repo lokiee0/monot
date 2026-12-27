@@ -497,10 +497,13 @@ impl Server {
             .map_or_else(|| self.session.clone(), |s| s.id.clone())
     }
 
-    /// The session whose status line counts a call: the server's own until `/clear` ends it, because another session of
-    /// the same folder can have the newest transcript. Only Claude Code's transcripts are listed, which opens no file.
+    /// The session whose status line counts a call: the server's own while it lives, because another session of the same
+    /// folder can have the newest transcript. `/clear` ends it, and `claude --continue` can name one that never had a
+    /// prompt. Only Claude Code's transcripts are listed, which opens no file.
+    // ken: `ended` is known only for a session in a Git repo; outside one, calls after `/clear` count in the old session.
     fn counting(&self) -> String {
-        if crate::codex() || !extract::ended(&self.session) {
+        let lives = || self.home.join("status").join(&self.session).exists() && !extract::ended(&self.session);
+        if crate::codex() || lives() {
             return self.session.clone();
         }
         let mut all = vec![];

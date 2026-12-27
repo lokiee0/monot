@@ -1968,6 +1968,10 @@ fn history_leaves_out_the_newest_transcript_of_its_folder_when_the_session_id_is
     assert_eq!(m.tool("history", json!({"query": "heron"})).0, "M turn 0 2026-01-10T08:00:00Z feat/x: [user] Plan the heron import. [assistant] Planned.");
     assert!(m.tool("history", json!({"query": "heron", "session": "N"})).0.starts_with("N turn 0 "), "named, the running session is searched");
     assert_eq!((status("M").as_str(), status("N").as_str()), ("recall 0 · lookups 1 · skipped\n", "recall 0 · lookups 2 · skipped\n"), "after /clear the calls count in the running session");
+    fs::remove_file(w.home.join(".monot/extract/M.json")).unwrap();
+    fs::remove_file(w.home.join(".monot/status/M")).unwrap();
+    m.tool("history", json!({}));
+    assert_eq!(status("N"), "recall 0 · lookups 3 · skipped\n", "the server's ID never had a prompt, as with --continue");
     m.close();
 }
 
