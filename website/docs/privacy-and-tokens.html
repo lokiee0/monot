@@ -64,9 +64,10 @@
       <ul>
         <li><strong>Plain Markdown files</strong>: repo facts (<code>repos/&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/*.md</code>), branch handoffs (<code>.../handoffs/*.md</code>), replaced fact versions (<code>.../replaced/*.md</code>), and global habits (<code>global/*.md</code>).</li>
         <li><strong>Two rebuildable SQLite caches</strong>: <code>index.db</code> (FTS5 search index of Markdown files) and <code>history-3.db</code> (redacted cache of the transcripts of Claude Code and Codex for the <code>history</code> tool). Both are safe to delete at any time. An older <code>history.db</code> is left from version 0.36.0 or before, and Monot deletes it about a day after its last use.</li>
-        <li><strong>Local state &amp; logs</strong>: <code>extract.toml</code>, <code>log/monot.jsonl</code>, <code>flags.jsonl</code>, <code>uses.jsonl</code>, <code>sessions/</code>, <code>status/</code>, <code>github/</code> (the statuses of the <a href="configuration.html#github-check">GitHub check</a>), and temporary <code>picks/</code>.</li>
+        <li><strong>Local state &amp; logs</strong>: <code>extract.toml</code>, <code>log/monot.jsonl</code>, <code>flags.jsonl</code>, <code>uses.jsonl</code>, <code>sessions/</code>, <code>status/</code>, <code>github/</code> (the statuses of the <a href="configuration.html#github-check">GitHub check</a>, and the numbers, times and branch names of <a href="recall.html#merged">merged pull requests</a>), and temporary <code>picks/</code>.</li>
       </ul>
       <p>Only your user account can open that folder, because Monot creates it with permission 700 and closes an open one at the start of the next session that Monot runs in.</p>
+      <p>Monot also reads the commit subjects and times of the trunk of your repo, to learn which pull requests were merged. That read stays on your machine and fetches nothing.</p>
       <p>Monot runs no telemetry server and contacts no Monot-hosted backend.</p>
 
       <h2 id="what-goes-online">What leaves your machine (and how to stop each one)</h2>
