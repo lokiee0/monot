@@ -2076,6 +2076,35 @@ fn a_held_memory_lock_stops_each_tool_and_restore_with_a_clear_error() {
 }
 
 #[test]
+fn a_drop_that_waits_for_the_lock_keeps_a_rule_that_changed_meanwhile() {
+    let mut w = World::new("drop-race");
+    w.cwd = Some(w.folder.clone());
+    let repo = w.home.join(".monot/repos").join(APP);
+    w.memory(&repo, "pnpm", "preference", OLD, "Use pnpm", "Use pnpm");
+    assert_eq!(w.run(&["suggestions"], "").0, "1. Use pnpm\n");
+    let held = fs::File::create(w.home.join(".monot/memory.lock")).unwrap();
+    held.lock().unwrap();
+    let drop_1 = Command::new(env!("CARGO_BIN_EXE_monot"))
+        .args(["suggestions", "--drop", "1"])
+        .current_dir(&w.folder)
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("MONOT_HOME", w.home.join(".monot"))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Long enough for the command to reach the lock, and shorter than the 2 s after which it gives up.
+    std::thread::sleep(Duration::from_millis(500));
+    // Another process replaces the rule while it holds the lock.
+    w.memory(&repo, "pnpm", "preference", OLD, "Use pnpm 9", "Use pnpm 9");
+    drop(held);
+    let out = drop_1.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("gone or changed"), "{said}");
+    assert!(repo.join("pnpm.md").exists(), "the new rule stays");
+}
+
+#[test]
 fn extraction_takes_the_memory_lock_only_to_write() {
     let w = World::new("remember-lock-extraction");
     w.branch("feat/x");

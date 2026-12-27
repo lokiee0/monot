@@ -244,6 +244,12 @@ pub fn suggestions_in(
         .join("repos")
         .join(&repo.identity)
         .join("claude-md-suggestions.md");
+    // A drop holds the lock from before its read of the rules, so it cannot delete one that changed after the check.
+    let _lock = action
+        .filter(|(flag, _)| *flag == "--drop")
+        .map(|_| crate::extract::memory_lock(home))
+        .transpose()
+        .map_err(|e| format!("nothing was dropped: {e}"))?;
     let text = fs::read_to_string(&path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     let entries: Vec<usize> = (0..lines.len())
@@ -325,7 +331,6 @@ pub fn suggestions_in(
     } else {
         if waiting.is_none() {
             let address = &rules[k - entries.len()].1.address;
-            let _lock = crate::extract::memory_lock(home).map_err(|e| format!("cannot drop {address}: {e}"))?;
             crate::mcp::delete_fact(&home.join("repos").join(format!("{address}.md")))
                 .map_err(|e| format!("cannot drop {address}: {e}"))?;
         }
