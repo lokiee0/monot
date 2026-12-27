@@ -110,6 +110,8 @@ pub fn restore(
         }
         Kind::Fact => {}
     }
+    // Only a restore writes, and it holds the lock from its read of the copies to its write.
+    let _lock = to.map(|_| crate::extract::memory_lock(home)).transpose().map_err(|e| format!("not restored: {e}"))?;
     let (stem, copies) = copies(&path);
     let Some(to) = to else {
         if copies.is_empty() {
@@ -323,6 +325,7 @@ pub fn suggestions_in(
     } else {
         if waiting.is_none() {
             let address = &rules[k - entries.len()].1.address;
+            let _lock = crate::extract::memory_lock(home).map_err(|e| format!("cannot drop {address}: {e}"))?;
             crate::mcp::delete_fact(&home.join("repos").join(format!("{address}.md")))
                 .map_err(|e| format!("cannot drop {address}: {e}"))?;
         }

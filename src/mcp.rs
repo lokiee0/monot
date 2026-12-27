@@ -324,12 +324,19 @@ impl Server {
             None | Some("none") => None,
             Some(address) => Some(self.replaceable(address, &dir, &scope)?),
         };
+        // Held to the write, so no other process takes the same name or rewrites a memory in between.
+        let _lock = extract::memory_lock(&self.home).map_err(|e| format!("not stored: {e}"))?;
         let stored = self.stored(&dir, &scope);
-        let plain = |s: &str| index::squash(&s.to_lowercase());
         // `parse` drops the quotes around a stored description, so the new one drops them too.
-        let unquoted = plain(description.trim_matches(['"', '\'']));
+        let unquoted = description.trim_matches(['"', '\'']);
+        // A state is never a repeat: saving it again is how its expiry is renewed.
         let repeat = stored.iter().find(|s| {
-            !s.flagged && plain(&s.memory.description) == unquoted && plain(&s.memory.body) == plain(text)
+            target.as_ref().is_none_or(|(address, _)| *address == s.address)
+                && p.kind != "state"
+                && !s.flagged
+                && s.memory.kind == p.kind
+                && s.memory.description == unquoted
+                && s.memory.body == text
         });
         if let Some(Stored { address, .. }) = repeat {
             self.log("remember", json!({"outcome": "repeat", "of": address}));
@@ -340,7 +347,7 @@ impl Server {
         if let Some((address, path)) = target {
             let new = extract::Decision { description, body: text.to_string(), ..Default::default() };
             let secs = (now / 1000) as u64;
-            extract::replace(&path, &scope, &p.kind, &new, None, &stamp, secs, secs).map_err(|e| e.to_string())?;
+            extract::replace(&path, &scope, &p.kind, &new, None, &stamp, secs, secs).map_err(|e| format!("not stored: {e}"))?;
             self.log("remember", json!({"outcome": "replaced", "address": address}));
             return Ok(format!("Replaced {address} ({}); `monot restore` can bring the old text back", path.display()));
         }
@@ -420,6 +427,7 @@ impl Server {
         let address = &self.indexed(address, &path).unwrap_or_else(|_| address.into());
         let (path, _) = file_of(address, &self.home, &self.user_home)
             .ok_or_else(|| format!("{address} is not a memory address"))?;
+        let _lock = extract::memory_lock(&self.home).map_err(|e| format!("not deleted: {e}"))?;
         let copies = delete_fact(&path).map_err(|e| e.to_string())?;
         self.log("forget", json!({"address": address, "replaced": copies}));
         Ok(match copies {

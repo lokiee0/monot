@@ -285,8 +285,8 @@ pub fn expires_from(secs: u64) -> String {
 
 /// The date in `<session id> <date>`, as YYYY-MM-DD.
 pub(crate) fn date_of(stamp: &str) -> Option<String> {
-    let date = stamp.split_whitespace().nth(1)?;
-    (date.len() >= 10).then(|| date[..10].to_string())
+    // A hand-edited stamp can hold any text, so the cut must not split a character.
+    stamp.split_whitespace().nth(1)?.get(..10).map(str::to_string)
 }
 
 /// The full time of the last change, from `updated` or else `source`, as `date_of` reads them.
@@ -1267,6 +1267,13 @@ mod tests {
         pointer.kind = "pointer".into();
         assert!(echo(&pointer, "read .scratch/x/map.md and plan the walrus migration"));
         assert!(!echo(&pointer, "where does the walrus migration map live"));
+    }
+
+    #[test]
+    fn a_stamp_with_other_text_in_the_place_of_its_date_cuts_no_character() {
+        assert_eq!(date_of("E0 2026-12-27T00:00:00.000Z").as_deref(), Some("2026-12-27"));
+        assert_eq!(date_of("E0 2026年12月27日"), None);
+        assert_eq!(date_of("E0 soon"), None);
     }
 
     #[test]
