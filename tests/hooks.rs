@@ -9356,3 +9356,53 @@ fn an_unchecked_fact_with_a_url_needs_a_quote_whatever_its_label_says() {
     assert!(read(&repo, "page-address").is_empty());
     assert!(!read(&repo, "page-limit").is_empty() && !read(&repo, "checked-address").is_empty());
 }
+
+fn expires_of(dir: &Path, name: &str) -> String {
+    read(dir, name).lines().find_map(|l| l.strip_prefix("expires: ")).unwrap_or("").to_string()
+}
+
+const FREEZE: &str = "The release freeze applies until 2999-05-25.";
+
+#[test]
+fn extraction_keeps_a_state_until_the_day_that_it_names() {
+    let (w, repo) = rules_world("state-end");
+    let fact = json!({"type": "state", "name": "release-freeze", "description": FREEZE, "body": FREEZE, "scope": "repo",
+                      "said": "", "turn": 0, "seen": 0});
+    let p = Provider::start(vec![answer(json!({"facts": [fact]}))]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Note the release freeze.");
+    assert_eq!(expires_of(&repo, "release-freeze"), "2999-05-26");
+}
+
+#[test]
+fn remember_and_its_replacements_take_the_end_day_from_the_new_text() {
+    let (w, repo) = rules_world("state-end-remember");
+    let mut m = Mcp::start(&w);
+    let state = |text: &str| with(memo("repo", "release-freeze", text), "type", "state");
+    let replaces = format!("{APP}/release-freeze");
+    assert!(!m.tool("remember", state(FREEZE)).1);
+    assert_eq!(expires_of(&repo, "release-freeze"), "2999-05-26");
+    assert!(!m.tool("remember", with(state("The release freeze is over."), "replaces", &replaces)).1);
+    let plain = expires_of(&repo, "release-freeze");
+    assert!(!plain.is_empty() && !plain.starts_with("2999"), "{plain}");
+    let again = "The release freeze is back, till 2999-07-01.";
+    assert!(!m.tool("remember", with(state(again), "replaces", &replaces)).1);
+    assert_eq!(expires_of(&repo, "release-freeze"), "2999-07-02");
+}
+
+#[test]
+fn an_import_keeps_an_old_state_that_still_applies() {
+    let (w, repo) = rules_world("state-end-import");
+    old_session(&w, "old", &w.folder, "cli", &[
+        ("2026-01-03T09:00:00Z", user("Note the release freeze.")),
+        ("2026-01-03T09:01:00Z", said(FREEZE, None))]);
+    let state = |name: &str, text: &str| {
+        json!({"lines": [1], "type": "state", "name": name, "description": text, "body": text, "scope": "repo", "said": ""})
+    };
+    let p = Provider::start(vec![answer(json!({"facts": [
+        state("release-freeze", FREEZE), state("tag-job", "The tag job waits for review.")]}))]);
+    p.install(&w);
+    import(&w, "NOW");
+    assert_eq!(expires_of(&repo, "release-freeze"), "2999-05-26", "{}", input_of(&p, 0));
+    assert!(read(&repo, "tag-job").is_empty(), "{}", read(&repo, "tag-job"));
+}

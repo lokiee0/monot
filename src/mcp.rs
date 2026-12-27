@@ -379,12 +379,12 @@ impl Server {
             by: index::Rank::Unknown,
             when: vec![],
             name: stem.clone(),
-            description,
             expires: if p.kind == "state" {
-                index::expires_from((now / 1000) as u64)
+                index::expires_from((now / 1000) as u64, [&description, text])
             } else {
                 String::new()
             },
+            description,
             kind: p.kind,
             scope: scope.clone(),
             source: stamp,
