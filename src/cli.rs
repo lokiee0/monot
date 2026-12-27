@@ -244,6 +244,9 @@ pub fn suggestions_in(
         .join("repos")
         .join(&repo.identity)
         .join("claude-md-suggestions.md");
+    let seen = path.with_extension("listed");
+    // Read before the wait for the lock: a list made during the wait gives the numbers other meanings.
+    let listed_before = fs::read_to_string(&seen).ok();
     // A drop holds the lock from before its read of the rules, so it cannot delete one that changed after the check.
     let _lock = action
         .filter(|(flag, _)| *flag == "--drop")
@@ -271,7 +274,6 @@ pub fn suggestions_in(
         .map(|&i| lines[i].to_string())
         .chain(rules.iter().map(|(m, c)| format!("{} {}", c.address, index::render(m))))
         .collect();
-    let seen = path.with_extension("listed");
     let Some((flag, n)) = action else {
         if !keys.is_empty() || seen.exists() {
             crate::write_atomic(&seen, &serde_json::to_string(&keys).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -285,8 +287,7 @@ pub fn suggestions_in(
             .map(|(k, line)| format!("{}. {line}\n", k + 1))
             .collect());
     };
-    let shown: Vec<String> = fs::read_to_string(&seen)
-        .ok()
+    let shown: Vec<String> = listed_before
         .and_then(|t| serde_json::from_str(&t).ok())
         .ok_or("run monot suggestions first, then use a number from its list")?;
     let entry = n
