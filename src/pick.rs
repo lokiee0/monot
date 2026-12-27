@@ -1,17 +1,17 @@
 use crate::extract::{self, Fail, Settings};
 use crate::{codex, git, index, scan, turn};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-/// 16,000 tokens at 2.0 characters a token, the system prompt included (spec 3.3).
-const MAX_INPUT: usize = 32_000;
-/// Past this many memories, a request lists only those that best match the prompt and the newest turn (issue #23).
-const MAX_LISTED: usize = 50;
+/// The memory list's cap in a request. With `REST_CHARS`, a request is at most 60,000 characters.
+const LIST_CHARS: usize = 36_000;
+/// The cap of all else in a request: the system prompt, the named files, the branch, the turns and the prompt.
+const REST_CHARS: usize = 24_000;
 /// `PICK_SYSTEM["strict"]` of ticket 07's prototype, quoted in spec 3.4.
 const SYSTEM: &str = "You pick memories for a coding assistant (Claude Code) that is about to act on the user's prompt. \
     You get the list of memories (id, name and description), the session so far, newest turn first, and the prompt. \
@@ -115,29 +115,33 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     let named = named_text(prompt, &folder, &scanner, line);
     let s = crate::load_session(sid)?.1;
     let now = crate::now_ms() as i64;
-    let unseen = |c: &index::Candidate| !crate::seen(&s, &c.address) && index::flag_note(c, now).is_none();
-    let memories = ix.all(&scopes)?;
-    line["memories"] = json!(memories.len());
-    let memories: Vec<_> = memories.into_iter().filter(unseen).collect();
+    let memories = ix.by_change(&scopes)?;
+    let found = memories.len();
+    line["memories"] = json!(found);
+    // A memory that the pick cannot deliver never reaches the model; `take` checks all but the echo again at delivery.
+    let mut left_out = BTreeMap::new();
+    let memories: Vec<_> = memories
+        .into_iter()
+        .filter(|c| !crate::seen(&s, &c.address) && index::flag_note(c, now).is_none())
+        .filter(|c| {
+            let why = crate::drop_reason(c, sid, repo.as_ref()).or_else(|| index::echo(c, prompt).then_some("echo"));
+            if let Some(why) = why {
+                *left_out.entry(why).or_insert(0) += 1;
+            }
+            why.is_none()
+        })
+        .collect();
+    line["left_out"] = json!(left_out);
     let branch = repo.as_ref().and_then(git::Repo::branch);
-    let memories = if memories.len() <= MAX_LISTED {
-        memories
-    } else {
-        // Later in a session the branch's words would push out memories that match the newest turn.
-        let words = || branch.as_deref().filter(|b| git::is_task(b)).map(branch_words).unwrap_or_default();
-        let newest = turns.last().map_or_else(words, extract::short_form);
-        let held = s["ledger"].as_array().map_or(0, Vec::len);
-        let terms = index::terms(&format!("{prompt}\n{newest}"));
-        let mut best: Vec<_> = ix
-            .search(&terms, &scopes, MAX_LISTED + held)?
-            .into_iter()
-            .filter(unseen)
-            .take(MAX_LISTED)
-            .collect();
-        best.sort_by(|a, b| a.address.cmp(&b.address));
-        best
-    };
+    // Later in a session the branch's words would push out memories that match the newest turn.
+    let words = || branch.as_deref().filter(|b| git::is_task(b)).map(branch_words).unwrap_or_default();
+    let newest = turns.last().map_or_else(words, extract::short_form);
+    let memories = listed(memories, &[prompt, &newest], &ix, &scopes, found, &scanner)?;
     line["listed"] = json!(memories.len());
+    if memories.is_empty() {
+        line["skip"] = json!("no_memories");
+        return Ok(None);
+    }
     let Some((user, sent)) = message(&memories, &turns, prompt, &named, branch.as_deref(), &scanner) else {
         line["skip"] = json!("too_big");
         return Ok(None);
@@ -169,7 +173,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     let content = content.map_err(|(Fail::Strike(e) | Fail::Stop(e))| e)?;
     let reply: Value = serde_json::from_str(&content).map_err(|_| "invalid json")?;
     let ids = reply["ids"].as_array().ok_or("invalid json")?;
-    let Some((c, _)) = ids.first().and_then(Value::as_str).and_then(|id| {
+    let Some(((c, _), _)) = ids.first().and_then(Value::as_str).and_then(|id| {
         memories
             .iter()
             .zip(1..)
@@ -178,12 +182,6 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         return Ok(None);
     };
     line["memory"] = json!(c.address);
-    let drop = crate::drop_reason(c, sid, repo.as_ref())
-        .or_else(|| index::echo(c, prompt).then_some("echo"));
-    if let Some(reason) = drop {
-        line["skip"] = json!(reason);
-        return Ok(None);
-    }
     line["identifiers"] = json!(index::identifiers(c, &recall_line(c)));
     Ok(Some(json!({"address": c.address, "file": [c.mtime, c.text_hash], "cwd": input["cwd"]})))
 }
@@ -254,11 +252,65 @@ fn branch_words(branch: &str) -> String {
     format!("{name} {words} {}", words.replace('_', " "))
 }
 
+/// The memories of a request, by address, each with its text in the list. The secret scan reads each text apart, so that
+/// a secret in one cannot take another. All of `memories` are listed while they fit `LIST_CHARS`. Else they are taken until one does not fit: the matches of each of `texts` in turn, best
+/// first, then the rest in the order given. Each text has a search of its own, so a long newest turn cannot push the
+/// prompt's words out of the search terms. A memory whose line alone passes `LIST_CHARS` is left out before that.
+fn listed(
+    memories: Vec<index::Candidate>,
+    texts: &[&str],
+    ix: &index::Index,
+    scopes: &[index::Scope],
+    found: usize,
+    scanner: &scan::Scanner,
+) -> crate::Result<Vec<(index::Candidate, String)>> {
+    let mut memories: Vec<_> = memories
+        .into_iter()
+        .map(|c| {
+            let text = scanner.redact(&format!("{}: {}", c.name, c.description)).0;
+            (c, text)
+        })
+        .filter(|(_, text)| list_line(found, text).chars().count() <= LIST_CHARS)
+        .collect();
+    if fitting(&memories) < memories.len() {
+        let mut rank = HashMap::new();
+        for text in texts {
+            for c in ix.search(&index::terms(text), scopes, found)? {
+                let next = rank.len();
+                rank.entry(c.id).or_insert(next);
+            }
+        }
+        memories.sort_by_key(|(c, _)| rank.get(&c.id).copied().unwrap_or(usize::MAX));
+        memories.truncate(fitting(&memories));
+    }
+    memories.sort_by(|(a, _), (b, _)| a.address.cmp(&b.address));
+    Ok(memories)
+}
+
+/// How many of `memories`, from the first, fit a list of `LIST_CHARS` characters. Their numbers have the same digits in
+/// any order, so the count holds for the list by address too.
+fn fitting(memories: &[(index::Candidate, String)]) -> usize {
+    let mut used = 0;
+    memories
+        .iter()
+        .zip(1..)
+        .take_while(|((_, text), n)| {
+            used += list_line(*n, text).chars().count() + usize::from(*n > 1);
+            used <= LIST_CHARS
+        })
+        .count()
+}
+
+fn list_line(n: usize, text: &str) -> String {
+    format!("- m{n}: {text}")
+}
+
 /// The memory list, the named text, the checked-out branch, the session's turns newest first while they fit, and the
-/// prompt (notes call 6), with the characters of named text sent. None when the list, the system prompt, the branch and
-/// the prompt alone pass `MAX_INPUT` characters. The named text takes at most `NAMED_CHARS` of the room they leave, and never the room of `NO_TURN`.
+/// prompt (notes call 6), with the characters of named text sent. All but the list share `REST_CHARS`: None when the
+/// system prompt, the branch and the prompt alone pass it. The named text takes at most `NAMED_CHARS` of the room they
+/// leave, and never the room of `NO_TURN`.
 fn message(
-    memories: &[index::Candidate],
+    memories: &[(index::Candidate, String)],
     turns: &[turn::Turn],
     prompt: &str,
     named: &str,
@@ -268,7 +320,7 @@ fn message(
     let list: Vec<String> = memories
         .iter()
         .zip(1..)
-        .map(|(c, n)| format!("- m{n}: {}: {}", c.name, c.description))
+        .map(|((_, text), n)| list_line(n, text))
         .collect();
     let list = list.join("\n");
     let asked = scanner.redact(prompt).0;
@@ -280,7 +332,7 @@ fn message(
         )
     };
     let room_with = |system: &str, files: &str| {
-        MAX_INPUT
+        (REST_CHARS + list.chars().count())
             .checked_sub(extract::system(system).chars().count() + frame(files, "").chars().count())
             .and_then(|r| r.checked_sub(NO_TURN.chars().count()))
     };
@@ -351,7 +403,7 @@ fn take_pick(input: &Value, sid: &str) -> crate::Result<Option<(String, Value)>>
 }
 
 /// The taken pick goes to the session as its memory reads now, unless the session ledger already holds the memory, or
-/// the memory was flagged, changed or deleted after the model saw it.
+/// the memory was flagged, changed or deleted, expired, or lost its file or symbol, after the model saw it.
 fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Value)>> {
     let result: Value = serde_json::from_str(&fs::read_to_string(taken)?)?;
     let address = result["address"].as_str().ok_or("no address in the pick")?;
@@ -370,7 +422,10 @@ fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Valu
         None => return dropped("deleted"),
         Some(c) if result["file"] != json!([c.mtime, c.text_hash]) => return dropped("changed"),
         Some(c) if index::flag_note(&c, crate::now_ms() as i64).is_some() => return dropped("flagged"),
-        Some(c) => c,
+        Some(c) => match crate::drop_reason(&c, sid, repo.as_ref()) {
+            Some(reason) => return dropped(reason),
+            None => c,
+        },
     };
     crate::see(&mut s, address);
     crate::save_session(sid, &s)?;

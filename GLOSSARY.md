@@ -202,7 +202,7 @@ The one line that stands for a memory in an injection, a pick or a search result
 _Avoid_: injected line, memory line
 
 **Echo**:
-A candidate whose recall line names a path that the prompt also names, and adds at most 2 identifiers that the prompt lacks. An echo is never injected, and a pick can be one too.
+A candidate whose recall line names a path that the prompt also names, and adds at most 2 identifiers that the prompt lacks. An echo is never injected, and a pick never lists one.
 _Avoid_: repeat (that is a fact dedupe skips), skip rule (that stops a session or a prompt), duplicate
 
 **Score**:
@@ -218,7 +218,7 @@ Handing recalled memories to Claude as extra context. The hot cache is not an in
 _Avoid_: digest, push (only when contrasting with pull)
 
 **Pick**:
-The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. The tool hook also drops it when the memory was flagged, changed or deleted while the pick waited. A picked memory skips the gate. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
+The one memory, or none, that an LLM chooses for a prompt in a background job that the prompt hook starts, off the prompt path. It reaches Claude with the result of the turn's first tool call that finds it ready, never inside a subagent, and a turn with no tool call drops it. The tool hook also drops it when the memory was flagged, changed or deleted while the pick waited, or when it expired or its file or symbol is gone. A picked memory skips the gate. The model's list never holds a memory that the session ledger holds, or one that is flagged, own, expired, rotted or an echo. The list has at most 36,000 characters: when the other memories do not all fit, the matches of the prompt come first, then the matches of the newest turn, then the last changed. Picks are on only when `extract.toml` holds `pick = true`. The file that Monot writes holds that line, so a new install has picks on, and `pick = false` turns them off.
 _Avoid_: prefetch, rerank, suggestion (that is a numbered line of `monot suggestions`)
 
 **Grep match**:
@@ -323,7 +323,7 @@ A call Claude makes to one of Monot's six MCP tools: recall, remember, forget, f
 _Avoid_: self call, meta call, memory tool use
 
 **Secret scan**:
-The check every text Monot stores or sends goes through, using gitleaks' rules. A hit drops a fact; in a handoff record, in extraction's input or in a turn that `history` returns it is replaced by `[REDACTED:<rule-id>]`.
+The check every text Monot stores or sends goes through, using gitleaks' rules. A hit drops a fact; in a handoff record, in extraction's input, in a pick's request or in a turn that `history` returns it is replaced by `[REDACTED:<rule-id>]`.
 _Avoid_: sanitizer, secret filter, DLP
 
 ### Measuring

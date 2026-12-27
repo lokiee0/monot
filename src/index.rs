@@ -546,6 +546,11 @@ impl Index {
         self.listed(scopes, "", "f.address")
     }
 
+    /// `all` with the last changed first, a change read as `in_days` reads it: the order of a pick's list past its matches.
+    pub fn by_change(&self, scopes: &[Scope]) -> rusqlite::Result<Vec<Candidate>> {
+        self.listed(scopes, "", &format!("COALESCE({UPDATED_AT}, {SOURCE_AT}, {FILE_AT}) DESC, f.address"))
+    }
+
     /// The hot cache's candidates: the memories of the scopes that the used signal said yes to in `HOT_SESSIONS` or
     /// more sessions, the most sessions first, then the latest yes.
     pub fn hot(&self, scopes: &[Scope]) -> rusqlite::Result<Vec<Candidate>> {

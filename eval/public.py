@@ -2,7 +2,7 @@
 """The public eval set (eval/public/) replayed through the monot binary the way a default install behaves: the gate,
 the picks and the habit list.
 
-    python3 eval/public.py [--binary PATH] [--json OUT] [--no-picks] [--codex]
+    python3 eval/public.py [--binary PATH] [--json OUT] [--no-picks] [--codex] [--crowd N] [--cases OUT]
 
 Prints precision, false injections, carry-over and the recall hook's latency as a Markdown table, each with its count,
 for the gate alone and for the default install; --json also writes them as one JSON object. A pick needs a model, so
@@ -14,6 +14,10 @@ denominator.
 --codex writes each made-up session as a Codex transcript in a scratch CODEX_HOME and runs the hooks with --codex. A
 pick then calls the `codex` of this machine, on the account that it is logged in to, and the numbers go to
 RESULTS-codex.md and result-codex.json in eval/public/.
+
+--crowd N adds the first N memories of eval/public/crowd/<repo>.json, which are useful for no case, to each repo's scope.
+A run with a crowd changes no file in eval/public/. --cases OUT writes one JSON line per case with its labels and what
+the gate and the pick delivered.
 """
 import argparse
 import glob
@@ -28,6 +32,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from datetime import timedelta
 
 import harness
 
@@ -39,6 +44,9 @@ NO_LOGIN = "picks need a `claude` that is logged in, and %s. Run with --no-picks
 NO_CODEX = ("picks with --codex need a `codex` that is logged in, and %s. Run with --codex --no-picks to replay the gate "
             "alone, with no model call.")
 ORIGINS = ("gate", "pick")
+CROWD_MAX = 180
+# A crowd memory as a file of the set's memory format.
+CROWD_FILE = "---\nname: %s\ndescription: %s\nmetadata:\n  type: %s\nsource: %s-00 %s\n---\n\n%s\n"
 # The reader of Codex transcripts needs "paginated", and the oldest Codex that Monot runs in is 0.157.0.
 CODEX_VERSION = "0.174.0"
 
@@ -62,6 +70,24 @@ def load(root=SET):
     if named - set(memories):
         sys.exit("labels name memories that the set does not hold: %s" % ", ".join(sorted(named - set(memories))))
     return memories, sorted(sessions, key=lambda s: s["first"])
+
+
+def crowd_memories(root, n, before, folder):
+    """The first `n` memories of each crowd/<repo>.json of `root`, each written into `folder` as a memory file and
+    returned by its address, crowd/<repo>/<name>. Their `source` dates are the 30 days before the time `before`."""
+    out = {}
+    for path in glob.glob(os.path.join(root, "crowd", "*.json")):
+        repo = os.path.basename(path)[:-5]
+        with open(path, encoding="utf-8") as fh:
+            crowd = json.load(fh)
+        for i, m in enumerate(crowd[:n]):
+            address = "crowd/%s/%s" % (repo, m["name"])
+            out[address] = os.path.join(folder, address + ".md")
+            os.makedirs(os.path.dirname(out[address]), exist_ok=True)
+            with open(out[address], "w", encoding="utf-8") as fh:
+                date = (before - timedelta(days=1 + i % 30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                fh.write(CROWD_FILE % (m["name"], m["description"], m["type"], repo, date, m["body"]))
+    return out
 
 
 def codex_item(name, args, output, cwd, call):
@@ -147,7 +173,7 @@ def as_codex(sessions, folder, account=None):
 def scope_of(address):
     """The repo whose sessions can recall the memory at a set address, None for a global memory."""
     parts = address.split("/")
-    return None if parts[0] == "global" else parts[1] if parts[0] == "builtin" else parts[0]
+    return None if parts[0] == "global" else parts[1] if parts[0] in ("builtin", "crowd") else parts[0]
 
 
 def scratch_dir():
@@ -380,7 +406,8 @@ def pick_jobs(sessions, events, models, waits):
     `waits` holds what the replay got when it waited for the job of each case, and `errors` counts the jobs that did
     not end cleanly, by kind: `failed` when the job logged an error, `timed_out` when it logged nothing in
     `harness.PICK_WAIT` seconds, and `missing` when the prompt hook logged nothing, so no job began. A job's error
-    text can hold a path, so it goes to stderr and not into the result."""
+    text can hold a path, so it goes to stderr and not into the result. `ms` is the median and the 90th percentile of
+    the time of a job that called the model, from its start to its result."""
     jobs = [e for e in events if e.get("event") == "pick"]
     with_tool = {(s["sid"], "t%d" % i) for s in sessions for i, t in enumerate(s["turns"]) if t.get("tool_at")}
     ready = [j for j in jobs if j.get("memory") and not j.get("skip")]
@@ -394,10 +421,12 @@ def pick_jobs(sessions, events, models, waits):
         if kind:
             errors[kind] += 1
             print("pick job %s %s %s: %s" % (sid, prompt, kind, (line or {}).get("error", "no log line")), file=sys.stderr)
+    ms = [j["ms"] for j in jobs if j.get("tokens_in")]
     return dict(jobs=len(jobs), model_calls=len(models), model=", ".join(sorted(set(models))),
                 tokens_in=sum(j.get("tokens_in", 0) for j in jobs), tokens_out=sum(j.get("tokens_out", 0) for j in jobs),
                 delivered=sum(e.get("event") == "deliver" for e in events),
                 chose_none=sum(not j.get("memory") and not j.get("skip") for j in jobs),
+                ms=dict(p50=harness.pct(ms, 0.5), p90=harness.pct(ms, 0.9)),
                 dropped={k: n for k, n in sorted(dropped.items()) if n}, errors=dict(sorted(errors.items())))
 
 
@@ -468,17 +497,25 @@ def view(m, r):
         binary_errors=len(r["errors"]))
 
 
-def numbers(version, memories, sessions, gate, default=None, seconds=None):
+def case_lines(sessions, r):
+    """One object per case of the replay `r`: its session and prompt, its labels, and what each origin delivered."""
+    return [dict(session=s["sid"], prompt_id=t["prompt_id"], useful=label["useful"],
+                 near_miss=label.get("near_miss", []), **r["got"][s["sid"], i])
+            for s in sessions for i, t in enumerate(s["turns"]) if t["real"]
+            for label in [s["labels"]["prompts"][t["prompt_id"]]]]
+
+
+def numbers(version, memories, sessions, gate, default=None, seconds=None, crowd=0):
     """The object that --json writes: the binary's version, the UTC date and the platform of the run, the set's counts,
     whether picks ran and with which model, and the numbers of the two replays: `gate` for the gate alone, `default`
-    for the default install."""
+    for the default install. `crowd` is the number of crowd memories that each repo got, on top of `memories`."""
     m = measure(sessions, gate)
     return dict(
         version=version, date=time.strftime("%Y-%m-%d", time.gmtime()),
         platform="%s %s" % (platform.system(), platform.machine()),
         set=dict(repos=len({s["repo"] for s in sessions}), sessions=len(sessions), memories=len(memories),
                  cases=m["prompts"], nothing_cases=m["nothing"], near_miss_cases=m["near_miss_prompts"],
-                 handoff_pairs=m["pairs"], other_task_pairs=m["other_task"]),
+                 handoff_pairs=m["pairs"], other_task_pairs=m["other_task"], **(dict(crowd=crowd) if crowd else {})),
         picks=dict(default["jobs"], ran=True, seconds=seconds) if default else dict(ran=False),
         gate_alone=view(m, gate),
         default_install=view(measure(sessions, default), default) if default else None)
@@ -537,8 +574,9 @@ def table(n):
         "Monot %s on the public eval set%s, run on %s (UTC) on %s, %s."
         % (n["version"], " as Codex sessions" if codex else "", n["date"], n["platform"],
            "picks by %s" % p["model"] if p["ran"] else "no picks"),
-        "", "The set: %d repos, %d sessions, %d memories, %d cases, %d handoff pairs."
-        % (s["repos"], s["sessions"], s["memories"], s["cases"], s["handoff_pairs"]),
+        "", "The set: %d repos, %d sessions, %d memories, %d cases, %d handoff pairs%s."
+        % (s["repos"], s["sessions"], s["memories"], s["cases"], s["handoff_pairs"],
+           ", and %d crowd memories in each repo" % s["crowd"] if s.get("crowd") else ""),
         "", "| Number | Gate alone | Default install: gate, picks and habit list | What is counted |", "|---|---|---|---|"]
         + ["| %s | %s | %s | %s |" % (k, gate[k], default[k], what[k]) for k in gate] + ["", picks])
     return text.replace("Claude", "Codex") if codex else text
@@ -552,7 +590,12 @@ def main(argv=None, root=SET):
     p.add_argument("--codex", action="store_true",
                    help="replay the set as Codex sessions; picks call your own `codex`, and the numbers go to "
                         "RESULTS-codex.md and result-codex.json in eval/public/")
+    p.add_argument("--crowd", metavar="N", type=int, default=0,
+                   help="add the first N crowd memories (0 to %d) to each repo" % CROWD_MAX)
+    p.add_argument("--cases", metavar="OUT", help="also write one JSON line per case to OUT")
     args = p.parse_args(argv)
+    if not 0 <= args.crowd <= CROWD_MAX:
+        p.error("--crowd takes 0 to %d" % CROWD_MAX)
     binary = os.path.abspath(args.binary)
     if not os.path.isfile(binary):
         sys.exit('no binary at %s; run cargo build --release --locked, or pass an installed one: --binary "$(command -v monot)"' % binary)
@@ -560,14 +603,16 @@ def main(argv=None, root=SET):
     memories, sessions = load(root)
     with tempfile.TemporaryDirectory() as folder:
         if args.codex:
-            args.json = args.json or os.path.join(root, "result-codex.json")
+            args.json = args.json or (None if args.crowd else os.path.join(root, "result-codex.json"))
             sessions = as_codex(sessions, folder, None if args.no_picks else codex_account(codex_auth()))
+        crowd = crowd_memories(root, args.crowd, sessions[0]["first"], os.path.join(folder, "crowd"))
+        placed = {**memories, **crowd}
         default, began = None, time.time()
         if not args.no_picks:
-            default = replay(binary, memories, sessions, root, picks=True, codex=args.codex)
+            default = replay(binary, placed, sessions, root, picks=True, codex=args.codex)
         seconds = round(time.time() - began)
-        gate = replay(binary, memories, sessions, root, codex=args.codex)
-        n = numbers(version, memories, sessions, gate, default, seconds)
+        gate = replay(binary, placed, sessions, root, codex=args.codex)
+        n = numbers(version, memories, sessions, gate, default, seconds, args.crowd)
     if args.codex:
         n["coding_agent"] = "codex"
     print(table(n))
@@ -577,7 +622,10 @@ def main(argv=None, root=SET):
         with open(args.json, "w") as fh:
             json.dump(n, fh, indent=2)
             fh.write("\n")
-    if args.codex:
+    if args.cases:
+        with open(args.cases, "w") as fh:
+            fh.writelines(json.dumps(line) + "\n" for line in case_lines(sessions, default or gate))
+    if args.codex and not args.crowd:
         with open(os.path.join(root, "RESULTS-codex.md"), "w") as fh:
             fh.write(table(n) + "\n")
 

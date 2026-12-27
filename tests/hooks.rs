@@ -4242,7 +4242,7 @@ fn a_flagged_memory_is_left_out_of_the_pick_list() {
 }
 
 #[test]
-fn the_pick_input_fits_32000_characters_and_cuts_the_oldest_turns_first() {
+fn a_pick_request_past_its_list_fits_24000_characters_and_cuts_the_oldest_turns_first() {
     let w = World::new("pick-size");
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
@@ -4260,8 +4260,8 @@ fn the_pick_input_fits_32000_characters_and_cuts_the_oldest_turns_first() {
     assert_eq!((&line["memory"], &line["skip"]), (&Value::Null, &Value::Null), "{line}");
     let body = &p.requests()[0].1;
     let sent = body["messages"][1]["content"].as_str().unwrap();
-    let chars = PICK_SYSTEM.chars().count() + sent.chars().count();
-    assert!((30_000..=32_000).contains(&chars), "{chars} characters");
+    let chars = PICK_SYSTEM.chars().count() + sent.chars().count() - list_chars(sent);
+    assert!((22_000..=24_000).contains(&chars), "{chars} characters besides the list");
     let (newest, older) = (sent.find("[user] turn-39").unwrap(), sent.find("[user] turn-38").unwrap());
     assert!(newest < older, "newest turn first");
     assert!(!sent.contains("turn-00 "), "the oldest turns are cut");
@@ -4270,7 +4270,7 @@ fn the_pick_input_fits_32000_characters_and_cuts_the_oldest_turns_first() {
     prompt(&w, "S", "p3", "what changed in the walrus export header since yesterday");
     pick_line(&w, "p3");
     let sent = p.requests()[1].1["messages"][1]["content"].as_str().unwrap().to_string();
-    assert_eq!(PICK_SYSTEM.chars().count() + sent.chars().count(), 32_000, "the newest turn alone is cut to the room left");
+    assert_eq!(PICK_SYSTEM.chars().count() + sent.chars().count() - list_chars(&sent), 24_000, "the newest turn alone is cut to the room left");
     assert!(sent.contains("\n[user] turn-big asks\n[assistant] Walrus. ") && sent.ends_with("\n\n## Prompt\nwhat changed in the walrus export header since yesterday"));
 
     let w = World::new("pick-big");
@@ -4279,14 +4279,36 @@ fn the_pick_input_fits_32000_characters_and_cuts_the_oldest_turns_first() {
     for i in 0..40 {
         w.memory(&repo, &format!("note-{i:03}"), "decision", "", &format!("Note {i:03}: {}", "the walrus export keeps one rule here. ".repeat(21)), "Body.");
     }
-    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    let p = Provider::start(vec![answer(json!({"ids": []}))]);
     picks_on(&w, &p);
-    prompt(&w, "S", "p2", "what changed in the walrus export header since yesterday");
+    prompt(&w, "S", "p4", "what changed in the walrus export header since yesterday");
+    assert_eq!(pick_line(&w, "p4")["listed"], 40);
+    let list = list_chars(p.requests()[0].1["messages"][1]["content"].as_str().unwrap());
+    assert!((30_000..=36_000).contains(&list), "a long list takes none of the other room: {list}");
+    prompt(&w, "S", "p2", &format!("what changed in the walrus export header since yesterday {}", "walrus ".repeat(3_500)));
     let line = pick_line(&w, "p2");
     assert_eq!((&line["skip"], &line["memory"], &line["tokens_in"]), (&json!("too_big"), &Value::Null, &json!(0)), "{line}");
-    assert!(p.requests().is_empty(), "no call");
+    assert_eq!(p.requests().len(), 1, "no call");
     assert!(!pick_file(&w, "S", "p2.running").exists() && !pick_file(&w, "S", "p2.json").exists());
-    assert_eq!(session_of(&w, "S")["picks"], Value::Null, "a too_big input does not count");
+    assert_eq!(session_of(&w, "S")["picks"], 1, "a too_big input does not count");
+}
+
+/// The `- m1: ...` lines of a pick request.
+fn list_lines(sent: &str) -> Vec<String> {
+    sent.lines().filter(|l| l.starts_with("- m")).map(String::from).collect()
+}
+
+/// The characters of the memory list of a pick request.
+fn list_chars(sent: &str) -> usize {
+    list_lines(sent).join("\n").chars().count()
+}
+
+/// Memories that share no word with a test's prompt or turns, about 900 characters each in a pick's list.
+fn long_notes(w: &World, repo: &Path, n: usize) {
+    for i in 0..n {
+        let text = format!("Job {i} {}", "lorem ".repeat(150));
+        w.memory(repo, &format!("note-{i:02}"), "project", "updated: E 2026-02-01T00:00:00Z\n", &text, "Body.");
+    }
 }
 
 /// Every `pick` line of one prompt, once the jobs have logged `n` of them.
@@ -4492,7 +4514,7 @@ fn a_file_led_prompt_sends_its_documents_after_the_scan_under_one_cap() {
 }
 
 #[test]
-fn the_named_text_takes_only_the_room_the_memory_list_and_prompt_leave() {
+fn the_named_text_takes_only_the_room_the_prompt_leaves() {
     let w = World::new("pick-named-room");
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
@@ -4502,86 +4524,155 @@ fn the_named_text_takes_only_the_room_the_memory_list_and_prompt_leave() {
     put(&w.folder.join("docs/plan.md"), &"p".repeat(20_000));
     let p = Provider::start(vec![answer(json!({"ids": []}))]);
     picks_on(&w, &p);
-    let (line, system, text) = named_pick(&w, &p, "S", "s1", "read docs/plan.md");
+    let (line, system, text) = named_pick(&w, &p, "S", "s1", &format!("read docs/plan.md {}", "walrus".repeat(3_200)));
     let user = p.requests()[0].1["messages"][1]["content"].as_str().unwrap().to_string();
     let sent = text.unwrap().chars().count();
     assert_eq!((&line["skip"], &line["named_sent"]), (&Value::Null, &json!(sent)), "{line}");
-    assert!((2_500..3_500).contains(&sent), "7. about 3,000 characters of room: {sent}");
-    assert_eq!(system.chars().count() + user.chars().count(), 32_000, "7. the text fills the room and no more");
+    assert!((2_500..5_000).contains(&sent), "7. less room than the cap: {sent}");
+    assert_eq!(system.chars().count() + user.chars().count() - list_chars(&user), 24_000, "7. the text fills the room and no more");
 }
 
 #[test]
-fn past_50_memories_a_pick_lists_the_50_that_best_match_the_prompt_and_the_newest_turn() {
-    let w = World::new("pick-short");
+fn a_pick_lists_all_of_200_memories_that_fit() {
+    let w = World::new("pick-all");
     w.branch("feat/x");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
-    w.memory(&repo, "kiwi-checksum", "gotcha", "", "Kiwi importer skips records without a checksum", "Kiwi importer skips each record that has no checksum.");
-    w.memory(&repo, "walrus-header", "decision", "", "Walrus export puts header row first", "Header row comes first.");
-    w.memory(&repo, "zebra-lamp", "project", "", "Zebra lamps glow green", "Zebra lamps glow green.");
-    let fillers = |n: std::ops::Range<usize>| {
-        for i in n {
-            let text = format!("Export job {i} writes rows nightly.");
-            w.memory(&repo, &format!("note-{i:02}"), "project", "", &text, &text);
-        }
-    };
-    fillers(0..47);
-    let p = Provider::start(vec![answer(json!({"ids": []})), answer(json!({"ids": ["m1"]})), answer(json!({"ids": []}))]);
+    for i in 0..200 {
+        let text = format!("Export job {i} writes rows nightly.");
+        w.memory(&repo, &format!("note-{i:03}"), "project", "", &text, &text);
+    }
+    let p = Provider::start(vec![answer(json!({"ids": ["m200"]}))]);
     picks_on(&w, &p);
-    let ask = "why does the walrus export drop the header row today";
-    transcript(&w, "S", &[
-        user("light the zebra lamps"),
-        said("Lit.", None),
-        user("set up the kiwi importer"),
-        said("Set it up.", None),
-        user(ask),
-    ]);
-    let listed = |n: usize| -> Vec<String> {
-        let sent = p.requests()[n].1["messages"][1]["content"].as_str().unwrap().to_string();
-        sent.lines().filter(|l| l.starts_with("- m")).map(String::from).collect()
-    };
-    let job = |id: &str| {
-        let input = json!({"session_id": "S", "prompt_id": id, "cwd": w.folder, "prompt": ask, "transcript_path": w.root.join("S.jsonl")});
-        w.run(&["pick", "--job"], &input.to_string());
-    };
-
-    job("p1");
+    transcript(&w, "S", &[]);
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
     let line = pick_line(&w, "p1");
-    assert_eq!((&line["memories"], &line["listed"]), (&json!(50), &json!(50)), "{line}");
-    let lines = listed(0);
-    assert_eq!(lines.len(), 50);
-    assert_eq!(lines[49], "- m50: zebra-lamp: Zebra lamps glow green", "50 memories all go in");
-
-    fillers(47..57);
-    job("p2");
-    let line = pick_line(&w, "p2");
-    let lines = listed(1);
-    assert_eq!((&line["memories"], &line["listed"]), (&json!(60), &json!(lines.len())), "{line}");
-    assert_eq!(lines.len(), 50);
-    assert_eq!(lines[0], "- m1: kiwi-checksum: Kiwi importer skips records without a checksum", "the newest turn's words count");
-    assert_eq!(lines[49], "- m50: walrus-header: Walrus export puts header row first", "the prompt's words count");
-    assert!(lines.iter().all(|l| !l.contains("zebra")), "a memory that shares no word with the prompt or the newest turn is left out");
-    let names: Vec<&str> = lines.iter().map(|l| l.split(": ").nth(1).unwrap()).collect();
-    assert!(names.windows(2).all(|n| n[0] < n[1]), "by address: {names:?}");
-    assert!(lines.iter().enumerate().all(|(k, l)| l.starts_with(&format!("- m{}: ", k + 1))), "numbered in that order");
-    assert_eq!(line["memory"], "github.com/someone/app/kiwi-checksum", "the ids number the short list");
-
-    fs::write(w.home.join(".monot/sessions/S.json"), json!({"ledger": ["github.com/someone/app/kiwi-checksum"]}).to_string()).unwrap();
-    job("p3");
-    let line = pick_line(&w, "p3");
-    let lines = listed(2);
-    assert_eq!((&line["memories"], &line["listed"]), (&json!(60), &json!(50)), "{line}");
-    assert!(lines.iter().all(|l| !l.contains("kiwi")), "the ledger's memory leaves the 50 and the next match fills its place");
+    assert_eq!((&line["memories"], &line["listed"], &line["left_out"]), (&json!(200), &json!(200), &json!({})), "{line}");
+    let lines = list_lines(p.requests()[0].1["messages"][1]["content"].as_str().unwrap());
+    assert_eq!(lines.len(), 200);
+    assert!(lines.iter().enumerate().all(|(k, l)| l.starts_with(&format!("- m{}: note-{k:03}: ", k + 1))), "by address: {lines:?}");
+    assert_eq!(line["memory"], "github.com/someone/app/note-199", "{line}");
 }
 
 #[test]
-fn past_50_memories_the_branch_words_count_only_while_the_session_has_no_earlier_turn() {
+fn a_list_of_exactly_36000_characters_goes_whole_and_one_more_leaves_a_memory_out() {
+    let w = World::new("pick-edge");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    // 40 lines of 899 characters and 39 line ends are 35,999 characters; `extra` go to the last line, `first` ends line 1.
+    let fill = |extra: usize, first: &str| {
+        for i in 0..40 {
+            let head = format!("- m{}: note-{i:02}: ", i + 1).chars().count();
+            let end = if i == 0 { first } else { "" };
+            let text = "é".repeat(899 - head - end.len() + if i == 39 { extra } else { 0 }) + end;
+            w.memory(&repo, &format!("note-{i:02}"), "project", "updated: E 2026-02-01T00:00:00Z\n", &text, "Body.");
+        }
+    };
+    let p = Provider::start((0..3).map(|_| answer(json!({"ids": []}))).collect());
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    // The scan puts `[REDACTED:monot-named-secret]` in place of `1234`, 25 characters more, and the list counts those.
+    let secret = " PASSWORD=1234";
+    for (n, (extra, first, listed, chars)) in [(1, "", 40, 36_000), (2, "", 39, 35_099), (1, secret, 39, 35_124)].into_iter().enumerate() {
+        fill(extra, first);
+        let id = format!("p{n}");
+        prompt(&w, "S", &id, "why does the walrus export drop the header row today");
+        let line = pick_line(&w, &id);
+        assert_eq!((&line["memories"], &line["listed"]), (&json!(40), &json!(listed)), "{line}");
+        assert_eq!(list_chars(p.requests()[n].1["messages"][1]["content"].as_str().unwrap()), chars);
+    }
+}
+
+#[test]
+fn a_memory_longer_than_the_list_hides_no_other_memory() {
+    let w = World::new("pick-giant");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "a-giant", "project", "", &format!("The walrus export header row {}", "lorem ".repeat(7_000)), "Body.");
+    w.memory(&repo, "walrus-header", "decision", "", "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
+    let line = pick_line(&w, "p1");
+    assert_eq!((&line["memories"], &line["listed"], &line["memory"]), (&json!(2), &json!(1), &json!(WALRUS)), "{line}");
+}
+
+#[test]
+fn a_pick_with_no_memory_to_list_calls_no_model() {
+    let w = World::new("pick-empty");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "walrus-header", "decision", "", "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    fs::create_dir_all(w.home.join(".monot/sessions")).unwrap();
+    fs::write(w.home.join(".monot/sessions/S.json"), json!({"ledger": [WALRUS]}).to_string()).unwrap();
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
+    let line = pick_line(&w, "p1");
+    assert_eq!((&line["skip"], &line["listed"], &line["memory"]), (&json!("no_memories"), &json!(0), &Value::Null), "{line}");
+    assert!(p.requests().is_empty() && log_of(&w, "error").is_empty());
+    assert_eq!(session_of(&w, "S")["picks"].as_u64().unwrap_or(0), 0, "it does not count toward pick_cap");
+    let (out, code) = why(&w, &[]);
+    assert!(code == 0 && !out.contains("no_memories"), "{out}");
+}
+
+#[test]
+fn a_secret_in_a_hand_edited_memory_never_reaches_the_model_through_the_list() {
+    let w = World::new("pick-list-secret");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let token = format!("ghp_{}", "Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8");
+    w.memory(&repo, "a-lamp", "project", "", "Lamps glow green", "Lamps glow green.");
+    w.memory(&repo, "b-push", "pointer", "", &format!("CI pushes with {token} at night"), "See the CI settings.");
+    w.memory(&repo, "c-lamp", "project", "", "Lamps glow red", "Lamps glow red.");
+    let p = Provider::start(vec![answer(json!({"ids": []}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
+    pick_line(&w, "p1");
+    let body = p.requests()[0].1.to_string();
+    assert!(!body.contains(&token), "{body}");
+    let lines = list_lines(p.requests()[0].1["messages"][1]["content"].as_str().unwrap());
+    let want = ["- m1: a-lamp: Lamps glow green", "- m2: b-push: CI pushes with [REDACTED:github-pat] at night", "- m3: c-lamp: Lamps glow red"];
+    assert_eq!(lines, want, "the other lines stay whole");
+}
+
+#[test]
+fn a_long_newest_turn_cannot_push_the_prompts_memory_out_of_a_full_list() {
+    let w = World::new("pick-budget");
+    w.branch("feat/x");
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    let changed = |day: &str| format!("updated: E {day}T00:00:00Z\n");
+    w.memory(&repo, "zz-header", "decision", &changed("2025-01-01"), "Walrus export puts header row first", "Header row comes first.");
+    w.memory(&repo, "kiwi-checksum", "gotcha", &changed("2025-01-01"), "Kiwi importer reads src/mod3/file3.rs", "Kiwi importer reads src/mod3/file3.rs.");
+    w.memory(&repo, "new-lamp", "project", &changed("2026-03-01"), "Lamps glow green", "Lamps glow green.");
+    w.memory(&repo, "old-lamp", "project", &changed("2025-06-01"), "Lamps glow red", "Lamps glow red.");
+    long_notes(&w, &repo, 60);
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    picks_on(&w, &p);
+    let paths: Vec<String> = (0..60).map(|i| format!("src/mod{i}/file{i}.rs")).collect();
+    transcript(&w, "S", &[user(&format!("read {}", paths.join(" "))), said("Read.", None)]);
+    prompt(&w, "S", "p1", "why does the walrus header come last");
+    let line = pick_line(&w, "p1");
+    let lines = list_lines(p.requests()[0].1["messages"][1]["content"].as_str().unwrap());
+    assert_eq!((&line["memories"], &line["listed"]), (&json!(64), &json!(lines.len())), "{line}");
+    let names: Vec<&str> = lines.iter().map(|l| l.split(": ").nth(1).unwrap()).collect();
+    assert!(names.contains(&"zz-header"), "only the prompt matches it: {names:?}");
+    let chars = lines.join("\n").chars().count();
+    assert!((35_000..=36_000).contains(&chars) && lines.len() < 64, "full: {chars} characters");
+    assert!(names.contains(&"kiwi-checksum"), "only the newest turn matches it: {names:?}");
+    assert!(names.contains(&"new-lamp") && !names.contains(&"old-lamp"), "then the last changed first: {names:?}");
+    assert!(names.windows(2).all(|n| n[0] < n[1]), "by address: {names:?}");
+    assert!(lines.iter().enumerate().all(|(k, l)| l.starts_with(&format!("- m{}: ", k + 1))), "numbered in that order");
+    assert_eq!(line["memory"], "github.com/someone/app/kiwi-checksum", "the ids number the list");
+}
+#[test]
+fn in_a_full_list_the_branch_words_count_only_while_the_session_has_no_earlier_turn() {
     let w = World::new("pick-branch-words");
     let repo = w.home.join(".monot/repos/github.com/someone/app");
-    w.memory(&repo, "zebra-lamp", "project", "", "Zebra lamps glow green", "Zebra lamps glow green. Each one has a `kiwi_id`.");
-    for i in 0..60 {
-        let text = format!("Export job {i} writes rows nightly.");
-        w.memory(&repo, &format!("note-{i:02}"), "project", "", &text, &text);
-    }
+    w.memory(&repo, "zebra-lamp", "project", "updated: E 2025-01-01T00:00:00Z\n", "Zebra lamps glow green", "Zebra lamps glow green. Each one has a `kiwi_id`.");
+    long_notes(&w, &repo, 60);
     let p = Provider::start((0..4).map(|_| answer(json!({"ids": []}))).collect());
     picks_on(&w, &p);
     let ask = "why does the export write no rows";
@@ -4591,7 +4682,7 @@ fn past_50_memories_the_branch_words_count_only_while_the_session_has_no_earlier
         let input = json!({"session_id": "S", "prompt_id": format!("p{n}"), "cwd": w.folder, "prompt": ask, "transcript_path": w.root.join("S.jsonl")});
         w.run(&["pick", "--job"], &input.to_string());
         let sent = p.requests()[n].1["messages"][1]["content"].as_str().unwrap().to_string();
-        assert_eq!(sent.lines().filter(|l| l.starts_with("- m")).count(), 50, "{sent}");
+        assert!(list_lines(&sent).len() < 61, "a full list");
         sent.contains(": zebra-lamp: ")
     };
     assert!(lists_the_lamp(0, "someone/fix-zebra-lamps", &[]), "the branch is the only clue to the task");
@@ -4709,7 +4800,7 @@ fn pick_cap_in_extract_toml_sets_the_calls_a_session_makes() {
 }
 
 #[test]
-fn own_expired_rot_and_echo_drop_a_pick() {
+fn a_pick_lists_no_own_expired_rotted_or_echo_memory() {
     let w = World::new("pick-drop");
     w.branch("feat/x");
     fs::create_dir_all(w.folder.join(".scratch/x")).unwrap();
@@ -4720,18 +4811,20 @@ fn own_expired_rot_and_echo_drop_a_pick() {
     w.memory(&repo, "b-expired", "state", &format!("{old}expires: 2020-01-01\n"), "An old state", "PR #345 waits for review.");
     w.memory(&repo, "c-rot", "pointer", old, "The walrus code", "The walrus export lives in src/gone.py.");
     w.memory(&repo, "d-echo", "pointer", old, "The walrus map", "The walrus migration map lives in .scratch/x/map.md");
-    let p = Provider::start(["m1", "m2", "m3", "m4"].iter().map(|m| answer(json!({"ids": [m]}))).collect());
+    w.memory(&repo, "e-header", "decision", old, "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
     picks_on(&w, &p);
     transcript(&w, "S", &[]);
-    for (n, (stem, reason)) in [("a-own", "own"), ("b-expired", "expired"), ("c-rot", "rot"), ("d-echo", "echo")].iter().enumerate() {
-        let id = format!("p{n}");
-        prompt(&w, "S", &id, "read .scratch/x/map.md and plan the walrus migration");
-        let line = pick_line(&w, &id);
-        assert_eq!((&line["memory"], &line["skip"]), (&json!(format!("github.com/someone/app/{stem}")), &json!(reason)), "{line}");
-        assert!(!pick_file(&w, "S", &format!("{id}.json")).exists() && !pick_file(&w, "S", &format!("{id}.running")).exists(), "{reason}");
-    }
+    prompt(&w, "S", "p1", "read .scratch/x/map.md and plan the walrus migration");
+    let line = pick_line(&w, "p1");
+    let lines = list_lines(p.requests()[0].1["messages"][1]["content"].as_str().unwrap());
+    assert_eq!(lines, ["- m1: e-header: The walrus export puts the header row first"]);
+    assert_eq!((&line["memories"], &line["listed"]), (&json!(5), &json!(1)), "{line}");
+    assert_eq!(line["left_out"], json!({"own": 1, "expired": 1, "rot": 1, "echo": 1}), "{line}");
+    assert_eq!((&line["memory"], &line["skip"]), (&json!("github.com/someone/app/e-header"), &Value::Null), "{line}");
+    let out = w.hook(&["deliver"], "S", json!({"prompt_id": "p1", "tool_name": "Bash"}));
+    assert!(out.contains("github.com/someone/app/e-header: "), "{out}");
 }
-
 /// Spec 6.2 check 4 (issue 37): a built-in memory whose `metadata.originSessionId` is the session is its own, so
 /// recall drops it there. Another session still gets it.
 #[test]
@@ -4897,6 +4990,30 @@ fn a_waiting_pick_is_dropped_when_its_memory_was_flagged_changed_or_deleted() {
         let row = format!("pick walrus-header not delivered, the memory was {reason} while the pick waited\n");
         assert_eq!(got.matches(&row).count(), rows, "{reason}: {out}");
     }
+}
+
+#[test]
+fn a_waiting_pick_is_dropped_when_the_file_it_points_to_is_gone() {
+    let w = World::new("deliver-rot");
+    w.branch("feat/x");
+    fs::create_dir_all(w.folder.join(".scratch/x")).unwrap();
+    let map = w.folder.join(".scratch/x/map.md");
+    fs::write(&map, "").unwrap();
+    let repo = w.home.join(".monot/repos/github.com/someone/app");
+    w.memory(&repo, "walrus-header", "pointer", "source: E 2026-01-02T03:04:05Z\n", "Where the walrus map is", "The walrus map is in `.scratch/x/map.md`.");
+    let p = Provider::start(vec![answer(json!({"ids": ["m1"]}))]);
+    picks_on(&w, &p);
+    transcript(&w, "S", &[]);
+    prompt(&w, "S", "p1", "please continue with the next thing on the list for today");
+    assert_eq!(pick_line(&w, "p1")["memory"], WALRUS);
+    fs::remove_file(&map).unwrap();
+
+    assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": "p1"})), "");
+    let drops = log_of(&w, "pick_drop");
+    assert_eq!((drops.len(), &drops[0]["memory"], &drops[0]["reason"]), (1, &json!(WALRUS), &json!("rot")));
+    assert!(log_of(&w, "deliver").is_empty() && log_of(&w, "error").is_empty());
+    let (out, _) = why(&w, &[]);
+    assert!(squeezed(&out).contains("pick walrus-header the path or the code symbol it points to is gone\n"), "{out}");
 }
 
 #[test]
