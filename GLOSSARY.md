@@ -34,6 +34,10 @@ _Avoid_: short path, broken pointer, moved file
 A fact about the current status or next step of a ticket, PR, branch or release. It expires.
 _Avoid_: progress, status note
 
+**Merge read**:
+The background work that reads, from local Git only, which pull requests the trunk of the session's repo holds. The trunk is `origin/main` or `origin/master`, else `main` or `master`. A commit subject that starts with `Merge pull request #182 from` counts for every memory. Inside a merged branch it counts only when the owner after `from` is the owner of the repo. A first-parent subject that ends with `(#182)` is a squash merge and counts only for a memory that calls #182 a pull request, because people write issue numbers there too. It never fetches and writes `github/merged.json` in the home. It starts at session start and after a turn, in every repo, and needs no `gh`. A repo with a remote that names another repo may be a fork, so it gets no merges.
+_Avoid_: git scan, sync
+
 **Gotcha**:
 A fact about surprising behavior someone discovered.
 _Avoid_: lesson, tip, warning
@@ -198,7 +202,7 @@ The part of the gate that lets a candidate through, whatever its score, when its
 _Avoid_: identifier route (that pushes a handoff record), identifier boost
 
 **Recall line**:
-The one line that stands for a memory in an injection, a pick or a search result: its type, date and address, then its body or its description. When the GitHub check knows the status of an issue or a pull request that the memory names, the line ends with it.
+The one line that stands for a memory in an injection, a pick or a search result: its type, date and address, then its body or its description. When the GitHub check knows the status of an issue or a pull request that the memory names, or the merge read knows that it was merged, the line ends with it.
 _Avoid_: injected line, memory line
 
 **Echo**:
@@ -515,7 +519,7 @@ The background work that looks for a newer release and installs it. It has two s
 _Avoid_: auto-updater, upgrade, sync
 
 **GitHub check**:
-Off until the `github` line of `extract.toml` lists the repo. The background work that asks GitHub, through the user's own `gh`, for the status of the issues and pull requests that the memories of a session's repo name: open, closed, merged, or closed without a merge. It starts at session start and after a turn, never on the prompt path, and it writes only `github/state.json` in the home, never a memory. A recall line and a read by address show the stored status with the time of its check. After 1 hour the status expires, and the line calls it the last known status until the next check that succeeds. It does the same when a later check of that issue or pull request fails. A status from before the memory's last change is not shown.
+Off until the `github` line of `extract.toml` lists the repo. The background work that asks GitHub, through the user's own `gh`, for the status of the issues and pull requests that the memories of a session's repo name: open, closed, merged, or closed without a merge. It starts at session start and after a turn, never on the prompt path, and it writes only `github/state.json` in the home, never a memory. A recall line and a read by address show the stored status with the time of its check. After 1 hour the status expires, and the line calls it the last known status until the next check that succeeds. It does the same when a later check of that issue or pull request fails. A status from before the memory's last change is not shown. A merge after the memory's own time, which is the later time of its `updated` and `source` lines (else its file's), shows as `merged in local Git`, unless GitHub was asked after the merge.
 _Avoid_: sync, issue tracking, live status
 
 **Binary step**:

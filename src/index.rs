@@ -295,6 +295,13 @@ pub fn changed_at(c: &Candidate) -> &str {
     stamp.split_whitespace().nth(1).unwrap_or("")
 }
 
+/// The time in milliseconds of what a memory states, for a merge: the later time of `updated` and `source`, else `file`.
+/// Extraction writes the file long after the session saw the status, so the file's time is often past a merge.
+pub fn own_time(source: &str, updated: &str, file: i64) -> i64 {
+    let at = |stamp: &str| record::parse_iso(stamp.split_whitespace().nth(1)?);
+    at(source).max(at(updated)).map_or(file, |secs| secs as i64 * 1000)
+}
+
 /// The repo's preferences, each with its file, in the order of the habit list: by rank, then the newest change first.
 pub fn repo_rules(home: &Path, memories: Vec<Candidate>, own: &str, now: i64) -> Vec<(Memory, Candidate)> {
     let file = |address: &str| parse(&fs::read_to_string(home.join("repos").join(format!("{address}.md"))).unwrap_or_default());
@@ -576,7 +583,9 @@ impl Index {
 
     fn candidate(&self, r: &rusqlite::Row) -> rusqlite::Result<Candidate> {
         let mut c = candidate(r)?;
-        c.github = self.checks.status(&c.address, &c.text(), c.mtime / 1_000_000, github::STATUS_CHARS);
+        let file = c.mtime / 1_000_000;
+        let own = own_time(&c.source, &c.updated, file);
+        c.github = self.checks.status(&c.address, &c.text(), file, own, github::STATUS_CHARS);
         Ok(c)
     }
 

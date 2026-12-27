@@ -8518,3 +8518,153 @@ fn the_github_status_takes_no_memory_its_place_and_no_character_over_the_limit()
         assert!(line.contains(" [GitHub, checked ") && line.ends_with(" more]"), "never cut: {line}");
     }
 }
+
+/// A real Git repo in the world's folder, on `main` with one commit of 30 days ago, and a `gh` that only records calls.
+fn trunk_world(name: &str) -> (World, PathBuf) {
+    let w = World::new(name);
+    for args in [&["init", "-q"][..], &["symbolic-ref", "HEAD", "refs/heads/main"]] {
+        git_at(&w, args, 0);
+    }
+    commit_at(&w, "base", 30);
+    let calls = w.root.join("gh-calls");
+    program(&w.root.join("bin/gh"), &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", calls.display()));
+    let repo = w.home.join(".monot/repos").join(APP);
+    (w, repo)
+}
+
+fn git_at(w: &World, args: &[&str], days_ago: u64) {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - days_ago * 86_400;
+    let out = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
+        // Inside a Git hook these name the real checkout.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .current_dir(&w.folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn commit_at(w: &World, subject: &str, days_ago: u64) {
+    git_at(w, &["commit", "-q", "--allow-empty", "-m", subject], days_ago);
+}
+
+fn merge_commit(w: &World, number: u32, days_ago: u64) {
+    commit_at(w, &format!("Merge pull request #{number} from someone/walrus"), days_ago);
+}
+
+const STATUS_PROMPT: &str = "what is the status of the walrus export today";
+const MARKER: &str = " [merged in local Git: #182]";
+
+/// A time after every merge of a test.
+const LATE: &str = "2099-01-01T00:00:00.000Z";
+
+#[test]
+fn a_merge_after_the_memorys_own_time_marks_its_recall_line_and_its_read_by_address() {
+    let (w, repo) = trunk_world("merged");
+    w.fillers(&repo);
+    // Only the remote-tracking trunk has the merge: the local one is behind.
+    merge_commit(&w, 182, 5);
+    git_at(&w, &["update-ref", "refs/remotes/origin/main", "HEAD"], 0);
+    git_at(&w, &["reset", "-q", "--hard", "HEAD~1"], 0);
+    // Each file is written now, after the merge. The last one is older than the merge and has no time of its own.
+    let late = |key: &str| format!("{key}: E {LATE}\n");
+    let notes = [
+        ("state-note", "state", OLD.to_string(), true),
+        ("decision-note", "decision", OLD.to_string(), true),
+        ("updated-late", "state", format!("{OLD}{}", late("updated")), false),
+        ("source-late", "state", format!("{}updated: E 2026-01-01T00:00:00.000Z\n", late("source")), false),
+        ("no-time-new-file", "state", String::new(), false),
+        ("no-time-old-file", "state", String::new(), true),
+    ];
+    let write = |(stem, kind, times, _): &(&str, &str, String, bool)| {
+        w.memory(&repo, stem, kind, times, "The walrus export status", "PR 182 is open, next: merge the walrus export.");
+    };
+    write(&notes[0]);
+    assert!(!w.pushed("B", STATUS_PROMPT).unwrap().contains(MARKER), "the prompt hook reads no Git log");
+
+    github_job(&w);
+
+    let pushed = w.pushed("S", STATUS_PROMPT).unwrap();
+    assert!(pushed.contains(MARKER), "{pushed}");
+    notes[1..].iter().for_each(write);
+    let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
+    fs::File::options().write(true).open(repo.join("no-time-old-file.md")).unwrap().set_modified(old).unwrap();
+    let mut mcp = Mcp::start(&w);
+    let (found, _) = mcp.tool("recall", json!({"query": "walrus export status", "k": 20}));
+    for (stem, _, _, marked) in &notes {
+        let line = found.lines().find(|l| l.contains(&format!("/{stem}:"))).unwrap_or_else(|| panic!("{stem}: {found}"));
+        assert_eq!(line.ends_with(MARKER), *marked, "{line}");
+        let (read, _) = mcp.tool("recall", json!({"query": format!("{APP}/{stem}")}));
+        assert_eq!(read.starts_with(&format!("{}\n\n", MARKER.trim())), *marked, "{stem}: {read}");
+    }
+    mcp.close();
+    assert!(!w.root.join("gh-calls").exists(), "no gh for a repo that is not on");
+}
+
+#[test]
+fn a_merged_branch_in_the_sentence_does_not_name_another_repo() {
+    let (w, repo) = trunk_world("merged-branch");
+    commit_at(&w, "Merge pull request #182 from someone/acme/fix-191", 5);
+    w.memory(&repo, "base", "state", OLD, "The walrus export status", "PR 182 (base acme/fix-191) is open.");
+    w.memory(&repo, "other", "state", OLD, "The walrus export status", "PR 182 of acme/web is open.");
+    github_job(&w);
+    let mut mcp = Mcp::start(&w);
+    for (stem, marked) in [("base", true), ("other", false)] {
+        let (read, _) = mcp.tool("recall", json!({"query": format!("{APP}/{stem}")}));
+        assert_eq!(read.starts_with(MARKER.trim()), marked, "{stem}: {read}");
+    }
+    mcp.close();
+    assert!(!w.root.join("gh-calls").exists(), "no gh for a repo that is not on");
+}
+
+#[test]
+fn a_session_start_and_a_turn_read_the_merges_of_a_repo_that_is_not_on() {
+    let (w, _) = trunk_world("merged-jobs");
+    let (bin, calls) = (w.root.join("bin"), w.root.join("git-calls"));
+    let real = std::env::var("PATH").unwrap();
+    let script = format!("#!/bin/sh\necho \"${{GIT_NO_LAZY_FETCH-0}} $*\" >> '{}'\nPATH='{real}' exec git \"$@\"\n", calls.display());
+    program(&bin.join("git"), &script);
+    let w = World { path: Some(bin), ..w };
+    let stored = w.home.join(".monot/github/merged.json");
+    merge_commit(&w, 182, 5);
+    w.hook(&["handoff"], "S", json!({"source": "startup"}));
+    wait_for(&stored, "\"182\"");
+    merge_commit(&w, 190, 1);
+    w.turn("S", &[user("a made-up prompt about the walrus export"), said("Done.", None)], "");
+    wait_for(&stored, "\"190\"");
+    assert!(!w.home.join(".monot/github/state.json").exists() && !w.root.join("gh-calls").exists());
+    let calls = fs::read_to_string(calls).unwrap();
+    let read: Vec<&str> = calls.lines().filter(|l| [" log ", " --quiet ", "--get-regexp"].iter().any(|c| l.contains(c))).collect();
+    assert!(read.len() >= 6 && read.iter().all(|l| l.starts_with("1 ")), "a partial clone starts no fetch: {calls}");
+    assert!(!calls.lines().any(|l| l.contains(" fetch")), "no job runs git fetch: {calls}");
+}
+
+#[test]
+fn a_clone_with_another_repo_in_a_remote_stores_no_merges() {
+    let (w, repo) = trunk_world("merged-fork");
+    w.memory(&repo, "state-note", "state", OLD, "The walrus export status", "PR 182 is open.");
+    merge_commit(&w, 182, 5);
+    let config = w.folder.join(".git/config");
+    let plain = fs::read_to_string(&config).unwrap();
+    let remote = |name: &str, url: &str| format!("{plain}[remote \"{name}\"]\n\turl = {url}\n");
+    let stored = || fs::read_to_string(w.home.join(".monot/github/merged.json")).unwrap_or_default();
+    let marked = || {
+        let mut mcp = Mcp::start(&w);
+        let (read, _) = mcp.tool("recall", json!({"query": format!("{APP}/state-note")}));
+        mcp.close();
+        read.starts_with(MARKER.trim())
+    };
+    // Another remote of the same repo is no fork.
+    fs::write(&config, remote("mirror", "https://github.com/Someone/App")).unwrap();
+    github_job(&w);
+    assert!(stored().contains("\"182\"") && marked());
+    // The parent of a fork can have any name. The next job drops what was stored.
+    fs::write(&config, remote("parent", "git@github.com:other/app.git")).unwrap();
+    github_job(&w);
+    assert!(!stored().contains("\"182\"") && !marked(), "{}", stored());
+    github_job(&w);
+    assert!(!stored().contains("\"182\""));
+}

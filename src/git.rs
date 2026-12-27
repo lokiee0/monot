@@ -1,4 +1,6 @@
 use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
@@ -13,6 +15,54 @@ pub struct Repo {
 }
 
 pub const TRUNK: [&str; 2] = ["main", "master"];
+
+/// The pull requests that the trunk of a repo holds, by number, each with the time of its first such commit in seconds.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Merges {
+    /// The trunk commit of the last read.
+    trunk: String,
+    /// From a subject that starts with `Merge pull request #N from OWNER/`: on a first parent with any owner, inside a
+    /// merged branch with the owner of the repo only, because such a branch can hold the merges of another repo.
+    pub merged: BTreeMap<u64, i64>,
+    /// From a first-parent subject that ends with `(#N)`, a squash merge. People write issue numbers there too.
+    pub squashed: BTreeMap<u64, i64>,
+    /// `OWNER/BRANCH` and `BRANCH` of the subjects that count for `merged`, so that a memory that names one does not
+    /// seem to name another repo.
+    pub branches: BTreeSet<String>,
+}
+
+impl Merges {
+    pub fn is_empty(&self) -> bool {
+        self.merged.is_empty() && self.squashed.is_empty()
+    }
+
+    /// `owner` is the only owner whose merge counts, or None on a first parent, where all of it counts.
+    fn add(&mut self, subject: &str, at: i64, owner: Option<&str>) {
+        let number = |text: &str| text.parse::<u64>().ok();
+        let merge = subject.strip_prefix("Merge pull request #").and_then(|rest| rest.split_once(" from "));
+        let found = match merge.and_then(|(n, from)| Some((number(n)?, from))) {
+            Some((n, from)) => {
+                let (from_owner, branch) = from.split_once('/').unwrap_or((from, ""));
+                let counts = owner.is_none_or(|own| from_owner.eq_ignore_ascii_case(own));
+                if counts && !branch.is_empty() {
+                    self.branches.extend([from, branch].map(String::from));
+                }
+                counts.then_some((&mut self.merged, n))
+            }
+            None => subject
+                .strip_suffix(')')
+                .filter(|_| owner.is_none())
+                .and_then(|rest| rest.rsplit_once("(#"))
+                .and_then(|(_, n)| number(n))
+                .map(|n| (&mut self.squashed, n)),
+        };
+        if let Some((list, n)) = found {
+            let first = list.entry(n).or_insert(at);
+            *first = (*first).min(at);
+        }
+    }
+}
 
 impl Repo {
     pub fn find(cwd: &str) -> Option<Repo> {
@@ -120,13 +170,64 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Option<String> {
+        self.git_env(args, &[])
+    }
+
+    /// For the merge read: a partial clone starts no fetch.
+    fn git_local(&self, args: &[&str]) -> Option<String> {
+        self.git_env(args, &[("GIT_NO_LAZY_FETCH", "1")])
+    }
+
+    fn git_env(&self, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
         std::process::Command::new("git")
             .args(args)
+            .envs(env.iter().copied())
             .current_dir(&self.folder)
             .output()
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    }
+
+    /// The trunk commit, the remote-tracking one first because the local one can be behind.
+    pub fn trunk(&self) -> Option<String> {
+        ["refs/remotes/origin", "refs/heads"]
+            .into_iter()
+            .flat_map(|at| TRUNK.map(|name| format!("{at}/{name}^{{commit}}")))
+            .find_map(|name| self.git_local(&["rev-parse", "--verify", "--quiet", &name]))
+            .map(|commit| commit.trim().to_string())
+    }
+
+    /// A remote names another repo than `origin` does, so this clone may be a fork: its parent can have any name.
+    pub fn has_other_repo(&self) -> bool {
+        let remotes = self.git_local(&["config", "--get-regexp", r"^remote\..*\.url$"]).unwrap_or_default();
+        remotes.lines().filter_map(|line| line.split_once(' ')).any(|(_, url)| normalize(url) != self.identity)
+    }
+
+    /// Reads the merges of the trunk again when its tip moved, from local refs only, and never fetches. False when there
+    /// is nothing new to store. It runs Git, so only a background job calls it.
+    // ken: reads the whole trunk on each move, so no entry can outlive a rewrite; a very large history costs more each
+    // time, and then only the new commits of the trunk's first parents would be read.
+    pub fn read_merges(&self, merges: &mut Merges) -> bool {
+        let Some(tip) = self.trunk().filter(|tip| *tip != merges.trunk) else {
+            return false;
+        };
+        // A `grep.patternType` of the user's must not change what `^` means.
+        let log = |which| self.git_local(&["log", which, "--basic-regexp", "--no-show-signature", "--format=%ct %s", &tip]);
+        let (Some(first), Some(all)) = (log("--first-parent"), log("--grep=^Merge pull request #")) else {
+            return false;
+        };
+        *merges = Merges::default();
+        let owner = self.identity.rsplit('/').nth(1).unwrap_or("");
+        for (log, only) in [(first, None), (all, Some(owner))] {
+            for (at, subject) in log.lines().filter_map(|line| line.split_once(' ')) {
+                if let Ok(at) = at.parse() {
+                    merges.add(subject, at, only);
+                }
+            }
+        }
+        merges.trunk = tip;
+        true
     }
 
     /// A task branch whose work is already on local or origin trunk.
@@ -440,6 +541,73 @@ mod tests {
         assert!(!repo.merged_task("feat/remote"));
         git(&tmp, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
         assert!(repo.merged_task("feat/remote"));
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    fn commit(dir: &Path, subject: &str, at: i64) {
+        let out = std::process::Command::new("git")
+            .args(["commit", "-q", "--allow-empty", "-m", subject])
+            .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{subject}");
+    }
+
+    #[test]
+    fn merges_come_from_the_first_parents_of_the_trunk_and_a_later_read_takes_the_new_commits() {
+        let tmp = merged_fixture("merges");
+        git(&tmp, &["remote", "add", "origin", "git@github.com:Acme/app.git"]);
+        let repo = Repo::find(tmp.to_str().unwrap()).unwrap();
+        let base = repo.head("main").unwrap().trim().to_string();
+        git(&tmp, &["checkout", "-qb", "feat/x"]);
+        commit(&tmp, "Fix the header (#187)", 100);
+        commit(&tmp, "Merge pull request #188 from ACME/inner", 110);
+        commit(&tmp, "Merge pull request #189 from other/outer", 120);
+        git(&tmp, &["checkout", "-q", "main"]);
+        git(&tmp, &["merge", "-q", "--no-ff", "-m", "Merge pull request #182 from other/feat/x", "feat/x"]);
+        let first = repo.trunk().unwrap();
+        for (subject, at) in [
+            ("Add the walrus export (#183)", 300),
+            ("Port the walrus export (#183)", 400),
+            ("Explain why Merge pull request #186 from acme/x failed", 500),
+            ("(#184) is the issue", 600),
+        ] {
+            commit(&tmp, subject, at);
+        }
+        let numbers = |list: &BTreeMap<u64, i64>| list.keys().copied().collect::<Vec<_>>();
+        git(&tmp, &["config", "grep.patternType", "fixed"]);
+        let mut merges = Merges::default();
+        assert!(repo.read_merges(&mut merges));
+        assert_eq!(numbers(&merges.merged), [182, 188], "inside a merged branch only the repo's own owner counts");
+        assert_eq!(merges.squashed, BTreeMap::from([(183, 300)]), "the first commit of a number gives its time");
+        assert_eq!(merges.branches.iter().collect::<Vec<_>>(), ["ACME/inner", "feat/x", "inner", "other/feat/x"], "of the merges that count");
+        assert!(!repo.read_merges(&mut merges), "the trunk did not move");
+
+        // The trunk moved, so it is read whole again, with the merge inside the new integration branch.
+        git(&tmp, &["checkout", "-qb", "integration"]);
+        commit(&tmp, "Merge pull request #190 from acme/next", 700);
+        git(&tmp, &["checkout", "-q", "main"]);
+        git(&tmp, &["merge", "-q", "--no-ff", "-m", "Merge branch 'integration'", "integration"]);
+        assert!(repo.read_merges(&mut merges));
+        assert_eq!((numbers(&merges.merged), numbers(&merges.squashed)), (vec![182, 188, 190], vec![183]));
+
+        // The remote-tracking trunk comes first, because the local one can be ahead or behind.
+        git(&tmp, &["update-ref", "refs/remotes/origin/main", &first]);
+        let mut remote = Merges::default();
+        assert!(repo.read_merges(&mut remote));
+        assert_eq!((numbers(&remote.merged), numbers(&remote.squashed)), (vec![182, 188], vec![]));
+        git(&tmp, &["update-ref", "-d", "refs/remotes/origin/main"]);
+
+        // The trunk is rewritten: nothing of the old one stays.
+        git(&tmp, &["reset", "-q", "--hard", &base]);
+        commit(&tmp, "Merge pull request #191 from acme/other", 800);
+        assert!(repo.read_merges(&mut merges));
+        assert_eq!((numbers(&merges.merged), numbers(&merges.squashed)), (vec![191], vec![]));
+
+        git(&tmp, &["branch", "-m", "main", "develop"]);
+        let mut none = Merges::default();
+        assert!(repo.trunk().is_none() && !repo.read_merges(&mut none) && none.is_empty(), "no trunk ref");
         fs::remove_dir_all(tmp).unwrap();
     }
 

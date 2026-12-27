@@ -171,7 +171,9 @@ impl Server {
             let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
             // After the text, so a rewrite between the two hides a status instead of showing an older one.
             let changed = changed_ms(&path).unwrap_or(i64::MAX);
-            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(address, &index::reference_text(&text), changed, usize::MAX);
+            let memory = index::parse(&text);
+            let own = index::own_time(&memory.source, &memory.updated, changed);
+            let status = github::Checks::open(&self.home, self.repo().as_ref()).status(address, &index::reference_text(&text), changed, own, usize::MAX);
             let status = if status.is_empty() { status } else { status + "\n\n" };
             self.log("recall", json!({"address": address}));
             let mut reply = format!("{warning}{status}{}\n\n{text}", path.display());

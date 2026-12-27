@@ -1,5 +1,8 @@
 //! The GitHub check: a background job asks GitHub, through the user's own `gh`, for the status of the issues and pull
 //! requests that memories name. A recall line shows the stored status, and the memory stays as it is.
+//!
+//! The same job reads the merged pull requests of the session's repo from local Git, for every repo, so a recall line
+//! can say that one was merged after the memory's own time.
 
 use crate::update::{self, RunError};
 use crate::{extract, git, index, record};
@@ -33,7 +36,7 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CROSS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\w.-]+/[\w.-]+)#([1-9][0-9]{0,8})\b").unwrap());
 static BARE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(\bPRs?\s*#?|\b(?:[Ii]ssues?|[Pp]ull [Rr]equests?)\s+#|#)([1-9][0-9]{0,8})\b").unwrap()
+    Regex::new(r"(\b(?:PRs?|[Pp]ull [Rr]equests?)\s*#?|\b[Ii]ssues?\s+#|#)([1-9][0-9]{0,8})\b").unwrap()
 });
 /// The word before a number, also with a colon between them, as in `color: #333`.
 static WORD_BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*[^\s.,;:)])(?:[:=]\s*|\s+)$").unwrap());
@@ -41,6 +44,11 @@ static WORD_BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*[^\s.,;:
 static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(https?://)?([\w.-]+(?::\d+)?(?:/[\w.-]+)+)").unwrap());
 /// The end of a sentence. A small letter goes on with it, as in `i.e. acme/web`, and so does a new line.
 static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?]\s+[^a-z\s]").unwrap());
+/// A text that calls a number a pull request, so a squash title with that number counts.
+static CALLED_PULL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:PRs?|[Pp]ull [Rr]equests?)\s*#?[0-9]+(?:\s*(?:,\s*and|,|and|&)\s*#[0-9]+)*").unwrap()
+});
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]+").unwrap());
 /// Words that make the number after them something other than an issue or pull request of the repo.
 const OTHER_THINGS: [&str; 34] = [
     "attempt", "background", "border", "build", "case", "chapter", "color", "colour", "comment", "discussion", "figure",
@@ -105,12 +113,38 @@ fn load(home: &Path) -> State {
         .unwrap_or_default()
 }
 
-/// The stored statuses as one session may show them. Empty, and without a file read, when no repo is on.
+/// `github/merged.json` in the home: the merged pull requests of each repo identity, as its local trunk names them.
+fn load_merges(home: &Path) -> BTreeMap<String, git::Merges> {
+    fs::read_to_string(dir(home).join("merged.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Brings the stored merges of a repo up to its trunk. A fork gets none and loses those it has: its trunk also holds
+/// the numbers of the repo it was forked from. The caller holds `github/lock`.
+fn store_merges(home: &Path, repo: &git::Repo) -> crate::Result<()> {
+    let mut all = load_merges(home);
+    let changed = if repo.may_be_fork() || repo.has_other_repo() {
+        all.remove(&repo.identity).is_some()
+    } else {
+        repo.read_merges(all.entry(repo.identity.clone()).or_default())
+    };
+    if changed {
+        crate::write_atomic(&dir(home).join("merged.json"), &serde_json::to_string(&all)?)?;
+    }
+    Ok(())
+}
+
+/// The stored statuses and merges as one session may show them. Empty when no repo is on and the session's repo has no
+/// stored merge.
 #[derive(Default)]
 pub struct Checks {
     enabled: Vec<String>,
     /// The session's repo, when a bare number in its memories can only mean that repo.
     own: Option<String>,
+    /// The merged pull requests of `own`.
+    merges: git::Merges,
     /// The folder of the session's repo, which tells a path of it from the name of another repo.
     folder: PathBuf,
     state: State,
@@ -120,20 +154,28 @@ pub struct Checks {
 impl Checks {
     pub fn open(home: &Path, repo: Option<&git::Repo>) -> Checks {
         let enabled = enabled(&extract::settings_text(home));
-        if enabled.is_empty() {
+        let own = repo.filter(|r| !r.may_be_fork()).map(|r| r.identity.clone());
+        let merges = own.as_ref().and_then(|own| load_merges(home).remove(own)).unwrap_or_default();
+        if enabled.is_empty() && merges.is_empty() {
             return Checks::default();
         }
         Checks {
-            own: repo.filter(|r| enabled.contains(&r.identity) && !r.may_be_fork()).map(|r| r.identity.clone()),
+            own,
+            merges,
             folder: repo.map(|r| r.folder.clone()).unwrap_or_default(),
-            state: load(home),
+            state: if enabled.is_empty() { State::default() } else { load(home) },
             now: crate::now_ms() as i64,
             enabled,
         }
     }
 
-    /// The issues and pull requests that a memory names without doubt, in the order of its text: the full URL of a repo
-    /// that is on, and in a memory of the session's own repo also `#165`, `PR 165` and `issue #165`.
+    fn on(&self, repo: &str) -> bool {
+        self.enabled.iter().any(|r| r == repo)
+    }
+
+    /// The issues and pull requests that a memory names without doubt, in the order of its text: the full URL of the
+    /// session's repo or of a repo that is on, and in a memory of the session's own repo also `#165`, `PR 165`,
+    /// `pull request 165` and `issue #165`.
     ///
     /// Left out as ambiguous: a bare number in a global or built-in memory, in another repo's memory, or in a repo that may
     /// be a fork; `owner/repo#12`; a number in a sentence that names another repo (`names_other_repo`), everywhere in the
@@ -150,7 +192,7 @@ impl Checks {
             if self.own.as_ref() != Some(&repo) {
                 elsewhere.insert(c[2].to_string());
             }
-            if self.enabled.contains(&repo) {
+            if self.on(&repo) || self.own.as_ref() == Some(&repo) {
                 found.push((c.get(0).unwrap().start(), format!("{repo}#{}", &c[2])));
             }
         }
@@ -164,7 +206,7 @@ impl Checks {
                 }
             }
             for c in BARE.captures_iter(text) {
-                if names_other_repo(sentence(text, c.get(0).unwrap()), own, &self.folder) {
+                if names_other_repo(sentence(text, c.get(0).unwrap()), own, &self.folder, &self.merges.branches) {
                     elsewhere.insert(c[2].to_string());
                 }
             }
@@ -185,22 +227,45 @@ impl Checks {
         out
     }
 
+    /// The numbers of the session's repo that the text calls pull requests.
+    fn called_pulls(&self, text: &str) -> BTreeSet<u64> {
+        let link = self.own.as_ref().map(|own| format!("{own}/pull/"));
+        let lower = text.to_lowercase();
+        let linked = link.iter().flat_map(|link| lower.split(link.as_str()).skip(1)).filter_map(|rest| NUMBER.find(rest).filter(|n| n.start() == 0));
+        let worded = CALLED_PULL.find_iter(text).flat_map(|words| NUMBER.find_iter(words.as_str()));
+        worded.chain(linked).filter_map(|n| n.as_str().parse().ok()).collect()
+    }
+
+    /// The time in milliseconds at which the local trunk merged the pull request of the session's repo behind `key`. A
+    /// squash title counts only when `text` calls the number a pull request.
+    fn merged_at(&self, key: &str, text: &str) -> Option<i64> {
+        let number = key.strip_prefix(self.own.as_deref()?)?.strip_prefix('#')?.parse().ok()?;
+        let squashed = || self.merges.squashed.get(&number).filter(|_| self.called_pulls(text).contains(&number));
+        self.merges.merged.get(&number).or_else(squashed).map(|at| at * 1000)
+    }
+
     /// The status text of a memory whose file changed at `changed` (milliseconds), such as
     /// `[GitHub, checked 2026-12-26T08:16Z: #165 closed, #166 open]`, or nothing. A status from before the change stays out,
-    /// because the memory can hold a correction. In `max` characters: what is no longer open comes first, and the rest is
+    /// because the memory can hold a correction. A merge of the local trunk after `own_time`, the memory's own time, shows
+    /// too, unless GitHub was asked after it, also when that answer is older than the file and so stays out. In `max` characters: what is no longer open comes first, and the rest is
     /// counted, never cut.
-    pub fn status(&self, address: &str, text: &str, changed: i64, max: usize) -> String {
-        if self.enabled.is_empty() {
+    pub fn status(&self, address: &str, text: &str, changed: i64, own_time: i64, max: usize) -> String {
+        if self.enabled.is_empty() && self.merges.is_empty() {
             return String::new();
         }
-        let named = self.references(address, text);
-        let mut known: Vec<(String, &Check)> = named
+        let mut known: Vec<(String, Option<&Check>)> = self
+            .references(address, text)
             .iter()
-            .filter_map(|key| Some((key, self.state.checks.get(key)?)))
-            .filter(|(_, c)| !c.state.is_empty() && c.at > changed)
-            .map(|(key, c)| (self.shown(address, key), c))
+            .filter_map(|key| {
+                let on = key.rsplit_once('#').is_some_and(|(repo, _)| self.on(repo));
+                let stored = self.state.checks.get(key).filter(|c| on && !c.state.is_empty());
+                let check = stored.filter(|c| c.at > changed);
+                let merged = self.merged_at(key, text).filter(|&at| at > own_time && stored.is_none_or(|c| c.at < at));
+                (check.is_some() || merged.is_some())
+                    .then(|| (self.shown(address, key), check.filter(|_| merged.is_none())))
+            })
             .collect();
-        known.sort_by_key(|(_, c)| c.state == "open");
+        known.sort_by_key(|(_, c)| c.is_some_and(|c| c.state == "open"));
         (1..=known.len())
             .rev()
             .map(|n| self.render(&known[..n], known.len() - n))
@@ -209,9 +274,12 @@ impl Checks {
     }
 
     /// Each group takes the time of its oldest check. A check is old when it expired or when a later lookup failed.
-    fn render(&self, known: &[(String, &Check)], left_out: usize) -> String {
-        let (old, fresh): (Vec<_>, Vec<_>) = known.iter().partition(|(_, c)| self.expired(c.at) || c.tried > c.at);
-        let groups: Vec<String> = [("checked", fresh), ("last known status, checked", old)]
+    fn render(&self, known: &[(String, Option<&Check>)], left_out: usize) -> String {
+        let asked: Vec<(&String, &Check)> = known.iter().filter_map(|(name, c)| Some((name, (*c)?))).collect();
+        let merged: Vec<&str> = known.iter().filter(|(_, c)| c.is_none()).map(|(name, _)| name.as_str()).collect();
+        let source = if asked.is_empty() { "" } else { "GitHub, " };
+        let (old, fresh): (Vec<_>, Vec<_>) = asked.into_iter().partition(|(_, c)| self.expired(c.at) || c.tried > c.at);
+        let mut groups: Vec<String> = [("checked", fresh), ("last known status, checked", old)]
             .into_iter()
             .filter(|(_, group)| !group.is_empty())
             .map(|(words, group)| {
@@ -226,8 +294,11 @@ impl Checks {
                 format!("{words} {}Z: {}", &time(at)[..16], each.join(", "))
             })
             .collect();
+        if !merged.is_empty() {
+            groups.push(format!("merged in local Git: {}", merged.join(", ")));
+        }
         let more = if left_out > 0 { format!(", and {left_out} more") } else { String::new() };
-        format!("[GitHub, {}{more}]", groups.join("; "))
+        format!("[{source}{}{more}]", groups.join("; "))
     }
 
     /// `#165` in a memory of the session's own repo, else `owner/repo#165`, with the host when it is not github.com.
@@ -271,13 +342,17 @@ fn sentence<'a>(text: &'a str, number: regex::Match) -> &'a str {
 }
 
 /// Whether a sentence holds a link, `owner/repo`, or a host with an owner and a repo, that is not the session's repo. A
-/// file or a folder of that repo, such as `src/main.rs`, is no repo.
-fn names_other_repo(sentence: &str, own: &str, folder: &Path) -> bool {
+/// file or a folder of that repo, such as `src/main.rs`, is no repo. Nor is a merged branch, such as `feat/export` or
+/// `contributor/patch-1`, written as a merge wrote it. A link, a full repo identity and `acme/web#12` stay.
+fn names_other_repo(sentence: &str, own: &str, folder: &Path, branches: &BTreeSet<String>) -> bool {
     NAME.captures_iter(sentence).any(|c| {
         let name = c[2].trim_end_matches('.');
         let host = c.get(1).is_some() || name.split('/').next().is_some_and(|first| first.trim_matches('.').contains('.'));
         let lower = name.to_lowercase();
-        (host || name.matches('/').count() == 1)
+        let numbered = sentence[c.get(0).unwrap().end()..].strip_prefix('#').is_some_and(|n| n.starts_with(|d: char| d.is_ascii_digit()));
+        let branch = c.get(1).is_none() && !numbered && name.matches('/').count() == 1 && branches.contains(name);
+        !branch
+            && (host || name.matches('/').count() == 1)
             && !own.ends_with(&format!("/{lower}"))
             && !format!("{lower}/").starts_with(&format!("{own}/"))
             && !folder.join(name).exists()
@@ -307,9 +382,9 @@ fn plain(before: &str, mark: &str, number: &str, after: &str) -> bool {
         && (mark != "#" || (2..=5).contains(&number.len()))
 }
 
-/// Starts the job for a session whose repo is on, and gives it the folder only, never the hook's whole input.
+/// Starts the job for a session in a Git repo, and gives it the folder only, never the hook's whole input.
 pub fn start(input: &Value) -> crate::Result<()> {
-    if on(input).is_none() {
+    if repo_of(input).is_none() {
         return Ok(());
     }
     crate::detach(&["github", "--job"], Stdio::piped())?
@@ -320,27 +395,31 @@ pub fn start(input: &Value) -> crate::Result<()> {
     Ok(())
 }
 
-fn on(input: &Value) -> Option<git::Repo> {
-    let repos = enabled(&extract::settings_text(&crate::home()));
-    if repos.is_empty() {
-        return None;
-    }
-    git::Repo::find(input["cwd"].as_str().unwrap_or("")).filter(|r| repos.contains(&r.identity))
+fn repo_of(input: &Value) -> Option<git::Repo> {
+    git::Repo::find(input["cwd"].as_str().unwrap_or(""))
 }
 
-/// `monot github --job`: looks up the references of the session's memories that are due, one job at a time. It writes only
-/// `github/state.json`, never a memory file.
+/// `monot github --job`, one at a time: stores the merges of the session's repo from local Git, and when that repo is on,
+/// looks up the references of its memories that are due. It writes only in `github/`, never a memory file.
 // ken: reads the first 4,096 bytes of a body, as the index holds them; read the files if a reference past that is missed.
 pub fn job() -> crate::Result<()> {
-    let Some(repo) = on(&crate::read_input()?) else {
+    let Some(repo) = repo_of(&crate::read_input()?) else {
         return Ok(());
     };
     let home = crate::home();
+    let on = || enabled(&extract::settings_text(&home)).contains(&repo.identity);
+    if !on() && repo.trunk().is_none() {
+        return Ok(()); // Nothing to store, so the home gets no `github/`.
+    }
     crate::create_private_dir(&dir(&home))?;
     let lock = fs::File::create(dir(&home).join("lock"))?;
     match lock.try_lock() {
         Err(fs::TryLockError::WouldBlock) => return Ok(()),
         done => done?,
+    }
+    store_merges(&home, &repo)?;
+    if !on() {
+        return Ok(()); // `gh` never runs for a repo that is not on.
     }
     let (ix, scopes) = index::open_for(&home, &crate::user_home(), Some(&repo))?;
     let mut checks = Checks::open(&home, Some(&repo));
@@ -503,6 +582,7 @@ mod tests {
     fn checks(states: &[(&str, &str, &str, i64)]) -> Checks {
         let check = |kind: &str, state: &str, at| Check { kind: kind.into(), state: state.into(), at, tried: at, refused: false };
         Checks {
+            merges: git::Merges::default(),
             enabled: vec![OWN.into(), "github.com/acme/web".into()],
             own: Some(OWN.into()),
             folder: env!("CARGO_MANIFEST_DIR").into(),
@@ -569,7 +649,7 @@ mod tests {
             ("github.com/acme/exporter#167", "pull", "merged", NOW - hour),
             ("github.com/acme/web#165", "issue", "closed", NOW),
         ]);
-        let status = |text: &str, changed: i64, max: usize| c.status("github.com/acme/exporter/note", text, changed, max);
+        let status = |text: &str, changed: i64, max: usize| c.status("github.com/acme/exporter/note", text, changed, changed, max);
         assert_eq!(status("#165, #166", 0, 200), "[GitHub, checked 2027-01-15T07:58Z: #166 closed without a merge, #165 open]");
         assert_eq!(
             status("#165, #167", 0, 200),
@@ -580,13 +660,51 @@ mod tests {
         assert_eq!(status("#165", NOW - 60_000, 200), "", "the memory changed at or after the check");
         assert_eq!(status("#168", 0, 200), "", "never checked");
         assert_eq!(
-            c.status("global/note", "https://github.com/acme/web/issues/165", 0, 200),
+            c.status("global/note", "https://github.com/acme/web/issues/165", 0, 0, 200),
             "[GitHub, checked 2027-01-15T08:00Z: acme/web#165 closed]"
         );
 
         assert!(!c.due("github.com/acme/exporter#165", 0) && c.due("github.com/acme/exporter#165", NOW - 1000));
         assert!(!c.due("github.com/acme/exporter#165", NOW + hour), "a file time in the future");
         assert!(c.due("github.com/acme/exporter#167", 0) && c.due("github.com/acme/exporter#168", 0));
+    }
+
+    #[test]
+    fn a_merge_after_the_memorys_own_time_shows_unless_github_was_asked_after_it() {
+        let note = "github.com/acme/exporter/note";
+        let mut c = checks(&[
+            ("github.com/acme/exporter#182", "pull", "open", 1_500_000),
+            ("github.com/acme/exporter#183", "pull", "closed", NOW),
+            ("github.com/acme/exporter#999", "pull", "open", NOW),
+        ]);
+        c.merges.merged.extend([(170, 500), (182, 2_000), (183, 2_000)]);
+        c.merges.squashed.insert(184, 2_000);
+        let status = |c: &Checks, text: &str, own_time: i64| c.status(note, text, 0, own_time, 200);
+        assert_eq!(status(&c, "PR 182 waits.", 0), "[merged in local Git: #182]");
+        assert_eq!(status(&c, "PR 183 waits.", 0), "[GitHub, checked 2027-01-15T08:00Z: #183 closed without a merge]");
+        assert_eq!(status(&c, "#999 after #182.", 0), "[GitHub, checked 2027-01-15T08:00Z: #999 open; merged in local Git: #182]");
+        assert_eq!(status(&c, "PR 170 waits.", 1_000_000), "", "merged before the memory's own time");
+        for text in ["PR 184 waits.", "Pull request 184 waits.", "PRs #999 and #184 wait.", "https://github.com/acme/exporter/pull/184 waits."] {
+            assert!(status(&c, text, 0).contains("merged in local Git: #184"), "{text}");
+        }
+        for text in ["issue #184 waits.", "#184 waits."] {
+            assert_eq!(status(&c, text, 0), "", "a squash title, and no word says pull request: {text}");
+        }
+        assert_eq!(c.status("global/note", "#182 waits.", 0, 0, 200), "", "a bare number in a global memory");
+        assert_eq!(c.status(note, "PR 183 waits.", NOW + 1, 0, 200), "", "GitHub answered after the merge, before the file");
+        c.merges.branches.extend(["acme/fix-191", "contributor/patch-1", "bob/web", "acme/tools", "github.com/acme/web"].map(String::from));
+        for name in ["acme/fix-191", "contributor/patch-1"] {
+            assert_eq!(status(&c, &format!("PR 182 (base {name}) waits."), 0), "[merged in local Git: #182]", "{name}");
+        }
+        // Another owner's branch of that name, a number of that repo, a link and a full identity name another repo.
+        for name in ["other/patch-1", "acme/web", "acme/tools#12", "https://acme/fix-191", "github.com/acme/web"] {
+            assert_eq!(status(&c, &format!("PR 182 of {name} waits."), 0), "", "{name}");
+        }
+        // The repo is not on: its stored statuses stay out, and the merge still shows.
+        c.enabled = vec![];
+        assert_eq!(status(&c, "PR 182 waits, and #999 too.", 0), "[merged in local Git: #182]");
+        c.own = None;
+        assert_eq!(status(&c, "PR 182 waits.", 0), "", "a fork");
     }
 
     #[test]
