@@ -1779,6 +1779,9 @@ fn mcp_tools_remember_recall_and_forget() {
     let mut names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
     assert_eq!(names, ["flag", "forget", "history", "recall", "remember", "stats"]);
+    m.tool("recall", json!({"query": "zzzz"}));
+    assert!(!w.home.join(".monot/status/M").exists() && !w.home.join(".monot/sessions/M.json").exists(), "no prompt yet, so nothing to count in");
+    w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
 
     let (text, err) = m.tool("remember", json!({"text": "The asana slug is hard-coded in src/slugs.py (ABC-1234): the vendor API rejects anything else.", "description": "The asana slug is hard-coded in src/slugs.py (ABC-1234)", "type": "decision", "scope": "repo", "name": "Asana slug"}));
     assert!(!err && text.starts_with("Stored as github.com/someone/app/asana-slug ("), "{text}");
@@ -1822,6 +1825,8 @@ fn mcp_tools_remember_recall_and_forget() {
     assert!(text.contains("\nsource: M 20"), "the whole memory names its source session and time for `history`: {text}");
     let (text, _) = m.tool("recall", json!({"query": "zzzz qqqq"}));
     assert_eq!(text, "No memory matches.");
+    let status = fs::read_to_string(w.home.join(".monot/status/M")).unwrap();
+    assert_eq!(status, "recall 0 · lookups 4 · saved 4 · skipped\n", "a refused memory is not saved");
 
     let reminder = "Reminder mails for unpaid invoices go out after 14 and 28 days.";
     w.memory(&repo, "reminder-wording", "state", "source: S 2026-04-24T09:00:00.000Z\n", reminder, reminder);
@@ -1949,12 +1954,24 @@ fn history_leaves_out_the_newest_transcript_of_its_folder_when_the_session_id_is
     };
     transcript("M", "Plan the heron import.", 600);
     transcript("N", "Plan the heron export.", 0);
+    for sid in ["M", "N"] {
+        w.hook(&["recall"], sid, json!({"prompt": "<task-notification>done</task-notification>"}));
+    }
 
     let mut m = Mcp::start(&w);
     let left = "M 2026-01-10T08:00:00Z feat/x: Plan the heron import.";
     assert_eq!(m.tool("history", json!({})).0, left, "the server's ID M went stale with /clear; the newer N is running");
+    let status = |sid: &str| fs::read_to_string(w.home.join(".monot/status").join(sid)).unwrap();
+    assert_eq!((status("M").as_str(), status("N").as_str()), ("recall 0 · lookups 1 · skipped\n", "recall 0 · skipped\n"), "M has not ended, so N can be another live session");
+    fs::create_dir_all(w.home.join(".monot/extract")).unwrap();
+    fs::write(w.home.join(".monot/extract/M.json"), json!({"ended": true}).to_string()).unwrap();
     assert_eq!(m.tool("history", json!({"query": "heron"})).0, "M turn 0 2026-01-10T08:00:00Z feat/x: [user] Plan the heron import. [assistant] Planned.");
     assert!(m.tool("history", json!({"query": "heron", "session": "N"})).0.starts_with("N turn 0 "), "named, the running session is searched");
+    assert_eq!((status("M").as_str(), status("N").as_str()), ("recall 0 · lookups 1 · skipped\n", "recall 0 · lookups 2 · skipped\n"), "after /clear the calls count in the running session");
+    fs::remove_file(w.home.join(".monot/extract/M.json")).unwrap();
+    fs::remove_file(w.home.join(".monot/status/M")).unwrap();
+    m.tool("history", json!({}));
+    assert_eq!(status("N"), "recall 0 · lookups 3 · skipped\n", "the server's ID never had a prompt, as with --continue");
     m.close();
 }
 
@@ -2407,8 +2424,11 @@ fn extraction_writes_dedupes_and_moves_the_cursor() {
     w.run(&["extract", "--job"], "");
     assert!(p.requests().is_empty(), "a live session is left alone until it ends or goes quiet");
 
+    w.hook(&["recall"], "S1", json!({"prompt": "<task-notification>done</task-notification>"}));
     w.hook(&["extract"], "S1", json!({"hook_event_name": "SessionEnd"}));
     let text = wait_for(&log, "\"event\":\"extract\",\"from\":0");
+    let status = fs::read_to_string(home.join("status/S1")).unwrap();
+    assert_eq!(status, "recall 0 · saved 2 · skipped\n", "one new fact and one replaced, not the dropped ones");
     let reqs = p.requests();
     assert_eq!(reqs.len(), 2);
     let body = &reqs[0].1;
@@ -3788,6 +3808,7 @@ fn a_memory_remembered_in_the_new_turns_reconciles_others_at_the_next_run() {
              "body": "The retry queue moved from src/queue.py to src/worker.py."}]})),
     ]);
     extraction_on(&w, &p);
+    w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
     w.turn("M", &[at(user("Batch the retries in src/queue.py"), "2026-10-26T16:00:00.000Z"),
                   at(said("Batched.", None), "2026-10-26T16:05:00.250Z")], "");
     extracted_to_end(&w, "M");
@@ -3815,6 +3836,8 @@ fn a_memory_remembered_in_the_new_turns_reconciles_others_at_the_next_run() {
     assert_eq!(fs::read_to_string(repo.join("queue-moved.md")).unwrap(), moved);
     assert!(!repo.join("queue-moved-2.md").exists());
     assert_eq!((run["proposed"].as_u64(), run["new"].as_u64(), run["reconciled"].as_u64()), (Some(0), Some(0), Some(1)), "{run}");
+    let status = fs::read_to_string(home.join("status/M")).unwrap();
+    assert_eq!(status, "recall 0 · saved 3 · skipped\n", "a new memory, a remembered one and a rewritten one");
     let r = &dedupe_lines(&w, "reconcile")[0];
     assert!(r["name"] == "queue-moved" && r["remembered"] == format!("{APP}/queue-moved") && r["why"].is_null(), "{r}");
     assert_eq!(log_of(&w, "dedupe").len(), 2, "a remembered fact gets no line of its own");
@@ -4889,9 +4912,14 @@ fn the_first_tool_call_after_a_pick_delivers_it() {
     transcript(&w, "S", &[]);
     prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
     pick_line(&w, "p1");
+    let status = || fs::read_to_string(w.home.join(".monot/status/S")).unwrap();
+    let before = status();
+    assert!(!before.contains("picks"), "no pick has arrived yet: {before}");
 
     let out = w.hook(&["deliver"], "S", json!({"prompt_id": "p1", "tool_name": "Bash"}));
     let address = "github.com/someone/app/walrus-header";
+    let after = before.replacen(" · ", " · picks 1 · ", 1);
+    assert_eq!(status(), after, "the count of picks, and the time of the prompt as it was");
     assert_eq!(
         serde_json::from_str::<Value>(out.trim()).unwrap(),
         json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
@@ -4910,6 +4938,10 @@ fn the_first_tool_call_after_a_pick_delivers_it() {
 
     assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": "p1", "tool_name": "Read"})), "", "a later tool call finds nothing");
     assert_eq!(log_of(&w, "deliver").len(), 1);
+    assert_eq!(status(), after);
+    w.hook(&["handoff"], "S", json!({"source": "compact"}));
+    w.hook(&["recall"], "S", json!({"prompt": "<task-notification>done</task-notification>"}));
+    assert!(status().ends_with(" · picks 1 · skipped\n"), "a compaction keeps the count: {}", status());
 }
 
 const WALRUS: &str = "github.com/someone/app/walrus-header";

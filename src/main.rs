@@ -783,7 +783,7 @@ fn recall(started: u128) -> Result<()> {
         log(
             json!({"event": "skipped", "session": sid, "reason": reason, "prompt_hash": fnv(prompt)}),
         );
-        return status(&sid, &format!("recall {total} · skipped"));
+        return status(&sid, &s, "skipped");
     }
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
     let mut context = vec![];
@@ -903,7 +903,7 @@ fn recall(started: u128) -> Result<()> {
         line["skip"] = json!(reason);
     }
     log(line);
-    status(&sid, &format!("recall {total} · {} ms", ended - started))
+    status(&sid, &s, &format!("{} ms", ended - started))
 }
 
 /// Ticket 15's last steps: drop what must not be injected (ticket 09), keep at most 3 lines that pass the gate and are not echoes (issue 19).
@@ -1549,12 +1549,40 @@ fn save_session(sid: &str, s: &Value) -> Result<()> {
     )?)
 }
 
-/// Ticket 18: one line for the user's own statusline script.
-fn status(sid: &str, line: &str) -> Result<()> {
+/// Ticket 18: one line for the user's own statusline script. `took` is the time of the last prompt, or `skipped`. A
+/// count of 0 is left out, except the first one. `picked` is not `picks`, the calls that `pick_cap` limits.
+fn status(sid: &str, s: &Value, took: &str) -> Result<()> {
+    let n = |key: &str| s[key].as_u64().unwrap_or(0);
+    let mut line = format!("recall {}", n("injections"));
+    for (name, key) in [("picks", "picked"), ("lookups", "lookups"), ("saved", "saved")] {
+        if n(key) > 0 {
+            line += &format!(" · {name} {}", n(key));
+        }
+    }
     Ok(write_atomic(
         &home().join("status").join(sid),
-        &format!("{line}\n"),
+        &format!("{line} · {took}\n"),
     )?)
+}
+
+/// Adds `n` to a count of the status line and writes the line again, with the time that it already shows. A session
+/// without a status line had no prompt, so it gets no state.
+fn count(sid: &str, key: &str, n: u64) {
+    let path = home().join("status").join(sid);
+    if n == 0 || !plain(sid) || !path.exists() {
+        return;
+    }
+    let counted = || -> Result<()> {
+        let (_lock, mut s) = load_session(sid)?;
+        let line = fs::read_to_string(&path)?;
+        s[key] = json!(s[key].as_u64().unwrap_or(0) + n);
+        save_session(sid, &s)?;
+        let took = line.trim_end().rsplit(" · ").next().unwrap_or("");
+        status(sid, &s, took)
+    };
+    if let Err(e) = counted() {
+        log(json!({"event": "error", "cmd": "status", "session": sid, "error": e.to_string()}));
+    }
 }
 
 fn log(mut event: Value) {

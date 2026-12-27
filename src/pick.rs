@@ -381,6 +381,10 @@ pub fn deliver(started: u128) -> crate::Result<()> {
         line["ms"] = json!(crate::now_ms() - started);
         crate::log(line);
     }
+    // After the answer, so that a slow disk costs the count and not the pick.
+    if matches!(pick, Ok(Some(_))) {
+        crate::count(&sid, "picked", 1);
+    }
     pick.and(grep).map(drop)
 }
 

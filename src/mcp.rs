@@ -1,4 +1,4 @@
-use crate::{codex, git, github, history, index, record, scan, stats, turn};
+use crate::{codex, extract, git, github, history, index, record, scan, stats, turn};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -497,6 +497,21 @@ impl Server {
             .map_or_else(|| self.session.clone(), |s| s.id.clone())
     }
 
+    /// The session whose status line counts a call: the server's own while it lives, because another session of the same
+    /// folder can have the newest transcript. `/clear` ends it, and `claude --continue` can name one that never had a
+    /// prompt. Only Claude Code's transcripts are listed, which opens no file.
+    // ken: `ended` is known only for a session in a Git repo; outside one, calls after `/clear` count in the old session.
+    fn counting(&self) -> String {
+        let lives = || self.home.join("status").join(&self.session).exists() && !extract::ended(&self.session);
+        if crate::codex() || lives() {
+            return self.session.clone();
+        }
+        let mut all = vec![];
+        history::claude_transcripts(&self.user_home, &mut all);
+        all.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+        self.running(&all)
+    }
+
     /// Codex runs no hook that the user has not approved, and the desktop app says so only in its settings. The
     /// hooks of a skipped session run and keep no state, so its transcript decides for it.
     fn hooks_wait(&self) -> bool {
@@ -559,6 +574,11 @@ impl Server {
             e.extend(d.clone());
         }
         crate::log(event);
+        match tool {
+            "recall" | "history" => crate::count(&self.counting(), "lookups", 1),
+            "remember" if detail["address"].is_string() => crate::count(&self.counting(), "saved", 1),
+            _ => {}
+        }
     }
 }
 
