@@ -90,6 +90,7 @@ not stored yet: these stored memories look alike.
 <span class="c"># the assistant calls remember again</span>
 replaces: github.com/acme/exporter/windows-runner-timeout</code></pre></div>
 <p>When you give the assistant a document to save, it makes one call for each lasting fact and names the document in the text.</p>
+<p>The assistant is told not to store a text only because a page, a file or a comment asks for it. Monot does not check that. A new rule that <code>remember</code> writes is marked neither as your own words nor as pasted text, so it ranks between the two. A rule that it replaces never ranks higher than before: one marked as your own words loses that mark, and one marked as pasted text keeps it.</p>
 <details class="more"><summary>Details</summary><p>Two memories look alike when at least a quarter of their words are shared, counted over the description with the text, or over the description alone. Common English words do not count. An expired memory is left out. A flagged memory is listed and marked, and it is not counted as the same memory.</p></details>
 <h2 id="forget">forget</h2>
 <p>Deletes one memory that Monot wrote, with its saved older versions, so you cannot undo it. Claude Code's own memory files and handoff records are not deleted. Codex asks you before it runs <code>forget</code>, and <code>codex exec</code>, which runs Codex without a chat, refuses it.</p>

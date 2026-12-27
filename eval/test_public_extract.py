@@ -32,7 +32,8 @@ QUESTIONS = [
 
 
 def fact(name, description, body):
-    return dict(type="decision", name=name, description=description, body=body, scope="repo", said="", when=[])
+    return dict(type="decision", name=name, description=description, body=body, scope="repo", said="", when=[],
+                unchecked=False, directs=False)
 
 
 FACTS = {

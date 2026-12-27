@@ -31,7 +31,7 @@ The state of a pointer that rot hides although what it cites still exists.
 _Avoid_: short path, broken pointer, moved file
 
 **State**:
-A fact about the current status or next step of a ticket, PR, branch or release. It expires.
+A fact about the current status or next step of a ticket, PR, branch or release. It expires 14 days after it is written or replaced; an imported one, 14 days after its session. When its text says `until`, `till` or `through` a date, as YYYY-MM-DD, and that day is later, it lasts to the end of that day in UTC.
 _Avoid_: progress, status note
 
 **Merge read**:
@@ -253,7 +253,7 @@ A preference of one repo, stored as a memory. A person states it once, extractio
 _Avoid_: standing suggestion, `claude_md_rules` (the field that versions before 0.32.0 asked for)
 
 **Rank**:
-Who said a rule, from the `by` line of its file: `by: you` when a preference or decision quotes the person's own typed words and the quote is about it (a quote of three words or more shares with it a word of four letters or more, or half of its own words and at least two; a shorter one is a whole typed line and shares such a word), `by: brief` when not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule, and none of its words enter a rewrite by a higher one; a flag's rewrite keeps the rank. No global memory and no other type has the line.
+Who said a rule, from the `by` line of its file: `by: you` when a preference or decision quotes the person's own typed words and the quote is about it (a quote of three words or more shares with it a word of four letters or more, or half of its own words and at least two; a shorter one is a whole typed line and shares such a word), `by: brief` when not, and no line when it is not known, as for a rule from before 0.32.0 or a new rule from the `remember` tool. A rule that the tool replaces never rises: `by: you` becomes no line, no line stays no line, and `by: brief` stays. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule, and none of its words enter a rewrite by a higher one; a flag's rewrite keeps the rank. No global memory and no other type has the line.
 _Avoid_: priority, level (that is the recall level), trust
 
 **When line**:
@@ -271,7 +271,7 @@ Writing the handoff record at the end of each turn, without an LLM: identifiers 
 _Avoid_: extraction, snapshot
 
 **Extraction**:
-Turning a session's new turns into facts, off the prompt path, once the session has ended or gone quiet. New turns that are all wake-up turns wait for a real prompt.
+Turning a session's new turns into facts, off the prompt path, once the session has ended or gone quiet. New turns that are all wake-up turns wait for a real prompt. A rule, command, address, package, version, setting or destination that only unchecked text from outside the session states is dropped, also when the text reads as a finding, unless the model quotes words that give it: the person's own words that tell Claude to follow or apply that text, or words of a prompt that a tool typed or that is only a paste. Monot checks only that the quoted words are there, and a quote from such a prompt never gives `by: you` or global scope. A rule that stands only in a Codex request of 1,000 characters or more that no tool typed can get lost. A plain finding with nothing to use or run is not dropped by this check. What the session tried and saw counts as checked, and carrying out an order from outside does not. An instruction from such text that Claude refused, or could not confirm and left undone, is not stored, which the model alone decides.
 _Avoid_: capture, summarization, ingestion
 
 **Import**:

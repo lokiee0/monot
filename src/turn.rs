@@ -13,6 +13,8 @@ pub struct Turn {
     pub real: bool,
     /// The prompt is not the person's own words: its line's `origin` is not the person, or Orca typed it.
     pub relayed: bool,
+    /// The agent marks no paste, and the prompt counts as pasted only for its length.
+    pub estimated: bool,
     pub events: Vec<Event>,
     /// The `timestamp` of the prompt line in ms since 1970, 0 when it has none.
     pub at: i64,

@@ -333,6 +333,8 @@ struct Row {
     /// The closing message of the last turn after it that no person started, such as a background task's result.
     later: String,
     changed: BTreeSet<String>,
+    /// `handed_words` of the prompt.
+    handed: Vec<Vec<String>>,
 }
 
 impl Row {
@@ -395,6 +397,7 @@ fn rows(sid: &str, turns: &[(Turn, usize)], folder: &str, below: i64, scanner: &
                 closing: t.answer(),
                 later: String::new(),
                 changed: changed.collect(),
+                handed: handed_words(t),
             });
         } else if let Some(row) = out.last_mut() {
             row.changed.extend(changed);
@@ -471,7 +474,8 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
 
 type Numbered = (Vec<usize>, Value);
 
-/// The reply's facts, each with its entry numbers. A malformed fact costs only itself.
+/// The reply's facts, each with its entry numbers. A malformed fact costs only itself, but one without both labels
+/// makes the reply malformed.
 fn imported(content: &str) -> Option<Vec<Numbered>> {
     let v: Value = serde_json::from_str(content).ok()?;
     let mut facts = v["facts"].as_array()?.clone();
@@ -480,7 +484,8 @@ fn imported(content: &str) -> Option<Vec<Numbered>> {
         let lines = lines.as_array().into_iter().flatten().filter_map(Value::as_u64).map(|n| n as usize);
         (lines.collect(), f.take())
     });
-    Some(facts.collect())
+    let facts: Vec<Numbered> = facts.collect();
+    facts.iter().all(|(_, v)| labelled(v)).then_some(facts)
 }
 
 fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
@@ -518,9 +523,11 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
         let mut facts = vec![];
         for (lines, v) in &proposed {
             // The newest entry about a fact dates it; one without a usable number counts as the oldest.
-            let row = lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?)).max_by_key(|r| r.at).unwrap_or(oldest);
-            let Some(mut f) = screen.fact(v, &own, &scanner) else { continue };
-            if f.kind == "state" && index::expires_from((row.at / 1000) as u64).as_str() <= today {
+            let named = || lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?));
+            let row = named().max_by_key(|r| r.at).unwrap_or(oldest);
+            let handed: Vec<_> = named().flat_map(|r| r.handed.iter().cloned()).collect();
+            let Some(mut f) = screen.fact(v, &own, &scanner).filter(|_| screen.adopted(v, &own, &handed)) else { continue };
+            if f.kind == "state" && index::expires_from((row.at / 1000) as u64, [&f.description, &f.body]).as_str() <= today {
                 *screen.dropped.entry("expired").or_default() += 1;
                 continue;
             }

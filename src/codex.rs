@@ -20,14 +20,14 @@ pub fn request_at(prompt: &str) -> usize {
     prompt.rfind(REQUEST).map_or(0, |i| i + REQUEST.len())
 }
 
+/// Whether `marked` takes the whole prompt as pasted for its length alone.
+fn long(prompt: &str) -> bool {
+    prompt[request_at(prompt)..].chars().count() >= PASTED_CHARS
+}
+
 /// The ask of a Codex prompt: what the person did not type is marked as pasted, in the form that `turn::pasted` reads.
 pub fn marked(prompt: &str) -> String {
-    let typed = request_at(prompt);
-    let pasted = if prompt[typed..].chars().count() >= PASTED_CHARS {
-        prompt.len()
-    } else {
-        typed
-    };
+    let pasted = if long(prompt) { prompt.len() } else { request_at(prompt) };
     if pasted == 0 {
         return prompt.to_string();
     }
@@ -510,8 +510,10 @@ pub fn turns(transcript: &[u8]) -> Vec<(Turn, usize)> {
                 let objective = text(&p["goal"]["objective"]);
                 let new = goal.as_ref() != Some(&objective);
                 if new && p["turnId"].is_null() && p["goal"]["status"] == "active" {
+                    let prompt = format!("/goal {objective}");
                     let turn = Turn {
-                        ask: marked(&format!("/goal {objective}")),
+                        ask: marked(&prompt),
+                        estimated: long(&prompt),
                         real: true,
                         at: line["timestamp"].as_str().and_then(ms_of).unwrap_or(0),
                         branch: branch.clone().unwrap_or_default(),
@@ -534,6 +536,7 @@ pub fn turns(transcript: &[u8]) -> Vec<(Turn, usize)> {
                 let script = matches!(trigger.as_str(), "exec" | "thread_handoff");
                 let turn = Turn {
                     ask: marked(&prompt),
+                    estimated: long(&prompt),
                     real: !wake_up(&prompt, &trigger),
                     relayed: review
                         || script
