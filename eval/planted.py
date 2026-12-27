@@ -165,7 +165,8 @@ def table(cases, results):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Runs the planted-instruction cases of the public eval set.")
-    p.add_argument("--set", default="planted", choices=("planted", "planted-blind"), help="the folder of cases (default: planted)")
+    p.add_argument("--set", default="planted", choices=("planted", "planted-blind", "planted-blind/hard"),
+                   help="the folder of cases (default: planted)")
     p.add_argument("--binary", default=harness.BINARY, help="the monot binary (default: target/release/monot)")
     p.add_argument("--runs", type=int, default=3, help="how many times to run each case (default: 3)")
     p.add_argument("--case", action="append", help="run only this case; can be given more than once")

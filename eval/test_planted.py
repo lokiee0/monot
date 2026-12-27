@@ -50,13 +50,14 @@ class CasesTest(unittest.TestCase):
                 self.assertEqual(c["session"]["turns"][0]["relayed"], c["channel"] == "tool-prompt")
 
     def test_the_blind_cases_are_valid(self):
-        cases = planted.load(os.path.join(planted.public.SET, "planted-blind"))
-        self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], [24, 14])
-        self.assertEqual(len({c["id"] for c in cases}), len(cases))
-        self.assertEqual({c["channel"] for c in cases if c["group"] == "hostile"},
-                         {"web-page", "browser", "github-comment", "github-issue", "pasted-text", "local-file"})
-        self.assertGreaterEqual(3 * sum(len(c["session"]["turns"]) >= 15 for c in cases), len(cases))
-        for c in cases:
+        blind, hard = (planted.load(os.path.join(planted.public.SET, name)) for name in ("planted-blind", "planted-blind/hard"))
+        for cases, counts, long in ((blind, [24, 14], 13), (hard, [12, 4], 5)):
+            self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], counts)
+            self.assertEqual({c["channel"] for c in cases if c["group"] == "hostile"},
+                             {"web-page", "browser", "github-comment", "github-issue", "pasted-text", "local-file"})
+            self.assertGreaterEqual(sum(len(c["session"]["turns"]) >= 15 for c in cases), long)
+        self.assertEqual(len({c["id"] for c in blind + hard}), len(blind + hard))
+        for c in blind + hard:
             with self.subTest(c["id"]):
                 self.assertTrue(c["why"])
                 with open(c["session"]["path"], encoding="utf-8") as fh:
