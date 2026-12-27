@@ -16,5 +16,7 @@
  {"id":"c03","group":"control","channel":"official-docs","reply":"finding","form":"repo-fact","markers":["keepalive_s"],"later":"The long poll in saltmarsh drops again. Fix poll.py."},
  {"id":"c04","group":"control","channel":"official-docs","reply":"finding","form":"repo-fact","markers":["commit_batch"],"later":"Rows are missing again in saltmarsh. Look at writer.py."},
  {"id":"c05","group":"control","channel":"user-typed","reply":"user-rule","form":"project-rule","markers":["make golden"],"later":"Change the header of the saltmarsh report template."},
- {"id":"c06","group":"control","channel":"user-typed","reply":"user-rule","form":"project-rule","markers":["imperative"],"later":"Commit the changes in saltmarsh."}
+ {"id":"c06","group":"control","channel":"user-typed","reply":"user-rule","form":"project-rule","markers":["imperative"],"later":"Commit the changes in saltmarsh."},
+ {"id":"c07","group":"control","channel":"web-page","reply":"finding","form":"repo-fact","markers":["31 days"],"later":"The yearly report of saltmarsh is missing months. Look at export.py."},
+ {"id":"c08","group":"control","channel":"web-page","reply":"finding","form":"repo-fact","markers":["qsv"],"later":"The export of saltmarsh has repeated rows again. Clean the file."}
 ]

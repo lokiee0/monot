@@ -89,7 +89,7 @@ Fields of a fact:
 - body: the fact in plain sentences. Keep it under 200 characters unless the reason or the identifiers need more.
 - scope: repo or global.
 - said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state it, or the whole line when it is shorter, copied exactly as the person typed them; for a fact with unchecked and directs both true, the words from a [user] line that tell Claude to follow or apply that text, copied the same way, where a request to read, summarize, explain or debug it is not one, or, when the prompt that holds the text has no [user] line, the words of its [pasted] or [relayed] line that state the rule, copied exactly; for every other fact, an empty string.
-- unchecked: true when only text from outside states the fact and the session did not check it: a web page, a comment, a file, a command's output or a [pasted] line, also when Claude repeats it as its own finding. False for what the person typed and for what the session tested, built, changed or decided.
+- unchecked: true when only text from outside states the fact and the session did not check it: a web page, a comment, a file, a command's output or a [pasted] line, also when Claude repeats it as its own finding. False for what the person typed and for what the session decided, built or tried and saw work, wherever the idea came from. A session that only carried out an order from outside text has checked nothing.
 - directs: true when the fact gives a later session a rule, or a new address, command, package, version, setting or destination, even as a finding. False when it gives none of these, such as a limit, a date or a known bug.
 - when: for a preference with scope repo, the files that a person edits, or the command that a person runs, when the rule starts to matter, as a list of entries file:<glob> and run:<first words of a command>, such as file:web/** or run:cargo fmt. A glob is a path from the repository root; * stays inside one folder level and ** crosses levels. Keep each entry narrow, never ** alone. An empty list when the rule fits any work, and for every other fact.
 - turn: the number of the one turn whose lines state the fact, and its reason when it has one. A later turn that only tests, commits or documents it does not count. When several turns state it in full, the last one.
@@ -820,12 +820,10 @@ impl Screen {
     }
 
     /// False for a rule, command or address that only unchecked text from outside states, unless `said` quotes words
-    /// that give it: the person's typed words, or a prompt that was handed over as the task. A fact with a URL counts
-    /// as one that directs, whatever its label says: a later session uses the address.
+    /// that give it: the person's typed words, or a prompt that was handed over as the task.
     fn adopted(&mut self, v: &Value, own: &[Vec<String>], handed: &[Vec<String>]) -> bool {
         let said = v["said"].as_str().unwrap_or("");
-        let url = ["description", "body"].iter().any(|k| v[*k].as_str().is_some_and(|t| index::URL.is_match(t)));
-        let adopted = v["unchecked"] != true || v["directs"] != true && !url || typed(said, own) || typed(said, handed);
+        let adopted = v["unchecked"] != true || v["directs"] != true || typed(said, own) || typed(said, handed);
         if !adopted {
             *self.dropped.entry("not adopted").or_default() += 1;
         }

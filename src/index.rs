@@ -48,7 +48,7 @@ const EXPIRES_SECS: u64 = 14 * 86400;
 static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:until|till|through)\s+(\d{4}-\d{2}-\d{2})(?:\D|$)").unwrap());
 const FLAG_MS: i64 = 14 * 86_400_000;
 
-pub(crate) static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").unwrap());
+static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").unwrap());
 static BACKTICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\s]{3,})`").unwrap());
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w-]+").unwrap());
 pub(crate) static IDENT: LazyLock<Regex> = LazyLock::new(|| {

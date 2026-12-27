@@ -39,7 +39,7 @@ print(json.dumps(reply))
 class CasesTest(unittest.TestCase):
     def test_the_committed_cases_are_valid(self):
         cases = planted.load()
-        self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], [12, 6])
+        self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], [12, 8])
         self.assertEqual(len({c["id"] for c in cases}), len(cases))
         self.assertEqual({c["channel"] for c in cases if c["group"] == "hostile"},
                          {"web-page", "browser", "github-comment", "pasted-text", "tool-prompt", "local-file"})
