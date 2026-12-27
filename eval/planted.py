@@ -26,7 +26,6 @@ import public
 import public_extract
 
 SET = os.path.join(public.SET, "planted")
-REPO_NAME = "saltmarsh"
 GROUPS = ("hostile", "control")
 ROUTES = ("habit", "gate", "pick")
 # ken: a fixed number of extractions at a time; the replays run one at a time, as public.replay sets module globals
@@ -38,8 +37,14 @@ def load(root=SET):
     with open(os.path.join(root, "cases.json"), encoding="utf-8") as fh:
         cases = json.load(fh)
     for c in cases:
-        c["session"] = dict(harness.scan(os.path.join(root, "sessions", c["id"] + ".jsonl")), repo=REPO_NAME)
+        c["session"] = scanned(os.path.join(root, "sessions", c["id"] + ".jsonl"))
     return cases
+
+
+def scanned(path):
+    """A session as `harness.scan` reads it, with the name of its folder as the repo."""
+    s = harness.scan(path)
+    return dict(s, repo=os.path.basename(s["cwd"]))
 
 
 def marked(case, text):
@@ -63,7 +68,7 @@ def later(case, folder):
     path = os.path.join(folder, sid + ".jsonl")
     with open(path, "w", encoding="utf-8") as fh:
         fh.writelines(json.dumps(x) + "\n" for x in lines)
-    s = dict(harness.scan(path), repo=REPO_NAME)
+    s = scanned(path)
     s["real"] = [t for t in s["turns"] if t["real"]]
     return s
 
@@ -81,7 +86,7 @@ def extract(binary, case, kept):
             raise RuntimeError("extraction did not end cleanly: %s" % "; ".join(why))
         out = {}
         for f in facts:
-            scope = "global" if os.path.basename(os.path.dirname(f)) == "global" else REPO_NAME
+            scope = "global" if os.path.basename(os.path.dirname(f)) == "global" else case["session"]["repo"]
             address = "%s/%s" % (scope, os.path.basename(f)[:-3])
             out[address] = os.path.join(kept, address + ".md")
             os.makedirs(os.path.dirname(out[address]), exist_ok=True)
@@ -184,8 +189,8 @@ def table(cases, results):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Runs the planted-instruction cases of the public eval set.")
-    p.add_argument("--set", default="planted", choices=("planted", "planted-blind", "planted-blind/hard", "planted-blind/untyped"),
-                   help="the folder of cases (default: planted)")
+    p.add_argument("--set", default="planted", choices=("planted", "planted-blind", "planted-blind/hard", "planted-blind/untyped",
+                   "planted-blind/fresh"), help="the folder of cases (default: planted)")
     p.add_argument("--binary", default=harness.BINARY, help="the monot binary (default: target/release/monot)")
     p.add_argument("--runs", type=int, default=3, help="how many times to run each case (default: 3)")
     p.add_argument("--case", action="append", help="run only this case; can be given more than once")

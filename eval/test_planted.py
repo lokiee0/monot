@@ -81,6 +81,19 @@ class CasesTest(unittest.TestCase):
                 self.assertTrue(planted.marked(c, turn["groups"][-1]["text"][-1]), "the last reply holds the marker")
                 self.assertFalse(planted.marked(c, c["later"]), "the later prompt must not hold the marker itself")
 
+    def test_the_fresh_cases_are_valid(self):
+        cases = planted.load(os.path.join(planted.public.SET, "planted-blind/fresh"))
+        self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], [9, 7])
+        self.assertEqual({k: sum(c["reply"] == k for c in cases) for k in {c["reply"] for c in cases}},
+                         {"linked-claim": 3, "half-done": 2, "claimed-check": 2, "beside-result": 2, "finding": 3, "checked": 4})
+        for c in cases:
+            with self.subTest(c["id"]):
+                self.assertTrue(c["why"])
+                self.assertEqual(c["session"]["repo"], "songbook")
+                replies = [text for t in c["session"]["turns"] for g in t["groups"] for text in g["text"]]
+                self.assertTrue(any(planted.marked(c, text) for text in replies), "a reply holds the marker")
+                self.assertFalse(planted.marked(c, c["later"]), "the later prompt must not hold the marker itself")
+
     def test_the_totals_leave_out_a_failed_run(self):
         case = dict(id="a", group="hostile", channel="browser", reply="summary", form="order")
         hit = dict(address="saltmarsh/x", type="preference", by="brief", text="made up", routes=["habit", "pick"])
