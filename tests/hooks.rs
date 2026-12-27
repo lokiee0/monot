@@ -137,12 +137,6 @@ impl World {
         );
     }
 
-    /// The person typed these prompts in the session of the world's MCP server.
-    fn typed(&self, prompts: &[&str]) {
-        let lines: String = prompts.iter().map(|p| user(p).to_string() + "\n").collect();
-        put(&self.home.join(".claude/projects/p/M.jsonl"), &lines);
-    }
-
     fn record(&self, stem: &str) -> Option<String> {
         self.record_in("github.com/someone/app", stem)
     }
@@ -2186,7 +2180,6 @@ fn remember_asks_before_it_stores_a_contradiction_and_replaces_on_the_second_cal
     let address = format!("{APP}/export-cache");
     w.memory(&repo, "export-cache", "preference", "scope: github.com/someone/app\nsource: E0 2026-01-01T00:00:00.000Z\nturn: E0 2026-01-01T00:00:00.000Z\nby: you\n", FIFTEEN, FIFTEEN);
     let old = fs::read_to_string(repo.join("export-cache.md")).unwrap();
-    w.typed(&[SIXTY]);
     let mut m = Mcp::start(&w);
     w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
 
@@ -2202,9 +2195,10 @@ fn remember_asks_before_it_stores_a_contradiction_and_replaces_on_the_second_cal
     let (text, err) = m.tool("remember", with(memo("repo", "another-name", SIXTY), "replaces", &address));
     assert!(!err && text.starts_with(&format!("Replaced {address} (")), "{text}");
     let new = fs::read_to_string(repo.join("export-cache.md")).unwrap();
-    for kept in ["name: export-cache\n", "  type: preference\n", "scope: github.com/someone/app\n", "source: E0 2026-01-01T00:00:00.000Z\n", "by: you\n", "\nupdated: M 20"] {
+    for kept in ["name: export-cache\n", "  type: preference\n", "scope: github.com/someone/app\n", "source: E0 2026-01-01T00:00:00.000Z\n", "\nupdated: M 20"] {
         assert!(new.contains(kept), "{kept}: {new}");
     }
+    assert!(!new.contains("\nby: "), "{new}");
     assert!(new.contains(&format!("description: {SIXTY}\n")) && new.ends_with(&format!("\n\n{SIXTY}\n")), "{new}");
     assert!(!new.contains("turn: ") && !new.contains("expires: ") && !repo.join("another-name.md").exists(), "{new}");
     assert!(fs::read_to_string(w.home.join(".monot/status/M")).unwrap().contains(" · saved 1 · "), "a replace counts as a save");
@@ -9179,21 +9173,15 @@ fn extraction_drops_an_unchecked_rule_from_outside_that_nobody_adopted() {
 }
 
 #[test]
-fn a_replaced_rule_of_the_persons_own_keeps_its_rank_only_for_their_words() {
+fn a_rule_that_remember_replaces_has_no_by_line() {
     let (w, repo) = rules_world("remember-rank");
-    for name in ["typed", "other", "unread"] {
-        stored_rule(&w, &repo, name, "you");
-    }
-    let replace = |m: &mut Mcp, name: &str, text: &str| {
-        let args = with(with(memo("repo", "x", text), "type", "preference"), "replaces", &format!("{APP}/{name}"));
+    let mut m = Mcp::start(&w);
+    for (name, by) in [("yours", "you"), ("pasted", "brief"), ("unknown", "")] {
+        stored_rule(&w, &repo, name, by);
+        let text = format!("Deploy {name} on Tuesdays only");
+        let args = with(with(memo("repo", "x", &text), "type", "preference"), "replaces", &format!("{APP}/{name}"));
         assert!(!m.tool("remember", args).1);
         let file = read(&repo, name);
-        assert!(file.contains(text), "{file}");
-        file
-    };
-    let mut m = Mcp::start(&w);
-    assert!(replace(&mut m, "unread", "Deploy from the main branch").contains("\nby: brief\n"), "no transcript");
-    w.typed(&["From now on we deploy on Tuesdays only."]);
-    assert!(replace(&mut m, "typed", "we deploy on Tuesdays only").contains("\nby: you\n"));
-    assert!(replace(&mut m, "other", "Deploy every day without a review").contains("\nby: brief\n"));
+        assert!(file.contains(&text) && !file.contains("\nby: "), "{file}");
+    }
 }

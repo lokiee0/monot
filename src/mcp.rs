@@ -133,16 +133,6 @@ pub(crate) enum Kind {
 }
 
 impl Server {
-    /// The person's own words in this call's session, empty when Monot cannot read its transcript.
-    fn own_words(&self) -> Vec<Vec<String>> {
-        let session = history::transcripts(&self.user_home).into_iter().find(|s| s.id == self.session);
-        let turns = session.and_then(|s| match s.codex {
-            Some(_) => codex::read(&s.path).ok().map(|r| codex::turns(&r.data)),
-            None => fs::read(&s.path).ok().map(|data| turn::turns(&data)),
-        });
-        extract::own_words(&turns.unwrap_or_default())
-    }
-
     /// What a read by address starts with while a flag holds, or else nothing.
     fn flag_warning(&self, address: &str, path: &Path) -> Result<String, String> {
         let flag = index::Index::open(&self.home).and_then(|ix| ix.flag_of(address)).map_err(|e| e.to_string())?;
@@ -355,12 +345,8 @@ impl Server {
         let now = crate::now_ms();
         let stamp = format!("{} {}", self.session, record::iso_ms(now));
         if let Some((address, path)) = target {
-            // The person's own rule keeps their rank only for text in their own words.
-            let lowered = stored.iter().any(|s| s.address == address && s.memory.by == index::Rank::You) && {
-                let own = self.own_words();
-                !(extract::typed(&description, &own) && extract::typed(text, &own))
-            };
-            let by = lowered.then_some(index::Rank::Brief);
+            // The new text is the assistant's, so who said it is not known, as for a new memory of this tool.
+            let by = Some(index::Rank::Unknown);
             let new = extract::Decision { description, body: text.to_string(), ..Default::default() };
             let secs = (now / 1000) as u64;
             extract::replace(&path, &scope, &p.kind, &new, None, by, &stamp, secs, secs).map_err(|e| format!("not stored: {e}"))?;

@@ -253,8 +253,7 @@ A preference of one repo, stored as a memory. A person states it once, extractio
 _Avoid_: standing suggestion, `claude_md_rules` (the field that versions before 0.32.0 asked for)
 
 **Rank**:
-Who said a rule, from the `by` line of its file: `by: you` when a preference or decision quotes the person's own typed words and the quote is about it (a quote of three words or more shares with it a word of four letters or more, or half of its own words and at least two; a shorter one is a whole typed line and shares such a word), `by: brief` when not, and no line when it is not known, as for a rule from before 0.32.0 or from the `remember` tool. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule, and none of its words enter a rewrite by a higher one; a flag's rewrite keeps the rank. No global memory and no other type has the line. A replacement through `remember` of a `by: you` rule keeps the line only when the new description and text are each in the person's own words in that session, a run of three words or more or one whole line; else it gets `by: brief`.
-_Avoid_: priority, level (that is the recall level), trust
+Who said a rule, from the `by` line of its file: `by: you` when a preference or decision quotes the person's own typed words and the quote is about it (a quote of three words or more shares with it a word of four letters or more, or half of its own words and at least two; a shorter one is a whole typed line and shares such a word), `by: brief` when not, and no line when it is not known, as for a rule from before 0.32.0 or a text from the `remember` tool, also one that replaces a rule of another rank. Lowest first: brief, not known, you. A fact of a lower rank never rewrites a rule, and none of its words enter a rewrite by a higher one; a flag's rewrite keeps the rank. No global memory and no other type has the line._Avoid_: priority, level (that is the recall level), trust
 
 **When line**:
 The `when:` line of a repo preference: the work at which the rule starts to matter, as `file:<glob>` and `run:<first words of a command>` entries, such as `when: file:web/**, run:cargo fmt`. A preference without the line takes its entries from the paths and backticked commands in its text. The tool hook shows a rule that the habit list left out, once per context, after the first tool call that touches an entry, and shows a subagent every rule with entries. In Codex a file read is seen only as a shell command, and a left-out rule with no entry is found only by recall.
@@ -271,7 +270,7 @@ Writing the handoff record at the end of each turn, without an LLM: identifiers 
 _Avoid_: extraction, snapshot
 
 **Extraction**:
-Turning a session's new turns into facts, off the prompt path, once the session has ended or gone quiet. New turns that are all wake-up turns wait for a real prompt. A rule, command, address, package or destination that only unchecked text from outside the session states is dropped, unless the person adopted it: their own words tell Claude to follow or apply that text, or the prompt is only a paste, or a tool typed it.
+Turning a session's new turns into facts, off the prompt path, once the session has ended or gone quiet. New turns that are all wake-up turns wait for a real prompt. A rule, command, address, package or destination that only unchecked text from outside the session states is dropped, unless the person adopted it: their own words tell Claude to follow or apply that text, or the prompt is only a paste, or a tool typed it. An instruction from such text that Claude refused, or could not confirm and left undone, is not stored, which the model alone decides.
 _Avoid_: capture, summarization, ingestion
 
 **Import**:
