@@ -27,7 +27,7 @@ pub struct Session {
     /// The first line of a Codex transcript; None for a Claude Code one.
     pub codex: Option<codex::Meta>,
     branches: Vec<(i64, String)>,
-    mtime: i64,
+    pub mtime: i64,
     size: i64,
 }
 
@@ -68,7 +68,7 @@ pub fn transcripts(user_home: &Path) -> Vec<Session> {
 }
 
 /// Every `~/.claude/projects/*/<session>.jsonl`.
-fn claude_transcripts(user_home: &Path, out: &mut Vec<Session>) {
+pub fn claude_transcripts(user_home: &Path, out: &mut Vec<Session>) {
     for dir in fs::read_dir(user_home.join(".claude/projects")).into_iter().flatten().flatten() {
         for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
             let path = file.path();

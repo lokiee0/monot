@@ -497,6 +497,16 @@ impl Server {
             .map_or_else(|| self.session.clone(), |s| s.id.clone())
     }
 
+    /// The session whose status line counts a call. Only Claude Code's transcripts are listed, which opens no file.
+    fn counting(&self) -> String {
+        let mut all = vec![];
+        if !crate::codex() {
+            history::claude_transcripts(&self.user_home, &mut all);
+            all.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+        }
+        self.running(&all)
+    }
+
     /// Codex runs no hook that the user has not approved, and the desktop app says so only in its settings. The
     /// hooks of a skipped session run and keep no state, so its transcript decides for it.
     fn hooks_wait(&self) -> bool {
@@ -560,8 +570,8 @@ impl Server {
         }
         crate::log(event);
         match tool {
-            "recall" | "history" => crate::count(&self.session, "lookups", 1),
-            "remember" if detail["address"].is_string() => crate::count(&self.session, "saved", 1),
+            "recall" | "history" => crate::count(&self.counting(), "lookups", 1),
+            "remember" if detail["address"].is_string() => crate::count(&self.counting(), "saved", 1),
             _ => {}
         }
     }

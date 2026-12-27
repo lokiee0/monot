@@ -730,7 +730,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     detail["proposed"] = json!(proposed.len());
     let detail = store(Run { sid, e, s, scanner, ix, scopes, ended, facts, given, flagged, screen, usage, detail, waiting: None })?;
     let n = |key: &str| detail[key].as_u64().unwrap_or(0);
-    crate::count(sid, "saved", n("new") + n("replaced"));
+    crate::count(sid, "saved", n("new") + n("replaced") + n("reconciled"));
     Ok(detail)
 }
 

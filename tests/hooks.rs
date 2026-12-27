@@ -1954,12 +1954,17 @@ fn history_leaves_out_the_newest_transcript_of_its_folder_when_the_session_id_is
     };
     transcript("M", "Plan the heron import.", 600);
     transcript("N", "Plan the heron export.", 0);
+    for sid in ["M", "N"] {
+        w.hook(&["recall"], sid, json!({"prompt": "<task-notification>done</task-notification>"}));
+    }
 
     let mut m = Mcp::start(&w);
     let left = "M 2026-01-10T08:00:00Z feat/x: Plan the heron import.";
     assert_eq!(m.tool("history", json!({})).0, left, "the server's ID M went stale with /clear; the newer N is running");
     assert_eq!(m.tool("history", json!({"query": "heron"})).0, "M turn 0 2026-01-10T08:00:00Z feat/x: [user] Plan the heron import. [assistant] Planned.");
     assert!(m.tool("history", json!({"query": "heron", "session": "N"})).0.starts_with("N turn 0 "), "named, the running session is searched");
+    let status = |sid: &str| fs::read_to_string(w.home.join(".monot/status").join(sid)).unwrap();
+    assert_eq!((status("M").as_str(), status("N").as_str()), ("recall 0 · skipped\n", "recall 0 · lookups 3 · skipped\n"), "the calls count in the running session");
     m.close();
 }
 
@@ -3796,6 +3801,7 @@ fn a_memory_remembered_in_the_new_turns_reconciles_others_at_the_next_run() {
              "body": "The retry queue moved from src/queue.py to src/worker.py."}]})),
     ]);
     extraction_on(&w, &p);
+    w.hook(&["recall"], "M", json!({"prompt": "<task-notification>done</task-notification>"}));
     w.turn("M", &[at(user("Batch the retries in src/queue.py"), "2026-10-26T16:00:00.000Z"),
                   at(said("Batched.", None), "2026-10-26T16:05:00.250Z")], "");
     extracted_to_end(&w, "M");
@@ -3823,6 +3829,8 @@ fn a_memory_remembered_in_the_new_turns_reconciles_others_at_the_next_run() {
     assert_eq!(fs::read_to_string(repo.join("queue-moved.md")).unwrap(), moved);
     assert!(!repo.join("queue-moved-2.md").exists());
     assert_eq!((run["proposed"].as_u64(), run["new"].as_u64(), run["reconciled"].as_u64()), (Some(0), Some(0), Some(1)), "{run}");
+    let status = fs::read_to_string(home.join("status/M")).unwrap();
+    assert_eq!(status, "recall 0 · saved 3 · skipped\n", "a new memory, a remembered one and a rewritten one");
     let r = &dedupe_lines(&w, "reconcile")[0];
     assert!(r["name"] == "queue-moved" && r["remembered"] == format!("{APP}/queue-moved") && r["why"].is_null(), "{r}");
     assert_eq!(log_of(&w, "dedupe").len(), 2, "a remembered fact gets no line of its own");

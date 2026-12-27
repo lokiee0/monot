@@ -1565,26 +1565,23 @@ fn status(sid: &str, s: &Value, took: &str) -> Result<()> {
     )?)
 }
 
-/// Adds `n` to a count of a locked session and saves it, then writes the status line again with the time that it
-/// already shows. An error in the line is dropped: what is counted is worth more than its count.
-fn add_count(sid: &str, s: &mut Value, key: &str, n: u64) -> Result<()> {
-    s[key] = json!(s[key].as_u64().unwrap_or(0) + n);
-    save_session(sid, s)?;
-    let line = fs::read_to_string(home().join("status").join(sid)).unwrap_or_default();
-    if let Some((_, took)) = line.trim_end().rsplit_once(" · ") {
-        let _ = status(sid, s, took);
-    }
-    Ok(())
-}
-
-/// `add_count` for a caller that holds no lock. A session without a status line had no prompt, so it gets no state.
+/// Adds `n` to a count of the status line and writes the line again, with the time that it already shows. A session
+/// without a status line had no prompt, so it gets no state.
 fn count(sid: &str, key: &str, n: u64) {
-    if n > 0
-        && plain(sid)
-        && home().join("status").join(sid).exists()
-        && let Ok((_lock, mut s)) = load_session(sid)
-    {
-        let _ = add_count(sid, &mut s, key, n);
+    let path = home().join("status").join(sid);
+    if n == 0 || !plain(sid) || !path.exists() {
+        return;
+    }
+    let counted = || -> Result<()> {
+        let (_lock, mut s) = load_session(sid)?;
+        let line = fs::read_to_string(&path)?;
+        s[key] = json!(s[key].as_u64().unwrap_or(0) + n);
+        save_session(sid, &s)?;
+        let took = line.trim_end().rsplit(" · ").next().unwrap_or("");
+        status(sid, &s, took)
+    };
+    if let Err(e) = counted() {
+        log(json!({"event": "error", "cmd": "status", "session": sid, "error": e.to_string()}));
     }
 }
 
