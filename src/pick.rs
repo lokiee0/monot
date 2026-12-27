@@ -428,7 +428,10 @@ fn take(taken: &Path, sid: &str, id: &str) -> crate::Result<Option<(String, Valu
         },
     };
     crate::see(&mut s, address);
+    // `picks` counts the calls for `pick_cap`, and a compaction clears it.
+    s["picked"] = json!(s["picked"].as_u64().unwrap_or(0) + 1);
     crate::save_session(sid, &s)?;
+    crate::status_picked(sid, &s);
     let text = format!("{}\n{}", crate::said(index::FRAME), recall_line(&c));
     let line = json!({"event": "deliver", "session": sid, "prompt_id": id, "memory": address, "chars": text.chars().count()});
     Ok(Some((text, line)))

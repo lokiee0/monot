@@ -783,7 +783,7 @@ fn recall(started: u128) -> Result<()> {
         log(
             json!({"event": "skipped", "session": sid, "reason": reason, "prompt_hash": fnv(prompt)}),
         );
-        return status(&sid, &format!("recall {total} · skipped"));
+        return status(&sid, &s, "skipped");
     }
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
     let mut context = vec![];
@@ -903,7 +903,7 @@ fn recall(started: u128) -> Result<()> {
         line["skip"] = json!(reason);
     }
     log(line);
-    status(&sid, &format!("recall {total} · {} ms", ended - started))
+    status(&sid, &s, &format!("{} ms", ended - started))
 }
 
 /// Ticket 15's last steps: drop what must not be injected (ticket 09), keep at most 3 lines that pass the gate and are not echoes (issue 19).
@@ -1549,12 +1549,26 @@ fn save_session(sid: &str, s: &Value) -> Result<()> {
     )?)
 }
 
-/// Ticket 18: one line for the user's own statusline script.
-fn status(sid: &str, line: &str) -> Result<()> {
+/// Ticket 18: one line for the user's own statusline script. `took` is the time of the last prompt, or `skipped`.
+fn status(sid: &str, s: &Value, took: &str) -> Result<()> {
+    let n = |key: &str| s[key].as_u64().unwrap_or(0);
+    let picks = match n("picked") {
+        0 => String::new(),
+        picked => format!(" · picks {picked}"),
+    };
     Ok(write_atomic(
         &home().join("status").join(sid),
-        &format!("{line}\n"),
+        &format!("recall {}{picks} · {took}\n", n("injections")),
     )?)
+}
+
+/// The status line again after a pick, with the time that it already shows. A pick is worth more than its count, so
+/// an error here is dropped.
+fn status_picked(sid: &str, s: &Value) {
+    let line = fs::read_to_string(home().join("status").join(sid)).unwrap_or_default();
+    if let Some((_, took)) = line.trim_end().rsplit_once(" · ") {
+        let _ = status(sid, s, took);
+    }
 }
 
 fn log(mut event: Value) {

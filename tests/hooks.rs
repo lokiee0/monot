@@ -4889,9 +4889,14 @@ fn the_first_tool_call_after_a_pick_delivers_it() {
     transcript(&w, "S", &[]);
     prompt(&w, "S", "p1", "why does the walrus export drop the header row today");
     pick_line(&w, "p1");
+    let status = || fs::read_to_string(w.home.join(".monot/status/S")).unwrap();
+    let before = status();
+    assert!(!before.contains("picks"), "no pick has arrived yet: {before}");
 
     let out = w.hook(&["deliver"], "S", json!({"prompt_id": "p1", "tool_name": "Bash"}));
     let address = "github.com/someone/app/walrus-header";
+    let after = before.replacen(" · ", " · picks 1 · ", 1);
+    assert_eq!(status(), after, "the count of picks, and the time of the prompt as it was");
     assert_eq!(
         serde_json::from_str::<Value>(out.trim()).unwrap(),
         json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
@@ -4910,6 +4915,10 @@ fn the_first_tool_call_after_a_pick_delivers_it() {
 
     assert_eq!(w.hook(&["deliver"], "S", json!({"prompt_id": "p1", "tool_name": "Read"})), "", "a later tool call finds nothing");
     assert_eq!(log_of(&w, "deliver").len(), 1);
+    assert_eq!(status(), after);
+    w.hook(&["handoff"], "S", json!({"source": "compact"}));
+    w.hook(&["recall"], "S", json!({"prompt": "<task-notification>done</task-notification>"}));
+    assert!(status().ends_with(" · picks 1 · skipped\n"), "a compaction keeps the count: {}", status());
 }
 
 const WALRUS: &str = "github.com/someone/app/walrus-header";
