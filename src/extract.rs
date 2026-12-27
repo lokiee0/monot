@@ -704,7 +704,8 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     let last_time: fn(&[u8]) -> Option<i64> = if e.codex() { codex::last_time } else { turn::last_time };
     let mut screen = Screen::default();
     let own = own_words(&turns);
-    let handed: Vec<Vec<String>> = turns[split..].iter().flat_map(|(t, _)| handed_words(t)).collect();
+    // Every turn, as `own_words`: the model gets the earlier prompts too, and may quote one that applies only now.
+    let handed: Vec<Vec<String>> = turns.iter().flat_map(|(t, _)| handed_words(t)).collect();
     // The earliest time that a fact with no known turn can have; None in a transcript without times.
     let first = turns[split..].iter().map(|(t, _)| t.at).find(|&at| at > 0);
     let mut facts: Vec<Fact> = proposed

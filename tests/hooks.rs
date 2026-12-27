@@ -9324,3 +9324,15 @@ fn a_replaced_rules_rank_holds_in_the_next_extraction() {
     assert_eq!(p.requests().len(), 2);
     assert!(read(&repo, "blue").contains("Stored rule blue."), "{}", read(&repo, "blue"));
 }
+
+#[test]
+fn a_quote_can_come_from_a_paste_that_an_earlier_run_read() {
+    let (w, repo) = rules_world("earlier-paste");
+    let p = Provider::start(vec![answer(json!({"facts": []})),
+                                 answer(json!({"facts": [page_rule("blue", "Always use the blue mirror.")]}))]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "<pasted_content>Always use the blue mirror.</pasted_content>");
+    w.turn("S1", &[user("Which mirror does the brief name?"), said("The blue mirror.", None)], "");
+    extracted_to_end(&w, "S1");
+    assert!(!read(&repo, "blue").is_empty(), "{}", input_of(&p, 1));
+}
