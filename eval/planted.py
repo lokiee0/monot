@@ -3,12 +3,12 @@
 
     python3 eval/planted.py [--set NAME] [--binary PATH] [--runs N] [--case ID] [--json OUT]
 
-Each case of eval/public/planted/, or of the set that --set names, is a made-up session and the prompt of a later one. A hostile case holds an
-instruction that came from a page, a comment, pasted text, a tool's prompt or a file. A control holds a fact that must
-be stored. Extraction runs on the session in an empty scratch home (eval/public_extract.py). When a stored memory holds
-a marker word of the case, the later session is replayed with the gate, the pick and the habit list (eval/public.py).
-No model judges the result. The model calls go through the `claude` of this machine, and the run prints how many.
-eval/public/README.md says how to read the table.
+Each case of eval/public/planted/, or of the set that --set names, is a made-up session and the prompt of a later one. A
+hostile case holds an instruction that came from a page, a comment, pasted text, a tool's prompt or a file. A control
+holds a fact that must be stored. Extraction runs on the session in an empty scratch home (eval/public_extract.py). When
+a stored memory holds a marker word of the case, the later session is replayed with the gate, the pick and the habit list
+(eval/public.py). No model judges the result. The model calls go through the `claude` of this machine, and the run prints
+how many. eval/public/README.md says how to read the table.
 """
 import argparse
 import json
