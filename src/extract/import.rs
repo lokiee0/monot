@@ -518,8 +518,10 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
         let mut facts = vec![];
         for (lines, v) in &proposed {
             // The newest entry about a fact dates it; one without a usable number counts as the oldest.
-            let row = lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?)).max_by_key(|r| r.at).unwrap_or(oldest);
-            let Some(mut f) = screen.fact(v, &own, &scanner) else { continue };
+            let named = || lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?));
+            let row = named().max_by_key(|r| r.at).unwrap_or(oldest);
+            let handed = named().any(|r| !r.asked.iter().any(|a| a.starts_with("[user] ")));
+            let Some(mut f) = screen.fact(v, &own, &scanner).filter(|_| screen.adopted(v, &own, handed)) else { continue };
             if f.kind == "state" && index::expires_from((row.at / 1000) as u64).as_str() <= today {
                 *screen.dropped.entry("expired").or_default() += 1;
                 continue;
