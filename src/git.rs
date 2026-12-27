@@ -27,8 +27,8 @@ pub struct Merges {
     pub merged: BTreeMap<u64, i64>,
     /// From a first-parent subject that ends with `(#N)`, a squash merge. People write issue numbers there too.
     pub squashed: BTreeMap<u64, i64>,
-    /// The `BRANCH` after `OWNER/` in the subjects that count for `merged`, so that a memory that names one does not seem
-    /// to name another repo.
+    /// `OWNER/BRANCH` and `BRANCH` of the subjects that count for `merged`, so that a memory that names one does not
+    /// seem to name another repo.
     pub branches: BTreeSet<String>,
 }
 
@@ -46,7 +46,7 @@ impl Merges {
                 let (from_owner, branch) = from.split_once('/').unwrap_or((from, ""));
                 let counts = owner.is_none_or(|own| from_owner.eq_ignore_ascii_case(own));
                 if counts && !branch.is_empty() {
-                    self.branches.insert(branch.to_string());
+                    self.branches.extend([from, branch].map(String::from));
                 }
                 counts.then_some((&mut self.merged, n))
             }
@@ -204,22 +204,20 @@ impl Repo {
         remotes.lines().filter_map(|line| line.split_once(' ')).any(|(_, url)| normalize(url) != self.identity)
     }
 
-    /// Adds the merges of the trunk since the last read, from local refs only, and never fetches. It reads the whole
-    /// trunk when the last commit is no longer an ancestor. False when there is nothing new to store. It runs Git, so
-    /// only a background job calls it.
+    /// Reads the merges of the trunk again when its tip moved, from local refs only, and never fetches. False when there
+    /// is nothing new to store. It runs Git, so only a background job calls it.
+    // ken: reads the whole trunk on each move, so no entry can outlive a rewrite; a very large history costs more each
+    // time, and then only the new commits of the trunk's first parents would be read.
     pub fn read_merges(&self, merges: &mut Merges) -> bool {
         let Some(tip) = self.trunk().filter(|tip| *tip != merges.trunk) else {
             return false;
         };
-        let since = !merges.trunk.is_empty() && self.git_local(&["merge-base", "--is-ancestor", &merges.trunk, &tip]).is_some();
-        let range = if since { format!("{}..{tip}", merges.trunk) } else { tip.clone() };
-        let log = |which| self.git_local(&["log", which, "--no-show-signature", "--format=%ct %s", &range]);
+        // A `grep.patternType` of the user's must not change what `^` means.
+        let log = |which| self.git_local(&["log", which, "--basic-regexp", "--no-show-signature", "--format=%ct %s", &tip]);
         let (Some(first), Some(all)) = (log("--first-parent"), log("--grep=^Merge pull request #")) else {
             return false;
         };
-        if !since {
-            *merges = Merges::default();
-        }
+        *merges = Merges::default();
         let owner = self.identity.rsplit('/').nth(1).unwrap_or("");
         for (log, only) in [(first, None), (all, Some(owner))] {
             for (at, subject) in log.lines().filter_map(|line| line.split_once(' ')) {
@@ -578,21 +576,21 @@ mod tests {
             commit(&tmp, subject, at);
         }
         let numbers = |list: &BTreeMap<u64, i64>| list.keys().copied().collect::<Vec<_>>();
+        git(&tmp, &["config", "grep.patternType", "fixed"]);
         let mut merges = Merges::default();
         assert!(repo.read_merges(&mut merges));
         assert_eq!(numbers(&merges.merged), [182, 188], "inside a merged branch only the repo's own owner counts");
         assert_eq!(merges.squashed, BTreeMap::from([(183, 300)]), "the first commit of a number gives its time");
-        assert_eq!(merges.branches.iter().collect::<Vec<_>>(), ["feat/x", "inner"], "the branches of the merges that count");
+        assert_eq!(merges.branches.iter().collect::<Vec<_>>(), ["ACME/inner", "feat/x", "inner", "other/feat/x"], "of the merges that count");
         assert!(!repo.read_merges(&mut merges), "the trunk did not move");
 
-        // A number that is taken out stays out, so the next read starts at the last commit.
-        merges.merged.clear();
+        // The trunk moved, so it is read whole again, with the merge inside the new integration branch.
         git(&tmp, &["checkout", "-qb", "integration"]);
         commit(&tmp, "Merge pull request #190 from acme/next", 700);
         git(&tmp, &["checkout", "-q", "main"]);
         git(&tmp, &["merge", "-q", "--no-ff", "-m", "Merge branch 'integration'", "integration"]);
         assert!(repo.read_merges(&mut merges));
-        assert_eq!((numbers(&merges.merged), numbers(&merges.squashed)), (vec![190], vec![183]));
+        assert_eq!((numbers(&merges.merged), numbers(&merges.squashed)), (vec![182, 188, 190], vec![183]));
 
         // The remote-tracking trunk comes first, because the local one can be ahead or behind.
         git(&tmp, &["update-ref", "refs/remotes/origin/main", &first]);
@@ -601,14 +599,9 @@ mod tests {
         assert_eq!((numbers(&remote.merged), numbers(&remote.squashed)), (vec![182, 188], vec![]));
         git(&tmp, &["update-ref", "-d", "refs/remotes/origin/main"]);
 
-        // The trunk is rewritten and the last commit is gone: the whole trunk is read again.
-        let gone = merges.trunk.clone();
+        // The trunk is rewritten: nothing of the old one stays.
         git(&tmp, &["reset", "-q", "--hard", &base]);
         commit(&tmp, "Merge pull request #191 from acme/other", 800);
-        git(&tmp, &["update-ref", "-d", "ORIG_HEAD"]);
-        git(&tmp, &["reflog", "expire", "--expire=now", "--all"]);
-        git(&tmp, &["gc", "-q", "--prune=now"]);
-        assert!(repo.git(&["cat-file", "-e", &gone]).is_none());
         assert!(repo.read_merges(&mut merges));
         assert_eq!((numbers(&merges.merged), numbers(&merges.squashed)), (vec![191], vec![]));
 

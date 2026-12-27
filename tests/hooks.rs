@@ -8535,9 +8535,12 @@ fn trunk_world(name: &str) -> (World, PathBuf) {
 fn git_at(w: &World, args: &[&str], days_ago: u64) {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - days_ago * 86_400;
     let out = Command::new("git")
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid"])
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"])
         .args(args)
         .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
+        // Inside a Git hook these name the real checkout.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
         .current_dir(&w.folder)
         .output()
         .unwrap();
@@ -8634,8 +8637,9 @@ fn a_session_start_and_a_turn_read_the_merges_of_a_repo_that_is_not_on() {
     wait_for(&stored, "\"190\"");
     assert!(!w.home.join(".monot/github/state.json").exists() && !w.root.join("gh-calls").exists());
     let calls = fs::read_to_string(calls).unwrap();
-    let read: Vec<&str> = calls.lines().filter(|l| [" log ", " merge-base ", " --quiet ", "--get-regexp"].iter().any(|c| l.contains(c))).collect();
+    let read: Vec<&str> = calls.lines().filter(|l| [" log ", " --quiet ", "--get-regexp"].iter().any(|c| l.contains(c))).collect();
     assert!(read.len() >= 6 && read.iter().all(|l| l.starts_with("1 ")), "a partial clone starts no fetch: {calls}");
+    assert!(!calls.lines().any(|l| l.contains(" fetch")), "no job runs git fetch: {calls}");
 }
 
 #[test]

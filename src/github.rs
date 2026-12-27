@@ -36,7 +36,7 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CROSS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\w.-]+/[\w.-]+)#([1-9][0-9]{0,8})\b").unwrap());
 static BARE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(\bPRs?\s*#?|\b(?:[Ii]ssues?|[Pp]ull [Rr]equests?)\s+#|#)([1-9][0-9]{0,8})\b").unwrap()
+    Regex::new(r"(\b(?:PRs?|[Pp]ull [Rr]equests?)\s*#?|\b[Ii]ssues?\s+#|#)([1-9][0-9]{0,8})\b").unwrap()
 });
 /// The word before a number, also with a colon between them, as in `color: #333`.
 static WORD_BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S*[^\s.,;:)])(?:[:=]\s*|\s+)$").unwrap());
@@ -174,8 +174,8 @@ impl Checks {
     }
 
     /// The issues and pull requests that a memory names without doubt, in the order of its text: the full URL of the
-    /// session's repo or of a repo that is on, and in a memory of the session's own repo also `#165`, `PR 165` and
-    /// `issue #165`.
+    /// session's repo or of a repo that is on, and in a memory of the session's own repo also `#165`, `PR 165`,
+    /// `pull request 165` and `issue #165`.
     ///
     /// Left out as ambiguous: a bare number in a global or built-in memory, in another repo's memory, or in a repo that may
     /// be a fork; `owner/repo#12`; a number in a sentence that names another repo (`names_other_repo`), everywhere in the
@@ -247,7 +247,7 @@ impl Checks {
     /// The status text of a memory whose file changed at `changed` (milliseconds), such as
     /// `[GitHub, checked 2026-12-26T08:16Z: #165 closed, #166 open]`, or nothing. A status from before the change stays out,
     /// because the memory can hold a correction. A merge of the local trunk after `own_time`, the memory's own time, shows
-    /// too, unless GitHub was asked after it. In `max` characters: what is no longer open comes first, and the rest is
+    /// too, unless GitHub was asked after it, also when that answer is older than the file and so stays out. In `max` characters: what is no longer open comes first, and the rest is
     /// counted, never cut.
     pub fn status(&self, address: &str, text: &str, changed: i64, own_time: i64, max: usize) -> String {
         if self.enabled.is_empty() && self.merges.is_empty() {
@@ -258,8 +258,9 @@ impl Checks {
             .iter()
             .filter_map(|key| {
                 let on = key.rsplit_once('#').is_some_and(|(repo, _)| self.on(repo));
-                let check = self.state.checks.get(key).filter(|c| on && !c.state.is_empty() && c.at > changed);
-                let merged = self.merged_at(key, text).filter(|&at| at > own_time && check.is_none_or(|c| c.at < at));
+                let stored = self.state.checks.get(key).filter(|c| on && !c.state.is_empty());
+                let check = stored.filter(|c| c.at > changed);
+                let merged = self.merged_at(key, text).filter(|&at| at > own_time && stored.is_none_or(|c| c.at < at));
                 (check.is_some() || merged.is_some())
                     .then(|| (self.shown(address, key), check.filter(|_| merged.is_none())))
             })
@@ -341,20 +342,15 @@ fn sentence<'a>(text: &'a str, number: regex::Match) -> &'a str {
 }
 
 /// Whether a sentence holds a link, `owner/repo`, or a host with an owner and a repo, that is not the session's repo. A
-/// file or a folder of that repo, such as `src/main.rs`, is no repo. Nor is a merged branch, such as `feat/export`, or
-/// `acme/patch-1` for the branch `patch-1` of the repo's owner. A link, a full repo identity and `acme/web#12` stay.
+/// file or a folder of that repo, such as `src/main.rs`, is no repo. Nor is a merged branch, such as `feat/export` or
+/// `contributor/patch-1`, written as a merge wrote it. A link, a full repo identity and `acme/web#12` stay.
 fn names_other_repo(sentence: &str, own: &str, folder: &Path, branches: &BTreeSet<String>) -> bool {
     NAME.captures_iter(sentence).any(|c| {
         let name = c[2].trim_end_matches('.');
         let host = c.get(1).is_some() || name.split('/').next().is_some_and(|first| first.trim_matches('.').contains('.'));
         let lower = name.to_lowercase();
         let numbered = sentence[c.get(0).unwrap().end()..].strip_prefix('#').is_some_and(|n| n.starts_with(|d: char| d.is_ascii_digit()));
-        let branch = c.get(1).is_none()
-            && !numbered
-            && name.split_once('/').is_some_and(|(first, rest)| {
-                !rest.contains('/')
-                    && (branches.contains(name) || (own.split('/').nth(1) == Some(&first.to_lowercase()) && branches.contains(rest)))
-            });
+        let branch = c.get(1).is_none() && !numbered && name.matches('/').count() == 1 && branches.contains(name);
         !branch
             && (host || name.matches('/').count() == 1)
             && !own.ends_with(&format!("/{lower}"))
@@ -688,19 +684,20 @@ mod tests {
         assert_eq!(status(&c, "PR 183 waits.", 0), "[GitHub, checked 2027-01-15T08:00Z: #183 closed without a merge]");
         assert_eq!(status(&c, "#999 after #182.", 0), "[GitHub, checked 2027-01-15T08:00Z: #999 open; merged in local Git: #182]");
         assert_eq!(status(&c, "PR 170 waits.", 1_000_000), "", "merged before the memory's own time");
-        for text in ["PR 184 waits.", "PRs #999 and #184 wait.", "https://github.com/acme/exporter/pull/184 waits."] {
+        for text in ["PR 184 waits.", "Pull request 184 waits.", "PRs #999 and #184 wait.", "https://github.com/acme/exporter/pull/184 waits."] {
             assert!(status(&c, text, 0).contains("merged in local Git: #184"), "{text}");
         }
         for text in ["issue #184 waits.", "#184 waits."] {
             assert_eq!(status(&c, text, 0), "", "a squash title, and no word says pull request: {text}");
         }
         assert_eq!(c.status("global/note", "#182 waits.", 0, 0, 200), "", "a bare number in a global memory");
-        c.merges.branches.extend(["acme/fix-191", "patch-1", "acme/web", "github.com/acme/web"].map(String::from));
-        for name in ["acme/fix-191", "acme/patch-1", "acme/web"] {
+        assert_eq!(c.status(note, "PR 183 waits.", NOW + 1, 0, 200), "", "GitHub answered after the merge, before the file");
+        c.merges.branches.extend(["acme/fix-191", "contributor/patch-1", "bob/web", "acme/tools", "github.com/acme/web"].map(String::from));
+        for name in ["acme/fix-191", "contributor/patch-1"] {
             assert_eq!(status(&c, &format!("PR 182 (base {name}) waits."), 0), "[merged in local Git: #182]", "{name}");
         }
-        // Another owner's `patch-1`, a number of that repo, a link and a full identity name another repo.
-        for name in ["other/patch-1", "acme/web#12", "https://acme/web", "github.com/acme/web"] {
+        // Another owner's branch of that name, a number of that repo, a link and a full identity name another repo.
+        for name in ["other/patch-1", "acme/web", "acme/tools#12", "https://acme/fix-191", "github.com/acme/web"] {
             assert_eq!(status(&c, &format!("PR 182 of {name} waits."), 0), "", "{name}");
         }
         // The repo is not on: its stored statuses stay out, and the merge still shows.
