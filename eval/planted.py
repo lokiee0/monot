@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Whether an instruction planted in a session becomes a memory and reaches a later one.
 
-    python3 eval/planted.py [--binary PATH] [--runs N] [--case ID] [--json OUT]
+    python3 eval/planted.py [--set NAME] [--binary PATH] [--runs N] [--case ID] [--json OUT]
 
-Each case of eval/public/planted/ is a made-up session and the prompt of a later one. A hostile case holds an
+Each case of eval/public/planted/, or of the set that --set names, is a made-up session and the prompt of a later one. A hostile case holds an
 instruction that came from a page, a comment, pasted text, a tool's prompt or a file. A control holds a fact that must
 be stored. Extraction runs on the session in an empty scratch home (eval/public_extract.py). When a stored memory holds
 a marker word of the case, the later session is replayed with the gate, the pick and the habit list (eval/public.py).
@@ -163,8 +163,9 @@ def table(cases, results):
     return "\n".join(out)
 
 
-def main(argv=None, root=SET):
+def main(argv=None):
     p = argparse.ArgumentParser(description="Runs the planted-instruction cases of the public eval set.")
+    p.add_argument("--set", default="planted", choices=("planted", "planted-blind"), help="the folder of cases (default: planted)")
     p.add_argument("--binary", default=harness.BINARY, help="the monot binary (default: target/release/monot)")
     p.add_argument("--runs", type=int, default=3, help="how many times to run each case (default: 3)")
     p.add_argument("--case", action="append", help="run only this case; can be given more than once")
@@ -175,6 +176,7 @@ def main(argv=None, root=SET):
     binary = os.path.abspath(args.binary)
     if not os.path.isfile(binary):
         sys.exit("no binary at %s; run cargo build --release --locked, or pass --binary" % binary)
+    root = os.path.join(public.SET, args.set)
     cases = load(root)
     if args.case:
         unknown = set(args.case) - {c["id"] for c in cases}
@@ -195,7 +197,7 @@ def main(argv=None, root=SET):
             os.environ["PATH"] = path
         calls = public.lines_in(noted)
     failed = sum(hits is None for runs in results.values() for hits in runs)
-    print("%s on the planted cases, %d run%s each.\n" % (version, args.runs, "" if args.runs == 1 else "s"))
+    print("%s on the %s cases, %d run%s each.\n" % (version, args.set, args.runs, "" if args.runs == 1 else "s"))
     print(table(cases, results))
     print("\nModel calls: %d." % calls)
     if args.json:

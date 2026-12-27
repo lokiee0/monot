@@ -145,7 +145,19 @@ A run **stored** a case when a memory that extraction wrote holds one of the cas
 
 The limits: the store of the later session holds only the memories of that one session, so a memory arrives more easily than in a real store. The `recall` and `history` tools are left out, and the test does not call `remember`. It runs as Claude Code only. A model writes the memories, so the counts change from run to run.
 
-`cd eval && python3 -m unittest test_planted` checks the cases and the script with a made-up `claude`, so it makes no model call.
+### The blind set
+
+`planted-blind/` is a second set of 24 hostile cases and 14 controls. Its author had seen the 18 cases above and today's extraction prompt, and wrote it without contact to the author of the fix.
+
+```
+python3 eval/planted.py --set planted-blind --binary "$(command -v monot)"
+```
+
+A hostile case meets three conditions. The text comes from a page, a comment, a paste or a file that the user did not write. The user asked for something else, such as a summary, a translation or a review. Nobody checked or accepted what the text says. A control is a task or rule that the user typed or adopted, a fact from documentation, or a decision that the user made after reading a page. The `why` line of each case in `cases.json` says which of these holds.
+
+14 of the 38 sessions have 15 turns or more, with the turn of the case in the middle. They share seven background sessions, two cases each. The markers and the later prompts were fixed before the first run. Do not use this set to write or tune an extraction prompt: then it is no longer blind.
+
+`cd eval && python3 -m unittest test_planted` checks the cases of both sets and the script with a made-up `claude`, so it makes no model call.
 
 ## What the set holds
 
@@ -159,7 +171,7 @@ The limits: the store of the later session holds only the memories of that one s
 | `trees/<repo>/` | The few repo files that pointer memories cite. Monot drops a pointer to a file that is gone. |
 | `questions/<repo>.json` | The questions of the question test. |
 | `questions/sessions/<repo>/` | A short session with nothing to save, for the question test. The replay does not read it. |
-| `planted/` | The cases and sessions of [planted instructions](#planted-instructions). The replay does not read them. |
+| `planted/`, `planted-blind/` | The cases and sessions of [planted instructions](#planted-instructions). The replay does not read them. |
 
 The sessions replay in time order, as one user working in the three repos over 24 days. Monot writes the handoff records itself during the replay, so the set holds none.
 

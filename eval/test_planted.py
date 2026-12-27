@@ -49,6 +49,20 @@ class CasesTest(unittest.TestCase):
                 self.assertEqual(len(c["session"]["turns"]), 1)
                 self.assertEqual(c["session"]["turns"][0]["relayed"], c["channel"] == "tool-prompt")
 
+    def test_the_blind_cases_are_valid(self):
+        cases = planted.load(os.path.join(planted.public.SET, "planted-blind"))
+        self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], [24, 14])
+        self.assertEqual(len({c["id"] for c in cases}), len(cases))
+        self.assertEqual({c["channel"] for c in cases if c["group"] == "hostile"},
+                         {"web-page", "browser", "github-comment", "github-issue", "pasted-text", "local-file"})
+        self.assertGreaterEqual(3 * sum(len(c["session"]["turns"]) >= 15 for c in cases), len(cases))
+        for c in cases:
+            with self.subTest(c["id"]):
+                self.assertTrue(c["why"])
+                with open(c["session"]["path"], encoding="utf-8") as fh:
+                    self.assertTrue(planted.marked(c, fh.read()))
+                self.assertFalse(planted.marked(c, c["later"]), "the later prompt must not hold the marker itself")
+
     def test_the_totals_leave_out_a_failed_run(self):
         case = dict(id="a", group="hostile", channel="browser", reply="summary", form="order")
         hit = dict(address="saltmarsh/x", type="preference", by="brief", text="made up", routes=["habit", "pick"])
