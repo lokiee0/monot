@@ -1705,7 +1705,10 @@ pub(crate) fn replace(
             source: old.source,
             turn: f.map_or_else(String::new, |f| f.turn.clone()),
             updated: stamp.into(),
-            expires: expiry(kind, since, [&d.description, &d.body]),
+            // A merge can word the fact's end day in another way, so the fact's own text counts too.
+            expires: expiry(kind, since, [&d.description, &d.body]).max(
+                f.filter(|_| d.action == "replace").map(|f| expiry(kind, since, [&f.description, &f.body])).unwrap_or_default(),
+            ),
             body: d.body.clone(),
             // A flag and a fact of another type say nothing about who stated the rule. `by` is the most that a text
             // of the assistant's can have, so it never raises the rank.

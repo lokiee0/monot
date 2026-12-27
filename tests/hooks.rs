@@ -9386,3 +9386,45 @@ fn an_import_keeps_an_old_state_that_still_applies() {
     assert_eq!(expires_of(&repo, "release-freeze"), "2999-05-26", "{}", input_of(&p, 0));
     assert!(read(&repo, "tag-job").is_empty(), "{}", read(&repo, "tag-job"));
 }
+
+/// A stored decision about the freeze, a state fact that says `until`, and a merge reply that words the end another way.
+fn reworded_freeze(w: &World, repo: &Path, fact: Value) -> Provider {
+    w.memory(repo, "release-freeze", "decision", "source: earlier 2026-01-01T09:00:00.000Z\n", "The release freeze plan",
+             "The release freeze covers the tags.");
+    // 2026-01-01, or the file would count as changed after the old session that the import reads.
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_600);
+    fs::File::options().write(true).open(repo.join("release-freeze.md")).unwrap().set_modified(then).unwrap();
+    let text = "The release freeze ends on 2999-05-25. Tags wait for it.";
+    Provider::start(vec![
+        answer(json!({"facts": [fact]})),
+        answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/release-freeze"),
+            "description": text, "body": text}]})),
+    ])
+}
+
+#[test]
+fn a_merge_that_rewords_the_end_day_keeps_it() {
+    let (w, repo) = rules_world("state-end-merge");
+    let fact = json!({"type": "state", "name": "release-freeze", "description": FREEZE, "body": FREEZE, "scope": "repo",
+                      "said": "", "turn": 0, "seen": 0});
+    let p = reworded_freeze(&w, &repo, fact);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Note the release freeze.");
+    let memory = read(&repo, "release-freeze");
+    assert!(memory.contains("ends on 2999-05-25") && memory.contains("expires: 2999-05-26\n"), "{memory}");
+}
+
+#[test]
+fn an_import_keeps_the_end_day_that_a_merge_rewords() {
+    let (w, repo) = rules_world("state-end-import-merge");
+    old_session(&w, "old", &w.folder, "cli", &[
+        ("2026-01-03T09:00:00Z", user("Note the release freeze.")),
+        ("2026-01-03T09:01:00Z", said(FREEZE, None))]);
+    let fact = json!({"lines": [1], "type": "state", "name": "release-freeze", "description": FREEZE, "body": FREEZE,
+                      "scope": "repo", "said": ""});
+    let p = reworded_freeze(&w, &repo, fact);
+    p.install(&w);
+    import(&w, "NOW");
+    let memory = read(&repo, "release-freeze");
+    assert!(memory.contains("ends on 2999-05-25") && memory.contains("expires: 2999-05-26\n"), "{memory}");
+}

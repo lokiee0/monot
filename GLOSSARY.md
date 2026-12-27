@@ -31,7 +31,7 @@ The state of a pointer that rot hides although what it cites still exists.
 _Avoid_: short path, broken pointer, moved file
 
 **State**:
-A fact about the current status or next step of a ticket, PR, branch or release. It expires 14 days after it is written or replaced; an imported one, 14 days after its session. When its text says `until`, `till` or `through` a date, as YYYY-MM-DD, and that day is later, it lasts to the end of that day.
+A fact about the current status or next step of a ticket, PR, branch or release. It expires 14 days after it is written or replaced; an imported one, 14 days after its session. When its text says `until`, `till` or `through` a date, as YYYY-MM-DD, and that day is later, it lasts to the end of that day in UTC.
 _Avoid_: progress, status note
 
 **Merge read**:
