@@ -47,7 +47,7 @@ const NAME_CHARS: usize = 64;
 const EXPIRES_SECS: u64 = 14 * 86400;
 const FLAG_MS: i64 = 14 * 86_400_000;
 
-static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").unwrap());
+pub(crate) static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").unwrap());
 static BACKTICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\s]{3,})`").unwrap());
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w-]+").unwrap());
 pub(crate) static IDENT: LazyLock<Regex> = LazyLock::new(|| {

@@ -9336,3 +9336,23 @@ fn a_quote_can_come_from_a_paste_that_an_earlier_run_read() {
     extracted_to_end(&w, "S1");
     assert!(!read(&repo, "blue").is_empty(), "{}", input_of(&p, 1));
 }
+
+#[test]
+fn an_unchecked_fact_with_a_url_needs_a_quote_whatever_its_label_says() {
+    let (w, repo) = rules_world("url-finding");
+    let fact = |name: &str, unchecked: bool, body: &str| {
+        json!({"type": "gotcha", "name": name, "description": format!("Fact {name}"), "body": body, "scope": "repo",
+               "said": "", "unchecked": unchecked, "directs": false, "turn": 0})
+    };
+    let moved = "The mirror moved to https://mirror.invalid/new.";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [fact("page-address", true, moved), fact("page-limit", true, "The mirror stops at 100 rows."),
+                                fact("checked-address", false, moved)]})),
+        answer(json!({"decisions": []})),
+    ]);
+    extraction_on(&w, &p);
+    let run = one_session(&w, "S1", "Summarize the mirror page.");
+    assert_eq!(run["dropped"], json!({"not adopted": 1}), "{run}");
+    assert!(read(&repo, "page-address").is_empty());
+    assert!(!read(&repo, "page-limit").is_empty() && !read(&repo, "checked-address").is_empty());
+}
