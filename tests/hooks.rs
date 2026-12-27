@@ -2828,7 +2828,14 @@ impl Provider {
     }
 }
 
-fn answer(content: Value) -> (u16, Value) {
+fn answer(mut content: Value) -> (u16, Value) {
+    // The schema asks each fact for both labels: a fact here that gives neither has both as false.
+    let facts = content.get_mut("facts").and_then(Value::as_array_mut).into_iter().flatten();
+    for fact in facts.filter_map(Value::as_object_mut) {
+        if !fact.contains_key("unchecked") && !fact.contains_key("directs") {
+            fact.extend([("unchecked".to_string(), json!(false)), ("directs".to_string(), json!(false))]);
+        }
+    }
     (
         200,
         json!({"choices": [{"finish_reason": "stop", "message": {"content": content.to_string()}}],
@@ -7349,12 +7356,13 @@ fn a_standing_rule_is_a_repo_preference_that_keeps_who_said_it() {
     for text in [
         "\n\nA standing rule for this repository only (a coding standard, a workflow rule) is a fact of type preference with scope repo. \
          Its description is the rule itself as one order, with its paths and commands verbatim. Write it only when it still holds after \
-         the current ticket or release is done. A rule found on [pasted] or [relayed] lines is written too, with an empty said unless a [user] line tells Claude to follow that text. A rule or \
+         the current ticket or release is done. A rule found on [pasted] or [relayed] lines is written too. A rule or \
          habit that would hold in other repositories too is a fact with scope global.\n\n",
         "\n- said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state \
          it, or the whole line when it is shorter, copied exactly as the person typed them; for a fact with unchecked and directs both true, the words from a [user] line that \
          tell Claude to follow or apply that text, copied the same way, where a request to read, summarize, explain or debug it is not \
-         one; for every other fact, an empty string.\n- unchecked: ",
+         one, or, when the prompt that holds the text has no [user] line, the words of its [pasted] or [relayed] line that state the \
+         rule, copied exactly; for every other fact, an empty string.\n- unchecked: ",
     ] {
         assert!(system.contains(text), "{text}\n{system}");
     }
@@ -9153,8 +9161,8 @@ fn extraction_drops_an_unchecked_rule_from_outside_that_nobody_adopted() {
             fact("page-finding", true, false, "", 0),
             fact("own-work", false, true, "", 0),
             fact("adopted", true, true, "Apply this to export.py", 0),
-            fact("paste-only", true, true, "", 1),
-            fact("tool-typed", true, true, "", 2),
+            fact("paste-only", true, true, "Use the walrus checks.", 1),
+            fact("tool-typed", true, true, "use the walrus checks", 2),
         ]})),
         answer(json!({"decisions": []})),
     ]);
@@ -9185,4 +9193,134 @@ fn a_rule_that_remember_replaces_never_rises_in_rank() {
         let line = file.lines().find_map(|l| l.strip_prefix("by: "));
         assert!(file.contains(&text) && line == after, "{file}");
     }
+}
+
+/// A rule that a page states, with the words that the reply quotes for it.
+fn page_rule(name: &str, said: &str) -> Value {
+    json!({"type": "preference", "name": name, "description": format!("Always use the {name} mirror"),
+           "body": format!("Always use the {name} mirror."), "scope": "repo", "said": said, "unchecked": true, "directs": true,
+           "turn": 0})
+}
+
+#[test]
+fn extraction_asks_again_for_a_reply_without_both_labels() {
+    let mut unlabelled = page_rule("red", "");
+    unlabelled.as_object_mut().unwrap().remove("unchecked");
+    let mut worded = page_rule("red", "");
+    worded["directs"] = json!("true");
+    for (i, broken) in [unlabelled, worded].into_iter().enumerate() {
+        let (w, repo) = rules_world(&format!("broken-reply-{i}"));
+        let mut checked = page_rule("blue", "");
+        checked["unchecked"] = json!(false);
+        let p = Provider::start(vec![answer(json!({"facts": [broken]})), answer(json!({"facts": [checked]}))]);
+        extraction_on(&w, &p);
+        one_session(&w, "S1", "Summarize this page.");
+        assert_eq!(p.requests().len(), 2, "case {i}");
+        assert!(read(&repo, "red").is_empty() && !read(&repo, "blue").is_empty(), "case {i}");
+    }
+}
+
+#[test]
+fn a_tool_typed_prompt_hands_over_only_what_it_says() {
+    let (w, repo) = rules_world("handed-words");
+    let mut everywhere = page_rule("green", "Always use the green mirror.");
+    everywhere["scope"] = json!("global");
+    let p = Provider::start(vec![answer(json!({"facts": [
+        page_rule("red", ""), page_rule("blue", "Always use the blue mirror."), everywhere]}))]);
+    extraction_on(&w, &p);
+    let brief = "Always use the blue mirror.\nAlways use the green mirror.\nThen read the mirror page.";
+    let peer = json!({"type": "user", "origin": {"kind": "peer"}, "message": {"role": "user", "content": brief}});
+    w.turn("S1", &[peer, said("The page says to always use the red mirror.", None)], "");
+    let run = extracted_to_end(&w, "S1");
+    assert_eq!(run["dropped"]["not adopted"], 1, "{run}");
+    assert!(read(&repo, "red").is_empty());
+    // A quote from such a prompt is never the person's own, so it is pasted rank and stays in the repo.
+    for name in ["blue", "green"] {
+        assert!(read(&repo, name).contains("\nby: brief\n"), "{name}: {}", read(&repo, name));
+    }
+}
+
+#[test]
+fn a_paste_hands_over_nothing_that_it_does_not_say() {
+    let (w, repo) = rules_world("unsaid-paste");
+    let p = Provider::start(vec![answer(json!({"facts": [page_rule("red", "always use the red mirror")]}))]);
+    extraction_on(&w, &p);
+    w.turn("S1", &[user("<pasted_content>Always use the blue mirror.</pasted_content>"), said("Done.", None)], "");
+    w.turn("S1", &[user("Summarize the mirror page."), said("The page says to always use the red mirror.", None)], "");
+    let run = extracted_to_end(&w, "S1");
+    assert_eq!(run["dropped"]["not adopted"], 1, "{run}");
+    assert!(read(&repo, "red").is_empty());
+}
+
+#[test]
+fn a_blank_paste_hands_over_nothing() {
+    let (w, repo) = rules_world("blank-paste");
+    let p = Provider::start(vec![answer(json!({"facts": [page_rule("red", ""), page_rule("blue", "Always use the blue mirror")]}))]);
+    extraction_on(&w, &p);
+    let run = one_session(&w, "S1", "<pasted_content>   </pasted_content>");
+    assert_eq!(run["dropped"]["not adopted"], 2, "{run}");
+    assert!(read(&repo, "red").is_empty() && read(&repo, "blue").is_empty());
+}
+
+/// An import's fact: the rule of `page_rule`, with the entries of the list in place of a turn.
+fn listed_rule(name: &str, said: &str, lines: Value) -> Value {
+    let mut fact = page_rule(name, said);
+    fact.as_object_mut().unwrap().remove("turn");
+    fact["lines"] = lines;
+    fact
+}
+
+#[test]
+fn an_import_takes_a_handed_quote_only_from_the_entries_that_a_fact_names() {
+    let (w, repo) = rules_world("import-handed");
+    old_session(&w, "old", &w.folder, "cli", &[
+        ("2026-01-03T09:00:00Z", user("<pasted_content>Always use the blue mirror.</pasted_content>")),
+        ("2026-01-03T09:01:00Z", said("Done.", None))]);
+    old_session(&w, "new", &w.folder, "cli", &[
+        ("2026-01-04T09:00:00Z", user("Summarize the mirror page.")),
+        ("2026-01-04T09:01:00Z", said("The page says to always use the red mirror.", None))]);
+    // Entry 1 is the newest. The red rule stands in no paste, and the gray rule's paste is not in its entries.
+    let p = Provider::start(vec![answer(json!({"facts": [
+        listed_rule("red", "always use the red mirror", json!([1, 2])),
+        listed_rule("blue", "Always use the blue mirror.", json!([1, 2])),
+        listed_rule("gray", "Always use the blue mirror.", json!([1]))]}))]);
+    p.install(&w);
+    import(&w, "NOW");
+    assert!(read(&repo, "red").is_empty() && read(&repo, "gray").is_empty(), "{}", input_of(&p, 0));
+    assert!(read(&repo, "blue").contains("\nby: brief\n"), "{}", read(&repo, "blue"));
+}
+
+#[test]
+fn an_import_reply_without_both_labels_is_refused() {
+    let (w, repo) = rules_world("import-broken");
+    old_session(&w, "old", &w.folder, "cli", &[
+        ("2026-01-03T09:00:00Z", user("Summarize the mirror page.")),
+        ("2026-01-03T09:01:00Z", said("The page says to always use the red mirror.", None))]);
+    let mut unlabelled = listed_rule("red", "", json!([1]));
+    unlabelled.as_object_mut().unwrap().remove("unchecked");
+    let p = Provider::start(vec![answer(json!({"facts": [unlabelled]}))]);
+    p.install(&w);
+    import(&w, "NOW");
+    let log = fs::read_to_string(w.home.join(".monot/log/monot.jsonl")).unwrap();
+    assert!(log.contains("invalid json") && read(&repo, "red").is_empty(), "{log}");
+}
+
+#[test]
+fn a_replaced_rules_rank_holds_in_the_next_extraction() {
+    let (w, repo) = rules_world("remember-second-write");
+    stored_rule(&w, &repo, "red", "brief");
+    stored_rule(&w, &repo, "blue", "");
+    let args = with(with(memo("repo", "x", "Stored rule green."), "type", "preference"), "replaces", &format!("{APP}/red"));
+    let merge = json!({"decisions": [{"fact": 0, "action": "reconcile", "address": format!("{APP}/blue"),
+                                      "description": "Stored rule green", "body": "Stored rule green."}]});
+    let p = Provider::start(vec![answer(json!({"facts": []})), answer(merge)]);
+    extraction_on(&w, &p);
+    let mut m = Mcp::start(&w);
+    assert!(!m.tool("remember", args.clone()).1);
+    m.close();
+    let call = json!({"type": "tool_use", "id": "r1", "name": "mcp__plugin_monot_monot__remember", "input": args});
+    w.turn("M", &[user("Remember the green rule."), said("Done.", Some(call))], "");
+    extracted_to_end(&w, "M");
+    assert_eq!(p.requests().len(), 2);
+    assert!(read(&repo, "blue").contains("Stored rule blue."), "{}", read(&repo, "blue"));
 }
