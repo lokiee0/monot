@@ -45,7 +45,6 @@ pub const KINDS: [&str; 5] = ["decision", "preference", "pointer", "state", "got
 pub const BUILTIN_KINDS: [&str; 4] = ["project", "reference", "feedback", "user"];
 const NAME_CHARS: usize = 64;
 const EXPIRES_SECS: u64 = 14 * 86400;
-static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:until|till|through)\s+(\d{4}-\d{2}-\d{2})(?:\D|$)").unwrap());
 const FLAG_MS: i64 = 14 * 86_400_000;
 
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").unwrap());
@@ -279,16 +278,9 @@ pub fn free_stem(dir: &Path, base: &str) -> String {
     stem
 }
 
-/// A state fact's `expires`, the first day on which it is hidden, as YYYY-MM-DD: 14 days after it was written or
-/// replaced (ticket 21), or the day after the latest day that `texts` name with `until`, if that is later.
-pub fn expires_from(secs: u64, texts: [&str; 2]) -> String {
-    let day = |secs: u64| record::iso(secs)[..10].to_string();
-    let ends = texts.iter().flat_map(|text| END.captures_iter(text)).filter_map(|c| {
-        let end = record::parse_iso(&format!("{}T00:00:00Z", &c[1]))?;
-        // A day that the calendar lacks, such as 06-31, comes back as another one.
-        (day(end) == c[1]).then(|| day(end + 86400))
-    });
-    ends.fold(day(secs + EXPIRES_SECS), Ord::max)
+/// A state fact's `expires`: 14 days after it was written or replaced, as YYYY-MM-DD (ticket 21).
+pub fn expires_from(secs: u64) -> String {
+    record::iso(secs + EXPIRES_SECS)[..10].to_string()
 }
 
 /// The date in `<session id> <date>`, as YYYY-MM-DD.
@@ -1338,24 +1330,7 @@ mod tests {
         );
         assert_eq!(name_of("!!!"), "memory");
         assert_eq!(name_of(&"ab ".repeat(40)).chars().count(), 64);
-        assert_eq!(expires_from(0, ["", ""]), "1970-01-15");
-    }
-
-    #[test]
-    fn a_state_lasts_until_the_day_that_its_text_names() {
-        let may_1 = record::parse_iso("2026-05-01T09:00:00Z").unwrap();
-        for (body, day) in [
-            ("The release freeze applies until 2026-05-25.", "2026-05-26"),
-            ("Frozen till 2026-05-25", "2026-05-26"),
-            ("Frozen Through 2026-12-31, then open", "2027-01-01"),
-            ("Frozen until 2026-05-25, the tags through 2026-06-10", "2026-06-11"),
-            ("Frozen until 2026-05-03", "2026-05-15"),
-            ("Frozen until 2026-06-31", "2026-05-15"),
-            ("Frozen since 2026-05-25, the vote is on 2026-06-10", "2026-05-15"),
-        ] {
-            assert_eq!(expires_from(may_1, ["Release freeze", body]), day, "{body}");
-        }
-        assert_eq!(expires_from(may_1, ["Frozen until 2026-05-25", ""]), "2026-05-26");
+        assert_eq!(expires_from(0), "1970-01-15");
     }
 
     #[test]

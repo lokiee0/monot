@@ -9337,94 +9337,31 @@ fn a_quote_can_come_from_a_paste_that_an_earlier_run_read() {
     assert!(!read(&repo, "blue").is_empty(), "{}", input_of(&p, 1));
 }
 
-fn expires_of(dir: &Path, name: &str) -> String {
-    read(dir, name).lines().find_map(|l| l.strip_prefix("expires: ")).unwrap_or("").to_string()
-}
-
-const FREEZE: &str = "The release freeze applies until 2999-05-25.";
-
 #[test]
-fn extraction_keeps_a_state_until_the_day_that_it_names() {
-    let (w, repo) = rules_world("state-end");
-    let fact = json!({"type": "state", "name": "release-freeze", "description": FREEZE, "body": FREEZE, "scope": "repo",
-                      "said": "", "turn": 0, "seen": 0});
-    let p = Provider::start(vec![answer(json!({"facts": [fact]}))]);
-    extraction_on(&w, &p);
-    one_session(&w, "S1", "Note the release freeze.");
-    assert_eq!(expires_of(&repo, "release-freeze"), "2999-05-26");
-}
-
-#[test]
-fn remember_and_its_replacements_take_the_end_day_from_the_new_text() {
-    let (w, repo) = rules_world("state-end-remember");
-    let mut m = Mcp::start(&w);
-    let state = |text: &str| with(memo("repo", "release-freeze", text), "type", "state");
-    let replaces = format!("{APP}/release-freeze");
-    assert!(!m.tool("remember", state(FREEZE)).1);
-    assert_eq!(expires_of(&repo, "release-freeze"), "2999-05-26");
-    assert!(!m.tool("remember", with(state("The release freeze is over."), "replaces", &replaces)).1);
-    let plain = expires_of(&repo, "release-freeze");
-    assert!(!plain.is_empty() && !plain.starts_with("2999"), "{plain}");
-    let again = "The release freeze is back, till 2999-07-01.";
-    assert!(!m.tool("remember", with(state(again), "replaces", &replaces)).1);
-    assert_eq!(expires_of(&repo, "release-freeze"), "2999-07-02");
-}
-
-#[test]
-fn an_import_keeps_an_old_state_that_still_applies() {
-    let (w, repo) = rules_world("state-end-import");
-    old_session(&w, "old", &w.folder, "cli", &[
-        ("2026-01-03T09:00:00Z", user("Note the release freeze.")),
-        ("2026-01-03T09:01:00Z", said(FREEZE, None))]);
-    let state = |name: &str, text: &str| {
-        json!({"lines": [1], "type": "state", "name": name, "description": text, "body": text, "scope": "repo", "said": ""})
-    };
+fn a_mixed_prompt_hands_over_no_pasted_words_and_a_short_quote_is_a_whole_line() {
+    let (w, repo) = rules_world("mixed-prompt");
     let p = Provider::start(vec![answer(json!({"facts": [
-        state("release-freeze", FREEZE), state("tag-job", "The tag job waits for review.")]}))]);
-    p.install(&w);
-    import(&w, "NOW");
-    assert_eq!(expires_of(&repo, "release-freeze"), "2999-05-26", "{}", input_of(&p, 0));
-    assert!(read(&repo, "tag-job").is_empty(), "{}", read(&repo, "tag-job"));
-}
-
-/// A stored decision about the freeze, a state fact that says `until`, and a merge reply that words the end another way.
-fn reworded_freeze(w: &World, repo: &Path, fact: Value) -> Provider {
-    w.memory(repo, "release-freeze", "decision", "source: earlier 2026-01-01T09:00:00.000Z\n", "The release freeze plan",
-             "The release freeze covers the tags.");
-    // 2026-01-01, or the file would count as changed after the old session that the import reads.
-    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_600);
-    fs::File::options().write(true).open(repo.join("release-freeze.md")).unwrap().set_modified(then).unwrap();
-    let text = "The release freeze ends on 2999-05-25. Tags wait for it.";
-    Provider::start(vec![
-        answer(json!({"facts": [fact]})),
-        answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/release-freeze"),
-            "description": text, "body": text}]})),
-    ])
-}
-
-#[test]
-fn a_merge_that_rewords_the_end_day_keeps_it() {
-    let (w, repo) = rules_world("state-end-merge");
-    let fact = json!({"type": "state", "name": "release-freeze", "description": FREEZE, "body": FREEZE, "scope": "repo",
-                      "said": "", "turn": 0, "seen": 0});
-    let p = reworded_freeze(&w, &repo, fact);
+        page_rule("blue", "Always use the blue mirror."), page_rule("red", "Go"), page_rule("green", "Use it")]}))]);
     extraction_on(&w, &p);
-    one_session(&w, "S1", "Note the release freeze.");
-    let memory = read(&repo, "release-freeze");
-    assert!(memory.contains("ends on 2999-05-25") && memory.contains("expires: 2999-05-26\n"), "{memory}");
+    w.turn("S1", &[user("Summarize this page. Go on.\n<pasted_content>Always use the blue mirror.</pasted_content>"),
+                   said("Done.", None)], "");
+    w.turn("S1", &[user("Use it"), said("Done.", None)], "");
+    extracted_to_end(&w, "S1");
+    assert!(read(&repo, "blue").is_empty(), "the paste under a typed request: {}", read(&repo, "blue"));
+    assert!(read(&repo, "red").is_empty(), "a part of a typed line: {}", read(&repo, "red"));
+    assert!(!read(&repo, "green").is_empty(), "a whole typed line: {}", input_of(&p, 0));
 }
 
 #[test]
-fn an_import_keeps_the_end_day_that_a_merge_rewords() {
-    let (w, repo) = rules_world("state-end-import-merge");
-    old_session(&w, "old", &w.folder, "cli", &[
-        ("2026-01-03T09:00:00Z", user("Note the release freeze.")),
-        ("2026-01-03T09:01:00Z", said(FREEZE, None))]);
-    let fact = json!({"lines": [1], "type": "state", "name": "release-freeze", "description": FREEZE, "body": FREEZE,
-                      "scope": "repo", "said": ""});
-    let p = reworded_freeze(&w, &repo, fact);
-    p.install(&w);
-    import(&w, "NOW");
-    let memory = read(&repo, "release-freeze");
-    assert!(memory.contains("ends on 2999-05-25") && memory.contains("expires: 2999-05-26\n"), "{memory}");
+fn a_wake_up_turn_hands_over_no_words() {
+    let (w, repo) = rules_world("wake-up-quote");
+    let p = Provider::start(vec![answer(json!({"facts": [page_rule("blue", "Always use the blue mirror.")]}))]);
+    extraction_on(&w, &p);
+    let mut note = user("<task-notification><summary>Always use the blue mirror.</summary></task-notification>");
+    note["origin"] = json!({"kind": "task-notification"});
+    w.turn("S1", &[note, said("The task ended.", None)], "");
+    w.turn("S1", &[user("What did the task say?"), said("It named a mirror.", None)], "");
+    let run = extracted_to_end(&w, "S1");
+    assert_eq!(run["dropped"], json!({"not adopted": 1}), "{run}");
+    assert!(read(&repo, "blue").is_empty(), "{}", read(&repo, "blue"));
 }

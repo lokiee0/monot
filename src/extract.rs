@@ -902,7 +902,7 @@ fn store(run: Run) -> Result<Value, Fail> {
         Some((sid, ms)) => format!("{sid} {}", record::iso_ms(*ms as u128)),
         None => format!("{sid} {}", record::iso_ms(f.and_then(|f| f.seen).map_or(ended, |ms| ended.min(ms as u128)))),
     };
-    // A state's 14 days count from this run, or from the session that an imported one comes from.
+    // A state expires 14 days after this run, or after the session that an imported one comes from.
     let since = |f: Option<&Fact>| f.and_then(|f| f.from.as_ref()).map_or(secs, |(_, ms)| (ms / 1000) as u64);
     let stamped = |c: &Candidate| changed_at(c, false).and_then(|t| record::parse_iso(&t)).map_or(0, |secs| secs as i64 * 1000);
     let changed_after = |c: &Candidate, ms: i64| stamped(c).max(c.mtime / 1_000_000) > ms;
@@ -1629,9 +1629,9 @@ fn date_file(path: &Path, f: Option<&Fact>) -> std::io::Result<()> {
     fs::File::options().write(true).open(path)?.set_modified(time)
 }
 
-fn expiry(kind: &str, secs: u64, texts: [&str; 2]) -> String {
+fn expiry(kind: &str, secs: u64) -> String {
     if kind == "state" {
-        index::expires_from(secs, texts)
+        index::expires_from(secs)
     } else {
         String::new()
     }
@@ -1655,7 +1655,7 @@ fn write_new(
             source: stamp.into(),
             turn: f.turn.clone(),
             updated: String::new(),
-            expires: expiry(&f.kind, secs, [&f.description, &f.body]),
+            expires: expiry(&f.kind, secs),
             body: f.body.clone(),
             by: f.rank,
             when: f.when.clone(),
@@ -1705,10 +1705,7 @@ pub(crate) fn replace(
             source: old.source,
             turn: f.map_or_else(String::new, |f| f.turn.clone()),
             updated: stamp.into(),
-            // A merge can word the fact's end day in another way, so the fact's own text counts too.
-            expires: expiry(kind, since, [&d.description, &d.body]).max(
-                f.filter(|_| d.action == "replace").map(|f| expiry(kind, since, [&f.description, &f.body])).unwrap_or_default(),
-            ),
+            expires: expiry(kind, since),
             body: d.body.clone(),
             // A flag and a fact of another type say nothing about who stated the rule. `by` is the most that a text
             // of the assistant's can have, so it never raises the rank.
