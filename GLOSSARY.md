@@ -97,11 +97,11 @@ The worktree root, the directory that holds `.git`. Never the hook's working dir
 _Avoid_: cwd, directory, path
 
 **Settled**:
-The state of a session's branch after one completed turn on it, counted from the session's start or from its last branch change. Before its branch is settled, a session gets the branch's handoff record only when the prompt names one of the record's aliases, paths, PR numbers or commits.
+The state of a session's branch after one completed turn on it, counted from the session's start or from its last branch change. Before its branch is settled, a session gets the branch's handoff record only when the prompt names the task or one of the record's aliases, paths, PR numbers or commits.
 _Avoid_: stable, confirmed
 
 **Route**:
-The way a handoff record reaches a session. Alias: the prompt names one of the aliases of a record of any branch of the session's repo. Sibling: the prompt names an alias that no usable record of the session's repo has, and a record of a sibling repo has it. Identifier: before the branch is settled, the prompt names one of the paths, PR numbers or commits of the branch's record. Settle: the branch is settled, so its record comes with the next prompt. Compact: the context was just compacted. Return: the session had the branch's record before, or was resumed, and the other coding agent has answered on the branch since. File: no other route pushes a record, and the prompt names a document that a record of another task, in the session's repo or a sibling repo, also names.
+The way a handoff record reaches a session. Alias: the prompt names one of the aliases of a record of any branch of the session's repo. Sibling: the prompt names an alias that no usable record of the session's repo has, and a record of a sibling repo has it. Identifier: before the branch is settled, the prompt names the task or one of the paths, PR numbers or commits of the branch's record. A task name is a heading of two or more words at the start of the goal. For example, `Resume nightly sync.` matches `Nightly sync. Explain how this project imports new accounts.` Settle: the branch is settled, so its record comes with the next prompt. Compact: the context was just compacted. Return: the session had the branch's record before, or was resumed, and the other coding agent has answered on the branch since. File: no other route pushes a record, and the prompt names a document that a record of another task, in the session's repo or a sibling repo, also names.
 _Avoid_: trigger, source, path route (the identifier route also matches paths), writer route
 
 **Task hop**:
@@ -267,7 +267,7 @@ _Avoid_: decay, penalty, blocklist
 ### Writing
 
 **Capture**:
-Writing the handoff record at the end of each turn, without an LLM: identifiers from the turn's tool calls and assistant text, the last ask, the last answer. Until a session is pushed a record that others wrote, it adds only identifiers and aliases, behind the record's own.
+Monot writes the handoff record after each turn without an LLM. It takes identifiers from tool calls and assistant text, and saves the last ask and answer. A session that has not seen the record normally adds only identifiers and aliases, after the existing ones. It can also save a [short correction](website/docs/handoff-records.html#short-corrections) when the reply names the task and the new value.
 _Avoid_: extraction, snapshot
 
 **Extraction**:

@@ -837,7 +837,13 @@ fn recall(started: u128) -> Result<()> {
                 rec.branch
             )
         };
-        let pushed = format!("{header} {reflects}\n\n{body}");
+        // A partial write moves the retirement clock but leaves the earlier answer intact.
+        let caution = if !rec.answered_at.is_empty() && rec.updated_at > rec.answered_at {
+            " A later turn updated this record without replacing the answer. Check history for newer user instructions before relying on it."
+        } else {
+            ""
+        };
+        let pushed = format!("{header} {reflects}{caution}\n\n{body}");
         log(json!({"event": "pushed", "session": sid, "address": address, "how": how,
                    "branch": rec.branch, "aliases": rec.aliases, "chars": pushed.chars().count(),
                    "identifiers": push_identifiers(body, &rec.branch, repo)}));
@@ -1406,8 +1412,7 @@ fn read_record(path: &Path) -> Result<Option<Record>> {
     }
 }
 
-/// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
-/// so the record's last ask and answer stay the earlier session's until the push.
+/// An unseen record gets only identifiers unless a newer correction can be tied to its task.
 fn write_record(
     repo: &git::Repo,
     branch: &str,
@@ -1490,7 +1495,7 @@ fn write_record(
         return Ok(());
     }
     let fresh = old.is_none();
-    let full = fresh || seen(s, &address);
+    let known_record = fresh || seen(s, &address);
     let waiting = s["waiting"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
     let now = record::iso_ms(now_ms());
     if current && !holds
@@ -1523,8 +1528,17 @@ fn write_record(
         out
     };
     found.commands = found.commands.iter().map(|c| clean(c, "command")).collect();
+    let reply = turn.answer();
+    let full = known_record
+        || (turn.real
+            && !turn.relayed
+            && turn.ask.chars().count() < PASTED_CHARS
+            && rec.folder == repo.folder.to_string_lossy()
+            && found.aliases.iter().all(|t| rec.aliases.contains(t))
+            && turn::ms_of(rec.written()).is_some_and(|t| turn.at > t)
+            && rec.confirms_correction(&turn.ask, &reply));
     let ask = if full && turn.real { clean(&turn.ask, "last_ask") } else { String::new() };
-    let answer = if full { clean(&turn.answer(), "last_answer") } else { String::new() };
+    let answer = if full { clean(&reply, "last_answer") } else { String::new() };
     rec.merge(&found, &ask, &answer, full, sid, &now);
     if holds {
         s["waiting"] = json!(rec.render());

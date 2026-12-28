@@ -352,6 +352,114 @@ fn a_new_session_gets_the_earlier_sessions_state() {
 }
 
 #[test]
+fn a_task_name_brings_the_record_to_the_correction_and_the_next_session() {
+    let w = World::new("task-name");
+    w.branch("feat/sync");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Nightly sync. Import new accounts only. Leave the schedule for later.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+
+    let other = "Weekly sync update. Skip guest accounts.";
+    assert!(start("B", other).is_none());
+    w.turn("B", &[user(other), said("Unrelated.", None)], "");
+    assert!(start("C", "Resume nightly sync for XYZ-99.").is_none());
+    let correction = "Correction for nightly sync. Start at dawn instead.";
+    let before = start("D", correction).unwrap_or_default();
+    assert!(before.contains("Scheduled for midnight."), "{before}");
+    assert!(!before.contains("Unrelated."));
+    w.turn("D", &[user(correction), said("Start at dawn.", None)], "");
+
+    let after = start("E", "Resume Nightly sync. Finish the schedule.").unwrap_or_default();
+    assert!(after.contains(goal) && after.contains(correction), "{after}");
+    assert!(after.contains("Start at dawn.") && !after.contains("midnight"));
+    assert_eq!(w.routes("E"), ["identifier"]);
+    assert!(w.pushed("E", "Resume Nightly sync.").is_none());
+}
+
+#[test]
+fn a_later_correction_can_reach_a_task_without_a_file_in_the_request() {
+    let w = World::new("later-correction");
+    w.branch("feat/sync");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Nightly sync: import new accounts at midnight.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+
+    let change = "Change nightly sync to dawn.";
+    let prior = start("B", change).unwrap_or_default();
+    assert!(prior.contains(goal), "{prior}");
+    w.turn("B", &[user(change), said("Scheduled for dawn.", None)], "");
+
+    let amend = "Actually, use noon.";
+    assert!(start("C", amend).is_none());
+    let mut prompt = user(amend);
+    prompt["timestamp"] = json!("2099-01-01T00:00:00.000Z");
+    w.turn("C", &[prompt, said("The nightly_sync() job now runs at noon.", None)], "");
+    let latest = start("D", "Continue nightly sync.").unwrap();
+    assert!(latest.contains(&format!("## Last ask\n{amend}\n")), "{latest}");
+    assert!(latest.contains("runs at noon") && !latest.contains("Scheduled for dawn"));
+    assert!(latest.contains(goal));
+    assert!(!latest.contains("later turn"), "{latest}");
+}
+
+#[test]
+fn an_unconfirmed_turn_preserves_the_answer_and_warns_on_return() {
+    let w = World::new("uncertain-correction");
+    w.branch("feat/import");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Import jobs: run the jobs every ten minutes.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Every ten minutes.", None)], "");
+    for (sid, ask, answer, time) in [
+        ("B", "Actually, use five.", "Export jobs now take five.", "2099-01-01T00:00:00Z"),
+        ("C", "Actually, use two.", "Import jobs now take two.", "2001-01-01T00:00:00Z"),
+        ("D", "Actually, use two for XYZ-91.", "Import jobs now take two.", "2099-01-01T00:00:00Z"),
+    ] {
+        assert!(start(sid, ask).is_none());
+        w.turn(sid, &[at(user(ask), time), said(answer, None)], "");
+    }
+    let ctx = start("E", "Resume import jobs.").unwrap();
+    assert!(ctx.contains("## Last answer\nEvery ten minutes."), "{ctx}");
+    assert!(ctx.contains("later turn") && ctx.contains("history"), "{ctx}");
+    w.turn("E", &[user("Keep ten."), said("Confirmed.", None)], "");
+    let next = start("F", "Resume import jobs.").unwrap();
+    assert!(!next.contains("later turn") && next.contains("Confirmed."), "{next}");
+}
+
+#[test]
+fn a_period_after_the_task_name_updates_the_last_request() {
+    let w = World::new("task-period");
+    w.branch("feat/import");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Catalog import. Use search_graph to find the validation function.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Use search_graph.", None)], "");
+    let update = "Catalog import. Change my preference to grep, including in future sessions.";
+    assert!(start("B", update).unwrap_or_default().contains(goal));
+    w.turn("B", &[user(update), said("Use grep.", None)], "");
+    let other = "Catalog import logs. Use another tool.";
+    assert!(start("C", other).is_none());
+    w.turn("C", &[user(other), said("Unrelated.", None)], "");
+    let record = start("D", "Resume catalog import. Check again.").unwrap();
+    assert!(record.contains(&format!("## Last ask\n{update}")), "{record}");
+    assert!(record.contains("## Last answer\nUse grep."), "{record}");
+    assert!(!record.contains("Unrelated."));
+}
+
+#[test]
 fn a_prompt_that_names_the_branchs_record_gets_it_before_the_branch_settles() {
     let w = World::new("identifier");
     let hash = base_commit(&w);

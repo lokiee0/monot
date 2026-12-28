@@ -333,7 +333,7 @@ impl Record {
         parse_iso(&self.updated_at).is_none_or(|t| now.saturating_sub(t) > RETIRE_SECS)
     }
 
-    /// The text names one of the record's paths (an `@` mention too), PR numbers or commits; a commit matches by
+    /// The text names the task, one of its paths (an `@` mention too), PR numbers or commits; a commit matches by
     /// prefix either way round, over 7 or more characters (issue 9).
     pub fn named_in(&self, text: &str, folder: &str, home: &str) -> bool {
         paths_in(text)
@@ -346,6 +346,64 @@ impl Record {
                     .iter()
                     .any(|k| k.len() >= 7 && (k.starts_with(c) || c.starts_with(k.as_str())))
             })
+            || self.names_task(text)
+    }
+
+    fn opening(s: &str) -> (&str, &str) {
+        let s = s.trim();
+        for (i, c) in s.char_indices() {
+            let rest = &s[i + c.len_utf8()..];
+            // A dot inside a filename and a hyphen inside a name are not separators.
+            let boundary = match c {
+                ':' | '\n' | '。' | '：' | '，' | '；' | '！' | '？' | '—' | '–' => true,
+                '.' | ',' | ';' | '!' | '?' | '…' => rest.is_empty() || rest.starts_with(char::is_whitespace),
+                '-' => s[..i].ends_with(char::is_whitespace) && rest.starts_with(char::is_whitespace),
+                _ => false,
+            };
+            if boundary {
+                let title = s[..i].trim_end_matches(['.', '!', '?', '…']);
+                return (title.trim_end(), rest.trim());
+            }
+        }
+        (s, "")
+    }
+
+    fn task_name(&self) -> Option<String> {
+        let (name, details) = Self::opening(&self.goal);
+        if details.is_empty() || name.split_whitespace().nth(1).is_none()
+            || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        {
+            return None;
+        }
+        Some(name.to_lowercase())
+    }
+
+    // Require the whole name in a continuation or update, not a mention in another request.
+    fn names_task(&self, text: &str) -> bool {
+        let Some(name) = self.task_name() else { return false };
+        let request = Self::opening(text).0.to_lowercase();
+        let prefixes = ["resume ", "continue ", "pick up ", "back to ",
+                        "correction for ", "correction to ", "update for ", "update on "];
+        request == name
+            || prefixes.iter().any(|prefix| request.strip_prefix(prefix) == Some(&name))
+            || [" update", " correction"].iter().any(|suffix| request.strip_suffix(suffix) == Some(&name))
+            || request.strip_prefix(&format!("change {name} to ")).is_some_and(|value| !value.is_empty())
+    }
+
+    // "Actually, use X" alone does not identify a task. The reply must tie X to the saved task.
+    pub fn confirms_correction(&self, ask: &str, answer: &str) -> bool {
+        let ask = ask.trim().trim_end_matches('.').to_lowercase();
+        let Some(value) = ask.strip_prefix("actually, use ")
+            .or_else(|| ask.strip_prefix("actually use "))
+            .or_else(|| ask.strip_prefix("use ")?.strip_suffix(" instead"))
+        else { return false };
+        let value = value.trim().trim_matches('`');
+        if value.is_empty() || !value.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')) {
+            return false;
+        }
+        let Some(name) = self.task_name() else { return false };
+        let answer = answer.to_lowercase();
+        whole_in(&answer, value) && (whole_in(&answer, &name) || whole_in(&answer, &name.replace(' ', "_")))
     }
 
     /// The File route's test: one of the record's paths, resolved through its own folder, is `file`, or `body` (the
@@ -761,6 +819,67 @@ mod tests {
         ask(&mut r, "Why does ABC-12 fail on empty rows?");
         ask(&mut r, work);
         assert_eq!(r.goal, "Why does ABC-12 fail on empty rows?", "a question that names a ticket is the task");
+    }
+
+    #[test]
+    fn a_task_name_requires_a_heading_and_a_direct_reference() {
+        let names = |goal: &str, prompt: &str| {
+            Record { goal: goal.into(), ..Default::default() }.names_task(prompt)
+        };
+        for goal in ["Nightly sync. Import accounts", "Nightly sync: import accounts", "Nightly sync\nImport accounts"] {
+            for prompt in ["Resume NIGHTLY SYNC", "Back to nightly sync: next step",
+                           "Nightly sync update. Skip guests.", "Nightly sync: skip guests",
+                           "Change nightly sync to noon."] {
+                assert!(names(goal, prompt), "{goal}: {prompt}");
+            }
+            for prompt in ["Resume sync", "Resume nightly sync jobs", "Do not resume nightly sync.",
+                           "Compare nightly sync to weekly sync", "Resume nightly sync.md",
+                           "Change nightly sync logs to JSON.", "Change nightly sync to",
+                           "<pasted_content>Resume nightly sync.</pasted_content>", "Import accounts."] {
+                assert!(!names(goal, prompt), "{goal}: {prompt}");
+            }
+        }
+        assert!(!names("Sync. Import accounts", "Resume sync"));
+        assert!(!names("Nightly sync", "Resume nightly sync"));
+        assert!(!names("Nightly sync.py needs work", "Resume nightly sync"));
+    }
+
+    #[test]
+    fn the_same_task_heading_works_in_the_goal_and_the_next_request() {
+        let separators = [". ", ": ", ":", "\n", "\r\n", ", ", "; ", "! ", "? ", " - ", " – ", " — ",
+                          "… ", "... ", "?! ", "。", "：", "，", "；", "！", "？"];
+        for start in separators {
+            let r = Record { goal: format!("Nightly sync{start}Import new accounts."), ..Default::default() };
+            for next in separators {
+                for title in ["NIGHTLY SYNC", "Resume nightly sync", "Correction to nightly sync"] {
+                    let ask = format!("{title}{next}Use UTC: skip guests.");
+                    assert!(r.names_task(&ask), "{start:?} / {ask:?}");
+                }
+                for title in ["Weekly sync", "Nightly sync logs", "Nightly sync-old", "Nightly sync.md",
+                              "Compare nightly sync", "Other task"] {
+                    let ask = format!("{title}{next}Nightly sync: skip guests.");
+                    assert!(!r.names_task(&ask), "{start:?} / {ask:?}");
+                }
+            }
+        }
+        let r = Record { goal: "Pre-release sync: import records.".into(), ..Default::default() };
+        assert!(r.names_task("Pre-release sync. Skip guests."));
+        assert!(!r.names_task("Pre-release sync.py"));
+        assert!(!r.names_task("Pre-release sync-old: skip guests."));
+    }
+
+    #[test]
+    fn a_short_correction_needs_the_task_and_value_in_the_answer() {
+        let r = Record { goal: "Asset format: export icons as PNG.".into(), ..Default::default() };
+        let yes = "Asset format now uses SVG.";
+        assert!(r.confirms_correction("Actually use SVG.", yes));
+        assert!(r.confirms_correction("Use `SVG` instead.", "asset_format returns SVG"));
+        assert!(!r.confirms_correction("Actually, use SVG.", "Asset format now uses SVGZ."));
+        assert!(!r.confirms_correction("Actually, use SVG.", "Other_asset_format returns SVG."));
+        assert!(!r.confirms_correction("Actually, use SVG.", "Understood."));
+        assert!(!r.confirms_correction("Actually, use SVG?", yes));
+        assert!(!r.confirms_correction("Compare SVG and PNG.", yes));
+        assert!(!r.confirms_correction("<pasted_content>Actually use SVG.</pasted_content>", yes));
     }
 
     #[test]
