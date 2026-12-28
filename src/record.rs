@@ -1,4 +1,5 @@
 use crate::turn::{Found, TICKET, commits_in, norm_path, paths_in, prs_in, resolve, tickets};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,8 @@ pub const RETIRE_SECS: u64 = 7 * 86400;
 pub struct Record {
     pub repo: String,
     pub branch: String,
+    /// Proof of the last move, for sessions that still know the previous address.
+    pub moved_by: Option<crate::git::Rename>,
     pub folder: String,
     pub aliases: Vec<String>,
     pub writers: Vec<String>,
@@ -53,6 +56,7 @@ impl Record {
                     match key.trim() {
                         "repo" => r.repo = value,
                         "branch" => r.branch = value,
+                        "moved_by" => r.moved_by = serde_json::from_str(&value).ok(),
                         "folder" => r.folder = value,
                         "aliases" => r.aliases = list(),
                         "writers" => r.writers = list(),
@@ -304,13 +308,16 @@ impl Record {
     }
 
     pub fn render(&self) -> String {
+        let moved = self.moved_by.as_ref().map_or_else(String::new, |event| {
+            format!("moved_by: {}\n", serde_json::json!(event))
+        });
         let by = if self.answered_by.is_empty() {
             String::new()
         } else {
             format!("answered_by: {}\n", self.answered_by)
         };
         format!(
-            "---\nrepo: {}\nbranch: {}\nfolder: {}\naliases: {}\nwriters: {}\nupdated_at: {}\nanswered_at: {}\n{by}---\n{}",
+            "---\nrepo: {}\nbranch: {}\nfolder: {}\naliases: {}\nwriters: {}\nupdated_at: {}\nanswered_at: {}\n{by}{moved}---\n{}",
             self.repo,
             self.branch,
             self.folder,
@@ -384,17 +391,49 @@ fn whole_in(text: &str, path: &str) -> bool {
     })
 }
 
+/// Exclusive locks on NFS require a writable file descriptor.
+pub fn lock_file(dir: &Path) -> std::io::Result<fs::File> {
+    fs::File::options().write(true).create(true).truncate(false).open(dir.join(".lock"))
+}
+
+/// A pending rename maps the Git branch to the name that still owns its history.
+pub type Conflicts = BTreeMap<String, crate::git::Rename>;
+
+pub fn conflicts(dir: &Path) -> crate::Result<Conflicts> {
+    match fs::read(dir.join(".conflicts.json")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn reserved(pending: &Conflicts, file: &str) -> bool {
+    pending.iter().any(|(to, r)| file == stem(to) || file == stem(&r.source))
+}
+
+/// Neither side of a conflict is safe for automatic recall or retirement.
+pub fn candidates(dir: &Path, paths: impl Iterator<Item = PathBuf>) -> Vec<(PathBuf, Record)> {
+    let Ok(pending) = conflicts(dir) else { return vec![] };
+    paths.filter_map(|path| {
+        let rec = Record::parse(&fs::read_to_string(&path).ok()?);
+        let file = path.file_stem()?.to_str()?;
+        if rec.branch.is_empty() || reserved(&pending, file) {
+            return None;
+        }
+        Some((path, rec))
+    }).collect()
+}
+
 /// The live records in a handoffs directory, with their files.
 pub fn live(dir: &Path) -> Vec<(PathBuf, Record)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return vec![];
     };
-    entries
+    let paths = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "md"))
-        .filter_map(|p| Some((p.clone(), Record::parse(&fs::read_to_string(&p).ok()?))))
-        .collect()
+        .filter(|p| p.extension().is_some_and(|x| x == "md"));
+    candidates(dir, paths)
 }
 
 /// Sets `retired_at` and moves the file to `retired/<stem>.<date>.md`, so a returning task never collides with it.
