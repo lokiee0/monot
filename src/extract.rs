@@ -823,9 +823,14 @@ impl Screen {
         let own = if v["unchecked"] == true && v["directs"] == true { &[] } else { own };
         f.demoted = f.global && !said_in(&f.said, own);
         f.global &= !f.demoted;
-        f.limited = f.global && limited(&f.said, sentences);
+        let limit = f.global.then(|| limit_of(&f.said, sentences)).flatten();
+        f.limited = limit.is_some();
         f.global &= !f.limited;
         f.rank = rank_of(&f, own);
+        // The repo scope keeps a repo limit. A task is narrower, and a description written for every repo names none.
+        if limit == Some("this task") && !f.description.to_lowercase().contains("this task") {
+            f.description.push_str(" (the user gave this for one task only)");
+        }
         Some(f)
     }
 
@@ -1009,7 +1014,9 @@ fn store(run: Run) -> Result<Value, Fail> {
         let Some(f) = facts.get(d.fact).filter(|f| f.kind == "preference" && f.remembered.is_none()) else { continue };
         let Some(written) = facts.iter().find(|r| r.remembered.as_ref() == Some(&d.address)).and_then(|r| r.stated) else { continue };
         let later = time_of(&f.turn).is_some_and(|started| started > written);
-        if !later && listed(d.fact, &d.address) && stored(&d.address).is_some_and(|m| m.kind == "preference") {
+        // A rule that another process changed during the call is no longer the text that this run's `remember` wrote.
+        let unmoved = before.get(d.address.as_str()) == Some(&stat(&d.address));
+        if !later && unmoved && listed(d.fact, &d.address) && stored(&d.address).is_some_and(|m| m.kind == "preference") {
             d.action = "skip".into();
             held.insert(d.fact);
         }
@@ -1148,8 +1155,15 @@ fn store(run: Run) -> Result<Value, Fail> {
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
             }
-            // The habit list holds no built-in note and no other type, so a preference of either scope is written.
-            Some(d) if d.action == "skip" && f.kind == "preference" && no_rule(d) => {
+            // The habit list holds no built-in note and no other type, so a preference of either scope is written. A
+            // global one keeps its skip when this run rewrites that memory, which then holds it, and in an import when
+            // the memory is no built-in note: an old session's preference can be what that memory replaced.
+            Some(d) if d.action == "skip"
+                && no_rule(d)
+                && (new_rule(f)
+                    || f.kind == "preference"
+                        && (d.address.starts_with("builtin/") || f.from.is_none() && !rewritten(&d.address))) =>
+            {
                 line["why"] = json!("not a preference");
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
@@ -1504,15 +1518,19 @@ fn own_sentences(turns: &[(Turn, usize)]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// Whether the words that state a preference limit it to a task or a repo: the quote, or a sentence that holds it,
-/// names a limit, and neither names a wider scope.
-fn limited(said: &str, sentences: &[Vec<String>]) -> bool {
+/// The limit phrase of the words that state a preference: of the quote, or else of the sentences that hold it, when
+/// each of them has one, as a quote that is also said without a limit can be either. None when those words name a wider
+/// scope.
+fn limit_of(said: &str, sentences: &[Vec<String>]) -> Option<&'static str> {
     let said = words(said);
-    let mut stating: Vec<Vec<String>> =
-        sentences.iter().filter(|s| found_in(&said, std::slice::from_ref(*s))).cloned().collect();
-    stating.push(said);
-    let named = |phrases: &[&str]| phrases.iter().any(|p| found_in(&words(p), &stating));
-    named(&LIMIT_PHRASES) && !named(&WIDE_PHRASES)
+    let holding: Vec<&Vec<String>> = sentences.iter().filter(|s| found_in(&said, std::slice::from_ref(*s))).collect();
+    let texts = || holding.iter().copied().chain([&said]);
+    if texts().any(|t| WIDE_PHRASES.iter().any(|p| found_in(&words(p), std::slice::from_ref(t)))) {
+        return None;
+    }
+    let limit = |t: &Vec<String>| LIMIT_PHRASES.into_iter().find(|p| found_in(&words(p), std::slice::from_ref(t)));
+    let every = || holding.iter().map(|s| limit(s)).collect::<Option<Vec<_>>>()?.first().copied();
+    limit(&said).or_else(every)
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -2462,25 +2480,26 @@ mod tests {
     fn a_limit_phrase_counts_only_in_the_quote_or_its_sentence() {
         let limited_in = |prompt: &str, said: &str| {
             let turns = [(Turn { real: true, ask: prompt.into(), ..Default::default() }, 0)];
-            limited(said, &own_sentences(&turns))
+            limit_of(said, &own_sentences(&turns))
         };
-        for (prompt, said) in [
-            ("I prefer grep for this task, including in future sessions.", "I prefer grep"),
-            ("In this repository only, use grep from now on. Thanks.", "use grep from now on"),
-            ("Use grep here\nand for this project keep tabs", "keep tabs"),
+        for (prompt, said, limit) in [
+            ("I prefer grep for this task, including in future sessions.", "I prefer grep", "this task"),
+            ("In this repository only, use grep from now on. Thanks.", "use grep from now on", "this repository"),
+            ("Use grep here\nand for this project keep tabs", "keep tabs", "this project"),
         ] {
-            assert!(limited_in(prompt, said), "{prompt}");
+            assert_eq!(limited_in(prompt, said), Some(limit), "{prompt}");
         }
         for (prompt, said) in [
             ("Read this task first. From now on use search_graph.", "From now on use search_graph"),
             ("Always answer in short words? This repo is large.", "Always answer in short words"),
             ("This repo is large\nAlways answer in short words", "Always answer in short words"),
+            ("In this repo use grep for search. Thanks, use grep for search.", "use grep for search"),
         ] {
-            assert!(!limited_in(prompt, said), "another sentence: {prompt}");
+            assert_eq!(limited_in(prompt, said), None, "a sentence with no limit: {prompt}");
         }
         for wide in WIDE_PHRASES {
             let prompt = format!("Not only in this repo, use search_graph {wide}.");
-            assert!(!limited_in(&prompt, "use search_graph"), "{prompt}");
+            assert_eq!(limited_in(&prompt, "use search_graph"), None, "{prompt}");
         }
     }
 

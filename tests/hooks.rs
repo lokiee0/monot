@@ -8312,18 +8312,26 @@ fn a_skip_raises_a_typed_rule_and_a_rule_skipped_against_a_non_rule_is_written()
 
 /// A general preference of repo A, and in repo B an exception that the session saves with `remember`. Extraction of that
 /// session proposes the exception again, in other words and as a replacement. Returns A, B, B's store and the address.
-fn remembered_exception(name: &str, correction: bool) -> (World, World, PathBuf, String) {
+fn remembered_exception(name: &str, correction: bool, edited: bool) -> (World, World, PathBuf, String) {
     let w = World::new(name);
     let b = w.repo("b", Some("git@github.com:someone/tools.git"));
     let store = w.home.join(".monot/repos/github.com/someone/tools");
     let address = "github.com/someone/tools/grep-for-names".to_string();
     let general = "Always search function names with search_graph";
     let exception = "In this repository only, search function names with grep";
-    let p = Provider::start(vec![
+    let file = store.join("grep-for-names.md");
+    let during = move |i: usize| {
+        if edited && i == 2 {
+            let text = fs::read_to_string(&file).unwrap().replace("Use grep", "Use ripgrep");
+            fs::write(&file, text).unwrap();
+        }
+    };
+    let replies = vec![
         answer(json!({"facts": [{"type": "preference", "name": "search-with-graph", "description": general, "body": format!("{general}."), "scope": "global", "said": general}]})),
         answer(json!({"facts": [{"type": "preference", "name": "grep-function-lookup", "description": "Look up function names with grep here", "body": "Look up function names with grep in this repository.", "scope": "repo", "said": exception, "turn": 0}]})),
         answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": address, "description": "Look up function names with grep", "body": "Look up function names with grep."}]})),
-    ]);
+    ];
+    let p = Provider::start_with(replies, during);
     extraction_on(&w, &p);
     one_session(&w, "S1", &format!("{general}."));
     let mut m = Mcp::start(&b);
@@ -8342,7 +8350,7 @@ fn remembered_exception(name: &str, correction: bool) -> (World, World, PathBuf,
 
 #[test]
 fn an_exception_that_remember_saved_is_not_written_again_by_extraction() {
-    let (a, b, store, address) = remembered_exception("remember-twice", false);
+    let (a, b, store, address) = remembered_exception("remember-twice", false, false);
     let names: Vec<_> = fs::read_dir(&store).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".md")).collect();
     assert_eq!(names, ["grep-for-names.md"]);
     let text = read(&store, "grep-for-names");
@@ -8361,12 +8369,58 @@ fn an_exception_that_remember_saved_is_not_written_again_by_extraction() {
 
 #[test]
 fn a_turn_after_the_remember_write_is_written_beside_the_remembered_rule() {
-    let (a, b, store, address) = remembered_exception("remember-then-correct", true);
+    let (a, b, store, address) = remembered_exception("remember-then-correct", true, false);
     assert!(!read(&store, "grep-for-names").is_empty() && !read(&store, "grep-function-lookup").is_empty());
     let new = dedupe_lines(&a, "new");
     assert!(new.iter().any(|l| l["why"] == "remembered"), "{new:?}");
     let list = habit_list(&b, "N", "startup").unwrap();
     assert!(list.contains(&format!("- {address}: ")) && list.contains("/grep-function-lookup: "), "{list}");
+}
+
+#[test]
+fn a_remembered_rule_that_changed_during_the_merge_call_takes_no_skip() {
+    let (_, _, store, _) = remembered_exception("remember-changed", false, true);
+    assert!(read(&store, "grep-for-names").contains("Use ripgrep"));
+    assert!(!read(&store, "grep-function-lookup").is_empty());
+}
+
+#[test]
+fn a_global_preference_that_a_rewrite_of_this_run_holds_is_not_written_again() {
+    let (w, _) = rules_world("global-folded");
+    let global = w.home.join(".monot/global");
+    w.memory(&global, "search-tool", "decision", OLD, "Search code with grep", "Search code with grep.");
+    let typed = "Always search code with search_graph";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [marked_global("search-code-with-graph", typed), marked_global("graph-for-code", typed)]})),
+        answer(json!({"decisions": [
+            {"fact": 0, "action": "replace", "address": "global/search-tool", "description": "Search code with search_graph", "body": "Search code with search_graph."},
+            verdict(1, "skip", "global/search-tool")]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", &format!("{typed}."));
+    assert_eq!(memory_files(&global), vec!["search-tool.md".to_string()]);
+}
+
+#[test]
+fn an_import_keeps_the_skip_of_a_global_preference_onto_a_decision() {
+    let (w, repo) = rules_world("import-global-skip");
+    let global = w.home.join(".monot/global");
+    w.memory(&global, "package-tool", "decision", "source: E0 2026-02-01T00:00:00.000Z\n", "The user moved from yarn to pnpm", "Yarn gave way to pnpm.");
+    let typed = "Always install packages with yarn";
+    old_session(&w, "OLD1", &w.folder, "cli", &[
+        ("2026-01-20T09:00:00Z", user(&format!("{typed}."))),
+        ("2026-01-20T09:01:00Z", said("Done.", None)),
+    ]);
+    let mut fact = marked_global("yarn-packages", typed);
+    fact["lines"] = json!([1]);
+    let p = Provider::start(vec![
+        answer(json!({"facts": [fact]})),
+        answer(json!({"decisions": [verdict(0, "skip", "global/package-tool")]})),
+    ]);
+    extraction_on(&w, &p);
+    import(&w, "S");
+    assert_eq!(dedupe_lines(&w, "skip").len(), 1, "{:?}", log_of(&w, "dedupe"));
+    assert_eq!((memory_files(&global), memory_files(&repo)), (vec!["package-tool.md".to_string()], vec![]));
 }
 
 #[test]
@@ -8425,6 +8479,8 @@ fn a_task_preference_stays_in_its_repo_and_is_corrected_there() {
     let run = one_session(&a, "S1", "I prefer grep for this task, including in future sessions.");
     assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["prefer-grep.md".to_string()], vec![]));
     assert_eq!((run["limited"].as_u64(), run["not_own_words"].as_u64()), (Some(1), Some(0)), "{run}");
+    let stored = read(&repo, "prefer-grep");
+    assert!(stored.contains("\ndescription: Rule prefer-grep (the user gave this for one task only)\n"), "{stored}");
     let before = habit_list(&b, "B1", "startup");
     assert!(before.as_ref().is_none_or(|l| !l.contains("prefer-grep")), "{before:?}");
 
@@ -8554,7 +8610,7 @@ fn a_rule_from_pasted_text_is_marked_and_gives_way_to_a_global_line() {
     assert!(!unmarked.contains("pasted text"), "{unmarked}");
     stored_rule(&w, &repo, "brief-a", "brief");
     let list = habit_list(&w, "B", "startup").unwrap();
-    assert!(list.contains("follow the earlier one. When a line of this repo and a global line disagree, follow the line of this repo. A line marked (from pasted text) gives way to every other line.\n- global/no-emails: Never log email addresses\n"), "{list}");
+    assert!(list.contains("follow the earlier one. When a line of this repo and a global line disagree, follow the line of this repo. A line marked (from pasted text) gives way to every other line, also to a global line.\n- global/no-emails: Never log email addresses\n"), "{list}");
     assert!(list.ends_with(&format!("\n- {APP}/brief-a: Stored rule brief-a (from pasted text)")), "{list}");
     assert!(habit_list(&w, "C", "startup").unwrap() == list && list.matches("(from pasted text)").count() == 2, "{list}");
 

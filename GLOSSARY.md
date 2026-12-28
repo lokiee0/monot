@@ -55,7 +55,7 @@ Claude Code's own per-project memory files and their MEMORY.md index. Monot inde
 _Avoid_: native memory, Claude memory
 
 **Global memory**:
-A memory in no repo's scope. Every session may recall it. The `remember` tool writes one on request, and extraction writes a preference global when the fact holds in other repos too and the person's own words state it. It stays in its repo when the quote, or the sentence of the person's prompt that holds the quote, names "this task", "this repo", "this repository", "this project" or "this codebase", and neither names a wider scope such as "everywhere" or "every repo". Words about duration, such as "from now on", say nothing about scope.
+A memory in no repo's scope. Every session may recall it. The `remember` tool writes one on request, and extraction writes a preference global when the fact holds in other repos too and the person's own words state it. It stays in its repo when the quote, or each sentence of the person's prompts that holds the quote, names "this task", "this repo", "this repository", "this project" or "this codebase", and none of them names a wider scope such as "everywhere" or "every repo". After "this task", its description says that the person gave it for one task only. Words about duration, such as "from now on", say nothing about scope.
 _Avoid_: shared memory, user memory (that is level 3)
 
 **Home**:
@@ -279,7 +279,7 @@ One model call over the short form of a repo's old sessions, newest first, that 
 _Avoid_: backfill, sync, extraction (that reads each new session whole)
 
 **Dedupe**:
-The step in extraction that compares each proposed fact with the existing memories most like it, and writes the fact new, skips it as a repeat, or replaces an existing fact with a merged text. When a run holds a new rule, the call gets every rule of the repo too, so that one subject keeps one rule. The call is told to keep the task or repository limit of a rule when the new rule changes only what to use or for how long. A preference that the call gives as the replacement of a rule that `remember` wrote in the same session is skipped onto that rule, which keeps its description and body; one from a turn that starts after that write is written as a new rule. A preference of either scope that the call skips onto a built-in memory or onto a fact of another type is written as new. Global memories can be replaced, never reconciled. Built-in memories and handoff records are never replaced.
+The step in extraction that compares each proposed fact with the existing memories most like it, and writes the fact new, skips it as a repeat, or replaces an existing fact with a merged text. When a run holds a new rule, the call gets every rule of the repo too, so that one subject keeps one rule. The call is told to keep the task or repository limit of a rule when the new rule changes only what to use or for how long. A preference that the call gives as the replacement of a rule that `remember` wrote in the same session is skipped onto that rule, which keeps its description and body; one from a turn that starts after that write is written as a new rule. A preference of either scope that the call skips onto a built-in memory or onto a fact of another type is written as new. A global one keeps the skip when the run rewrites that fact, and in an import when the fact is not a built-in memory. Global memories can be replaced, never reconciled. Built-in memories and handoff records are never replaced.
 _Avoid_: merge, consolidation, cleanup
 
 **Reconcile**:
