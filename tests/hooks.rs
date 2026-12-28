@@ -8308,6 +8308,65 @@ fn a_skip_raises_a_typed_rule_and_a_rule_skipped_against_a_non_rule_is_written()
     assert_eq!((run["new"].as_u64(), run["skipped"].as_u64()), (Some(2), Some(5)), "{run}");
 }
 
+/// A general preference of repo A, and in repo B an exception that the session saves with `remember`. Extraction of that
+/// session proposes the exception again, in other words and as a replacement. Returns A, B, B's store and the address.
+fn remembered_exception(name: &str, correction: bool) -> (World, World, PathBuf, String) {
+    let w = World::new(name);
+    let b = w.repo("b", Some("git@github.com:someone/tools.git"));
+    let store = w.home.join(".monot/repos/github.com/someone/tools");
+    let address = "github.com/someone/tools/grep-for-names".to_string();
+    let general = "Always search function names with search_graph";
+    let exception = "In this repository only, search function names with grep";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [{"type": "preference", "name": "search-with-graph", "description": general, "body": format!("{general}."), "scope": "global", "said": general}]})),
+        answer(json!({"facts": [{"type": "preference", "name": "grep-function-lookup", "description": "Look up function names with grep here", "body": "Look up function names with grep in this repository.", "scope": "repo", "said": exception, "turn": 0}]})),
+        answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": address, "description": "Look up function names with grep", "body": "Look up function names with grep."}]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", &format!("{general}."));
+    let mut m = Mcp::start(&b);
+    let saved = with(memo("repo", "grep-for-names", "Use grep to find a function name in this repository."), "type", "preference");
+    let (_, err) = m.tool("remember", saved.clone());
+    assert!(!err);
+    m.close();
+    // Turn times hold whole seconds here, so the turn after the write starts in a later one.
+    std::thread::sleep(Duration::from_millis(1100));
+    let call = json!({"type": "tool_use", "id": "r1", "name": "mcp__plugin_monot_monot__remember", "input": saved});
+    let started = if correction { 0 } else { 1 };
+    b.turn("M", &[ago(started, user(&format!("{exception}."))), ago(0, said("Saved.", Some(call)))], "");
+    extracted_to_end(&b, "M");
+    (w, b, store, address)
+}
+
+#[test]
+fn an_exception_that_remember_saved_is_not_written_again_by_extraction() {
+    let (a, b, store, address) = remembered_exception("remember-twice", false);
+    let names: Vec<_> = fs::read_dir(&store).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".md")).collect();
+    assert_eq!(names, ["grep-for-names.md"]);
+    let text = read(&store, "grep-for-names");
+    assert!(text.ends_with("\n\nUse grep to find a function name in this repository.\n") && text.contains("\nby: you\n"), "{text}");
+    let skipped = dedupe_lines(&a, "skip");
+    assert!(skipped.len() == 1 && skipped[0]["why"] == "remembered" && skipped[0]["address"] == address.as_str(), "{skipped:?}");
+    let list = habit_list(&b, "N", "startup").unwrap();
+    assert_eq!(list.matches("grep").count(), 2, "one line, whose address and description name it: {list}");
+    assert!(list.contains("\n- global/search-with-graph: "), "{list}");
+    let c = a.repo("c", Some("git@github.com:someone/other.git"));
+    for (world, sid) in [(&a, "NA"), (&c, "NC")] {
+        let list = habit_list(world, sid, "startup").unwrap();
+        assert!(list.contains("\n- global/search-with-graph: ") && !list.contains("grep"), "{list}");
+    }
+}
+
+#[test]
+fn a_turn_after_the_remember_write_is_written_beside_the_remembered_rule() {
+    let (a, b, store, address) = remembered_exception("remember-then-correct", true);
+    assert!(!read(&store, "grep-for-names").is_empty() && !read(&store, "grep-function-lookup").is_empty());
+    let new = dedupe_lines(&a, "new");
+    assert!(new.iter().any(|l| l["why"] == "remembered"), "{new:?}");
+    let list = habit_list(&b, "N", "startup").unwrap();
+    assert!(list.contains(&format!("- {address}: ")) && list.contains("/grep-function-lookup: "), "{list}");
+}
+
 #[test]
 fn only_a_run_with_a_new_rule_shows_the_merge_call_every_rule() {
     let (w, repo) = rules_world("rule-prompt");

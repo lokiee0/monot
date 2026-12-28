@@ -992,10 +992,24 @@ fn store(run: Run) -> Result<Value, Fail> {
     let outranks = |f: &Fact, address: &str| {
         address.starts_with(&own) && stored(address).is_some_and(|m| m.kind == "preference" && m.by > f.rank)
     };
+    let listed = |i: usize, address: &str| found[i].iter().chain(&given).chain(&rules).any(|c| c.address == address);
+    // A rule that `remember` wrote in this run is protected. A preference that the model gave as its replacement is
+    // that rule in other words, so it is skipped onto it and not written beside it. A turn that started after the write
+    // can correct the rule, so its preference keeps the replace, which is refused below.
+    let mut held: HashSet<usize> = HashSet::new();
+    for d in decided.iter_mut().filter(|d| d.action == "replace") {
+        let Some(f) = facts.get(d.fact).filter(|f| f.kind == "preference" && f.remembered.is_none()) else { continue };
+        let Some(written) = facts.iter().find(|r| r.remembered.as_ref() == Some(&d.address)).and_then(|r| r.stated) else { continue };
+        let later = time_of(&f.turn).is_some_and(|started| started > written);
+        if !later && listed(d.fact, &d.address) && stored(&d.address).is_some_and(|m| m.kind == "preference") {
+            d.action = "skip".into();
+            held.insert(d.fact);
+        }
+    }
     // A rule that the person typed and the store already holds is theirs from now on, before any rewrite is weighed.
     let rewritten = |address: &str| decided.iter().any(|r| r.action != "skip" && r.address == address);
     for d in decided.iter().filter(|d| d.action == "skip" && d.address.starts_with(&own) && !rewritten(&d.address)) {
-        let Some(f) = facts.get(d.fact).filter(|f| new_rule(f) && f.rank == Rank::You) else { continue };
+        let Some(f) = facts.get(d.fact).filter(|f| (new_rule(f) || held.contains(&d.fact)) && f.rank == Rank::You) else { continue };
         // A rule that changed during the call, or in a later session than the fact's, is not what the person said.
         let unmoved = before.get_mut(d.address.as_str()).filter(|seen| **seen == stat(&d.address));
         // A live write's file time says only when the worker ran, so its stamp decides.
@@ -1112,7 +1126,6 @@ fn store(run: Run) -> Result<Value, Fail> {
         if f.demoted {
             line["own_words"] = json!(false);
         }
-        let listed = |d: &Decision| cands.iter().chain(&given).chain(&rules).any(|c| c.address == d.address);
         let no_rule = |d: &Decision| {
             let mut all = cands.iter().chain(&given);
             all.any(|c| c.address == d.address && (c.kind != "preference" || c.address.starts_with("builtin/")))
@@ -1134,7 +1147,9 @@ fn store(run: Run) -> Result<Value, Fail> {
             }
             Some(d) if d.action == "skip" => {
                 line["address"] = json!(d.address);
-                if !listed(d) {
+                if held.contains(&i) {
+                    line["why"] = json!("remembered");
+                } else if !listed(i, &d.address) {
                     line["why"] = json!("not a candidate");
                 }
                 "skip"
@@ -1150,7 +1165,7 @@ fn store(run: Run) -> Result<Value, Fail> {
                 "skip"
             }
             Some(d) if d.action == "replace" => {
-                let why = if !listed(d) {
+                let why = if !listed(i, &d.address) {
                     Some("not a candidate")
                 } else if d.address.starts_with("global/") && !f.global {
                     Some("not own")
