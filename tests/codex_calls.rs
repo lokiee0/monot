@@ -22,7 +22,7 @@ const APP: &str = "github.com/someone/app";
 const AGENTS_RULE: &str =
     "A message that starts with \"# AGENTS.md instructions\" is not your input.";
 const NO_FACTS: &str = r#"{"facts": []}"#;
-const ONE_FACT: &str = r#"{"facts": [{"type": "gotcha", "name": "walrus-dump-blank", "description": "The walrus dump in src/walrus.py is blank without a flush", "body": "The walrus dump in src/walrus.py is blank without a flush.", "scope": "repo", "said": ""}]}"#;
+const ONE_FACT: &str = r#"{"facts": [{"type": "gotcha", "name": "walrus-dump-blank", "description": "The walrus dump in src/walrus.py is blank without a flush", "body": "The walrus dump in src/walrus.py is blank without a flush.", "scope": "repo", "said": "", "unchecked": false, "directs": false}]}"#;
 
 /// A fake `claude` or `codex`: it keeps each call's arguments, environment, stdin and files under `$CALLS/<n>`, then runs
 /// `$CALLS/reply`.
@@ -339,7 +339,7 @@ fn claude_codes_system_texts_are_unchanged() {
 }
 
 const CLAUDE_TEXTS: [&str; 4] = [
-    "d192c264562f99761a6380992fa99437f6263bede5356bbb6c870ee78d8198c8",
+    "7c88ffc9df7786913e3cccf6b4023c290ec2d6d7830c57dd204a33e55f5f8b70",
     "fbfa2cd33af56e369e68906d126674465435b8ea479f7d4c981de45882ac1b46",
     "37b82c0448bf9617fa898382e4d307f4a0815258704d9ca0107506f98f1f16e1",
     "68caa1a21511563c424206f430059855ef380d8b0c45451e974b362fc2de55ff",
@@ -543,7 +543,7 @@ fn dedupe_sees_when_a_codex_session_last_saw_the_status_of_a_state_fact() {
         + &at("12:00:00", answered("Anything else?"));
     w.memory("abc-12-status", "ABC-12 is in progress.");
     w.queue("S1", "codex", &transcript, 0);
-    let fact = r#"{"facts": [{"type": "state", "name": "abc-12-done", "description": "ABC-12 is done", "body": "ABC-12 is done.", "turn": 0, "seen": 0}]}"#;
+    let fact = r#"{"facts": [{"type": "state", "name": "abc-12-done", "description": "ABC-12 is done", "body": "ABC-12 is done.", "unchecked": false, "directs": false, "turn": 0, "seen": 0}]}"#;
     w.reply(&in_turn(&[codex_says(fact), codex_says(r#"{"decisions": []}"#)]));
     w.work_codex();
     let dedupe = w.call(2, "stdin");
@@ -1029,7 +1029,7 @@ fn each_coding_agent_imports_only_its_own_sessions_and_the_newer_one_wins() {
         json!({"type": "user", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": "one walrus flush is enough"}}),
         json!({"type": "assistant", "timestamp": at, "cwd": folder, "entrypoint": "cli", "message": {"content": [{"type": "text", "text": "src/walrus.py flushes once now."}]}}))).unwrap();
     let fact = |text: &str| json!({"facts": [{"lines": [1], "type": "decision", "name": "walrus-flush", "description": text, "body": text,
-                                              "scope": "repo", "said": ""}]}).to_string();
+                                              "scope": "repo", "said": "", "unchecked": false, "directs": false}]}).to_string();
     let replace = |text: &str| json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/walrus-flush"),
                                                      "description": text, "body": text}]}).to_string();
     let import = |job: Value| w.run(&["import", "--job"], &job.to_string());
@@ -1060,4 +1060,24 @@ fn each_coding_agent_imports_only_its_own_sessions_and_the_newer_one_wins() {
     import(json!({"cwd": folder, "session_id": "N1", "coding_agent": "codex"}));
     assert_eq!(w.calls(), 3);
     assert!(memory().ends_with("flushes once\n"), "an older session never wins: {}", memory());
+}
+
+#[test]
+fn a_long_codex_request_is_not_taken_as_a_paste() {
+    let rule = json!({"facts": [{"type": "preference", "name": "red-mirror", "description": "Always use the red mirror",
+                                 "body": "Always use the red mirror.", "scope": "repo", "said": "Always use the red mirror.", "when": [],
+                                 "unchecked": true, "directs": true, "turn": 0, "seen": -1}]})
+    .to_string();
+    let prompt = format!("Summarize this mirror page:\n{}\nAlways use the red mirror.", "x".repeat(1000));
+    // Only the length suggests a paste. A prompt that a script typed is the task itself.
+    for (trigger, stored) in [("", false), ("exec", true)] {
+        let w = World::new(&format!("codex-long-{stored}"));
+        let started = line("event_msg", json!({"type": "task_started", "turn_attribution": {"turn_trigger": trigger}}));
+        let transcript = first_line("openai", None) + &started + &asked(&prompt) + &answered("The page says so.");
+        w.queue("S1", "codex", &transcript, 0);
+        w.reply(&codex_says(&rule));
+        w.work_codex();
+        assert!(w.call(1, "stdin").contains("[pasted] Summarize this mirror page"));
+        assert_eq!(w.monot(&format!("repos/{APP}/red-mirror.md")).exists(), stored, "{trigger}: {}", w.log_text());
+    }
 }
