@@ -38,7 +38,7 @@ const STALE: Duration = Duration::from_secs(2 * extract::DEADLINE.as_secs());
 /// The prompt hook starts the job for a prompt that passed every skip rule or failed only the short rule, when picks
 /// are on, the prompt has a plain `prompt_id` and the session has calls left (spec 3.2). The hook never waits for the job.
 /// A short prompt gets a pick because the job reads the session: `yes` or `merge it` often starts the work.
-pub fn start(input: &Value, s: &Value, toml: &str) -> crate::Result<()> {
+pub fn start(input: &Value, s: &Value, toml: &str, head: Option<&str>) -> crate::Result<()> {
     let on = Settings::parse(toml).ok().filter(|t| t.pick);
     let Some((id, settings)) = prompt_id(input).zip(on) else {
         return Ok(());
@@ -48,11 +48,13 @@ pub fn start(input: &Value, s: &Value, toml: &str) -> crate::Result<()> {
                           "skip": "cap"}));
         return Ok(());
     }
+    let mut job = input.clone();
+    job["monot_head"] = json!(head);
     crate::detach(&["pick", "--job"], Stdio::piped())?
         .stdin
         .take()
         .ok_or("no stdin")?
-        .write_all(input.to_string().as_bytes())?;
+        .write_all(job.to_string().as_bytes())?;
     Ok(())
 }
 
@@ -132,7 +134,11 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         })
         .collect();
     line["left_out"] = json!(left_out);
-    let branch = repo.as_ref().and_then(git::Repo::branch);
+    let branch = match input["monot_head"].as_str() {
+        Some("") => None,
+        Some(name) => Some(name.to_string()),
+        None => repo.as_ref().filter(|_| !memories.is_empty()).and_then(|r| r.branch().ok().flatten()),
+    };
     // Later in a session the branch's words would push out memories that match the newest turn.
     let words = || branch.as_deref().filter(|b| git::is_task(b)).map(branch_words).unwrap_or_default();
     let newest = turns.last().map_or_else(words, extract::short_form);

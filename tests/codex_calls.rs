@@ -89,7 +89,8 @@ impl World {
         let root = tmp.join(format!("monot-calls-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for dir in [
-            "w/.git",
+            "w/.git/refs",
+            "w/.git/objects",
             "w/docs",
             "bin",
             "calls",

@@ -39,13 +39,13 @@ impl World {
         let root = root.canonicalize().unwrap();
         let (folder, home) = (root.join("w"), root.join("home"));
         fs::create_dir_all(folder.join(".git/refs/heads/feat")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         fs::create_dir_all(folder.join("src")).unwrap();
         fs::write(
             folder.join(".git/config"),
             "[remote \"origin\"]\n\turl = git@github.com:someone/app.git\n",
         )
         .unwrap();
-        fs::write(folder.join(".git/refs/heads/feat/x"), "0000000\n").unwrap();
         fs::write(folder.join(".git/HEAD"), "ref: refs/heads/feat/x\n").unwrap();
         fs::create_dir_all(home.join(".monot")).unwrap();
         fs::write(

@@ -28,6 +28,7 @@ impl Install {
         let _ = fs::remove_dir_all(&root);
         let folder = root.join("w");
         fs::create_dir_all(folder.join(".git/refs/heads")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         fs::write(
             folder.join(".git/config"),

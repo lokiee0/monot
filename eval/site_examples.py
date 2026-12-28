@@ -153,7 +153,7 @@ class World:
 
     def ask(self, repo, branch, session, prompt):
         """What the prompt hook printed for Claude, and the binary's log events of that run by name."""
-        self.write(os.path.join(self.folder(repo), ".git", "HEAD"), "ref: refs/heads/%s\n" % branch)
+        harness.checkout(self.folder(repo), branch)
         log = os.path.join(self.home, "log", "monot.jsonl")
         start = os.path.getsize(log) if os.path.exists(log) else 0
         env = dict(HOME=os.path.dirname(self.home), MONOT_HOME=self.home, MONOT_UPDATE="0", CLAUDE_CODE_ENTRYPOINT="cli",

@@ -564,7 +564,6 @@ fn start_session() -> Result<Value> {
 fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
     let source = input["source"].as_str().unwrap_or("startup");
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
-    let branch = repo.as_ref().and_then(|r| r.branch()).unwrap_or_default();
     let identity = repo.as_ref().map(|r| r.identity.clone()).unwrap_or_default();
     let (_lock, mut s) = load_session(sid)?;
     match source {
@@ -577,6 +576,7 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
         "resume" => {}
         "fork" if !codex() => {}
         _ => {
+            let branch = repo.as_ref().and_then(|r| r.branch().ok().flatten()).unwrap_or_default();
             s = json!({"branch": branch, "repo": identity, "turns": 0, "ledger": []});
             if codex() {
                 fork_copy(input, sid, &mut s);
@@ -789,8 +789,9 @@ fn recall(started: u128) -> Result<()> {
     let mut context = vec![];
     let mut injected = vec![];
     let mut checked = s["merged"].take();
+    let head = std::cell::OnceCell::new();
     if let Some(repo) = &repo
-        && let Some((identity, path, rec, how, file)) = route(repo, &s, &mut checked, &sid, prompt)
+        && let Some((identity, path, rec, how, file)) = route(repo, &s, &mut checked, &sid, prompt, &head)
     {
         let address = address_of(&identity, &path);
         let text = fs::read_to_string(&path)?;
@@ -870,7 +871,7 @@ fn recall(started: u128) -> Result<()> {
         },
     }
     if query != Err("empty-args")
-        && let Err(e) = pick::start(&input, &s, &toml)
+        && let Err(e) = pick::start(&input, &s, &toml, head.get().map(|b| b.as_deref().unwrap_or_default()))
     {
         log(json!({"event": "error", "cmd": "recall pick", "error": e.to_string()}));
     }
@@ -1024,44 +1025,63 @@ fn route(
     checked: &mut Value,
     sid: &str,
     prompt: &str,
+    head: &std::cell::OnceCell<Option<String>>,
 ) -> Option<(String, PathBuf, Record, &'static str, String)> {
     let source = s["source"].as_str().unwrap_or("startup");
     let resumed = matches!(source, "resume" | "fork");
     let now = now_secs();
     let dir = record::dir(&home(), &repo.identity);
-    let branch = repo.branch().filter(|b| git::is_task(b));
-    let own = branch
-        .as_ref()
-        .map(|b| dir.join(format!("{}.md", record::stem(b))));
-    let back = own.clone().and_then(|path| {
-        let rec = Record::parse(&fs::read_to_string(&path).ok()?);
-        let had = resumed || seen(s, &address_of(&repo.identity, &path));
+    let current = || head.get_or_init(|| repo.branch().ok().flatten()).as_deref().filter(|b| git::is_task(b));
+    let named = turn::named_tickets(prompt, || known(&repo.identity));
+    // A plain prompt can only return a seen record or settle the session's task.
+    // Check the worktree only when a record qualifies: another session can switch it.
+    let mut candidates = if !dir.is_dir() {
+        vec![]
+    } else if resumed || source == "compact" || !named.is_empty() || !turn::named_paths(prompt).is_empty()
+        || !turn::prs_in(prompt).is_empty() || turn::commits_in(prompt).next().is_some()
+    {
+        record::live(&dir)
+    } else {
+        let prefix = format!("{}/handoffs/", repo.identity);
+        let seen_here = s["ledger"].as_array().into_iter().flatten()
+            .filter_map(|entry| entry.as_str()?.strip_prefix(&prefix))
+            .filter(|stem| !stem.contains('/'))
+            .map(|stem| dir.join(format!("{stem}.md")));
+        let task = s["branch"].as_str().filter(|b| git::is_task(b))
+            .map(|b| dir.join(format!("{}.md", record::stem(b))))
+            .filter(|path| !seen(s, &address_of(&repo.identity, path)));
+        seen_here.chain(task).filter_map(|path| {
+            let rec = Record::parse(&fs::read_to_string(&path).ok()?);
+            Some((path, rec))
+        }).collect()
+    };
+    let back = candidates.iter().position(|(path, rec)| {
+        let had = resumed || seen(s, &address_of(&repo.identity, path));
         let given = s["given"].as_array().is_some_and(|g| g.iter().any(|t| t == rec.written()));
-        (had && rec.from_other() && !given && !rec.stale(now))
-            .then(|| (repo.identity.clone(), path, rec, "return", String::new()))
+        had && rec.from_other() && !given && !rec.stale(now) && current() == Some(rec.branch.as_str())
     });
     if resumed && back.is_none() {
         return None;
     }
     let usable = |identity: &str, path: &Path, r: &Record| {
         let own = !r.writers.is_empty() && r.writers.iter().all(|w| w == sid);
-        !r.stale(now)
+        r.branch != git::REFTABLE_STUB
+            && !r.stale(now)
             && (!own || matches!(source, "clear" | "compact"))
             && !seen(s, &address_of(identity, path))
     };
-    let named = turn::named_tickets(prompt, || known(&repo.identity));
     let names = |r: &Record| r.aliases.iter().any(|a| named.contains(a));
     if !named.is_empty() {
-        let hit = record::live(&dir)
-            .into_iter()
-            .filter(|(p, r)| usable(&repo.identity, p, r) && names(r))
-            .max_by_key(|(_, r)| {
+        let hit = candidates.iter().enumerate()
+            .filter(|(_, (p, r))| usable(&repo.identity, p, r) && names(r))
+            .max_by_key(|(_, (_, r))| {
                 (
                     r.updated_at.clone(),
                     r.folder == repo.folder.to_string_lossy(),
                 )
             });
-        if let Some((path, rec)) = hit {
+        if let Some((i, _)) = hit {
+            let (path, rec) = candidates.swap_remove(i);
             return Some((repo.identity.clone(), path, rec, "alias", String::new()));
         }
         let hit = siblings(&repo.identity)
@@ -1072,12 +1092,15 @@ fn route(
             return Some((identity, path, rec, "sibling", String::new()));
         }
     }
-    if back.is_some() {
-        return back;
+    if let Some(i) = back {
+        let (path, rec) = candidates.swap_remove(i);
+        return Some((repo.identity.clone(), path, rec, "return", String::new()));
     }
-    let mut mine = || {
-        let (branch, path) = (branch.as_deref()?, own.clone()?);
-        let rec = Record::parse(&fs::read_to_string(&path).ok()?);
+    for (i, (path, rec)) in candidates.iter().enumerate() {
+        if !usable(&repo.identity, path, rec) || named.iter().any(|t| !rec.aliases.contains(t)) {
+            continue;
+        }
+        let branch = rec.branch.as_str();
         let settled = source == "compact"
             || (s["branch"] == branch && s["turns"].as_u64().unwrap_or(0) >= 1);
         let how = if source == "compact" {
@@ -1093,16 +1116,14 @@ fn route(
         {
             "identifier"
         } else {
-            return None;
+            continue;
         };
-        let foreign = named.iter().any(|t| !rec.aliases.contains(t));
-        (!foreign
-            && usable(&repo.identity, &path, &rec)
-            && (rec.writers.iter().any(|writer| writer == sid) || !merged(repo, branch, checked)))
-            .then_some((path, rec, how))
-    };
-    if let Some((path, rec, how)) = mine() {
-        return Some((repo.identity.clone(), path, rec, how, String::new()));
+        if current() == Some(branch)
+            && (rec.writers.iter().any(|writer| writer == sid) || !merged(repo, branch, checked))
+        {
+            let (path, rec) = candidates.swap_remove(i);
+            return Some((repo.identity.clone(), path, rec, how, String::new()));
+        }
     }
     if prompt.chars().count() >= PASTED_CHARS {
         return None;
@@ -1111,9 +1132,7 @@ fn route(
     if docs.is_empty() {
         return None;
     }
-    record::live(&dir)
-        .into_iter()
-        .filter(|(p, _)| Some(p) != own.as_ref())
+    candidates.into_iter()
         .map(|(p, r)| (repo.identity.clone(), p, r))
         .chain(siblings(&repo.identity))
         .filter(|(identity, p, r)| usable(identity, p, r))
@@ -1123,7 +1142,8 @@ fn route(
             let (typed, _) = docs
                 .iter()
                 .find(|(_, file)| r.names_file(body, file, &user_home()))?;
-            Some((identity, p, r, typed.clone()))
+            (identity != repo.identity || current() != Some(r.branch.as_str()))
+                .then(|| (identity, p, r, typed.clone()))
         })
         .max_by_key(|(_, _, r, _)| r.updated_at.clone())
         .map(|(identity, p, r, typed)| (identity, p, r, "file", typed))
@@ -1234,18 +1254,30 @@ fn capture_job() -> Result<()> {
         (turn, counts, 0)
     };
     let repo = git::Repo::find(job["cwd"].as_str().unwrap_or(""));
-    let head = repo.as_ref().and_then(|r| r.branch()).unwrap_or_default();
+    let head = repo.as_ref().map_or(Ok(None), git::Repo::branch);
     if let Some(repo) = &repo {
         extract::enqueue(&sid, path, repo)?;
         if codex() {
-            let noted = (turn.at > 0).then_some((turn.at, head.as_str()));
+            let noted = match &head {
+                Ok(name) if turn.at > 0 => Some((turn.at, name.as_deref().unwrap_or_default())),
+                _ => None,
+            };
             extract::follow(&sid, path, inherited, noted)?;
         }
     }
+    // A failed ref read or a handoff collision must not stop the other background jobs.
+    let counts = counts && job["stop_hook_active"] != true;
+    let result = head.and_then(|name| capture_record(repo, name.unwrap_or_default(), &sid, &turn, counts));
+    detach(&["extract", "--job"], Stdio::null())?;
+    github::start(&job)?;
+    result
+}
+
+fn capture_record(repo: Option<git::Repo>, head: String, sid: &str, turn: &turn::Turn, counts: bool) -> Result<()> {
     let detached = repo.is_some() && head.is_empty();
     let scanner = (detached || git::is_task(&head)).then(scan::Scanner::new);
-    let (_lock, mut s) = load_session(&sid)?;
-    let last = s["branch"].as_str().map(str::to_string);
+    let (_lock, mut s) = load_session(sid)?;
+    let last = s["branch"].as_str().filter(|b| *b != git::REFTABLE_STUB).map(str::to_string);
     let same_repo = s["repo"]
         .as_str()
         .is_some_and(|kept| repo.as_ref().is_none_or(|r| r.identity == kept));
@@ -1258,17 +1290,17 @@ fn capture_job() -> Result<()> {
         s["turns"] = json!(0);
     }
     if let (Some(old), Some(repo)) = (last.filter(|o| !o.is_empty() && *o != branch), &repo) {
-        let renamed = git::is_task(&old) && git::is_task(&branch) && !repo.has_branch(&old);
-        log(json!({"event": "hop", "session": sid, "from": old, "to": branch, "renamed": renamed}));
+        let renamed = same_repo && git::is_task(&old) && git::is_task(&branch) && repo.renamed(&old, &branch)?;
         if renamed {
             rename(repo, &old, &branch, &mut s)?;
         }
+        log(json!({"event": "hop", "session": sid, "from": old, "to": branch, "renamed": renamed}));
     }
     s["branch"] = json!(branch);
     if let Some(repo) = &repo {
         s["repo"] = json!(repo.identity);
     }
-    if counts && job["stop_hook_active"] != true {
+    if counts {
         let turns = s["turns"].as_u64().unwrap_or(0) + 1;
         s["turns"] = json!(turns);
         if turns == 1 && git::is_task(&branch) {
@@ -1276,14 +1308,12 @@ fn capture_job() -> Result<()> {
         }
     }
     if let (Some(repo), Some(scanner)) = (&repo, &scanner) {
-        write_record(repo, &branch, &sid, &turn, scanner, &mut s)?;
+        write_record(repo, &branch, branch == head, sid, turn, scanner, &mut s)?;
         if branch != head && git::is_task(&branch) {
             log(json!({"event": "trunk", "session": sid, "branch": branch}));
         }
     }
-    save_session(&sid, &s)?;
-    detach(&["extract", "--job"], Stdio::null())?;
-    github::start(&job)
+    save_session(sid, &s)
 }
 
 /// The last turn of a Codex session at its Stop, whether it counts, and the bytes from older files. A transcript that
@@ -1345,11 +1375,26 @@ fn merged(repo: &git::Repo, branch: &str, checked: &mut Value) -> bool {
     checked[2] == true
 }
 
+/// Different branch names (for example feat/a and feat--a) can share a file name.
+fn read_record(path: &Path, branch: &str) -> Result<Option<Record>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let rec = Record::parse(&text);
+    if rec.branch != branch {
+        return Err(format!("handoff for {branch} belongs to {}", rec.branch).into());
+    }
+    Ok(Some(rec))
+}
+
 /// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
 /// so the record's last ask and answer stay the earlier session's until the push.
 fn write_record(
     repo: &git::Repo,
     branch: &str,
+    current: bool,
     sid: &str,
     turn: &turn::Turn,
     scanner: &scan::Scanner,
@@ -1358,12 +1403,12 @@ fn write_record(
     let path = record::dir(&home(), &repo.identity).join(format!("{}.md", record::stem(branch)));
     let address = address_of(&repo.identity, &path);
     let holds = !git::is_task(branch);
-    let existing = if holds { None } else { fs::read_to_string(&path).ok() };
-    let full = existing.is_none() || seen(s, &address);
+    let old = if holds { None } else { read_record(&path, branch)? };
+    let fresh = old.is_none();
+    let full = fresh || seen(s, &address);
     let waiting = s["waiting"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
     let now = record::iso_ms(now_ms());
-    let old = existing.as_deref().map(Record::parse);
-    if repo.branch().as_deref() == Some(branch)
+    if current && !holds
         && !old
             .as_ref()
             .is_some_and(|r| r.writers.iter().any(|writer| writer == sid))
@@ -1418,25 +1463,29 @@ fn write_record(
     if let Some(o) = s.as_object_mut() {
         o.remove("waiting");
     }
-    if existing.is_none() {
+    if fresh {
         see(s, &address);
     }
     Ok(())
 }
 
-/// Ticket 12: the old ref is gone, so the branch was renamed and its record follows it.
+/// Ticket 12: move the record and its ledger entry after Git confirms the rename.
 fn rename(repo: &git::Repo, old: &str, new: &str, s: &mut Value) -> Result<()> {
     let dir = record::dir(&home(), &repo.identity);
     let (from, to) = (
         dir.join(format!("{}.md", record::stem(old))),
         dir.join(format!("{}.md", record::stem(new))),
     );
-    if !from.is_file() || to.exists() {
+    let Some(mut rec) = read_record(&from, old)? else {
         return Ok(());
-    }
-    let mut rec = Record::parse(&fs::read_to_string(&from)?);
+    };
     rec.branch = new.to_string();
-    write_atomic(&to, &rec.render())?;
+    // Publish only if the destination is free. On collision stop this capture before write_record.
+    let tmp = to.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, rec.render())?;
+    let moved = fs::hard_link(&tmp, &to);
+    let _ = fs::remove_file(&tmp);
+    moved.map_err(|e| format!("cannot move handoff from {old} to {new}: {e}"))?;
     fs::remove_file(&from)?;
     let (old_address, new_address) = (
         address_of(&repo.identity, &from),

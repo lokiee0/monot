@@ -60,6 +60,7 @@ impl World {
         let _ = fs::remove_dir_all(&root);
         let git = root.join("w/.git");
         fs::create_dir_all(git.join("refs/heads")).unwrap();
+        fs::create_dir_all(git.join("objects")).unwrap();
         fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         fs::write(
             git.join("config"),

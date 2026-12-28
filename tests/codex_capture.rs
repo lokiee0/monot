@@ -90,6 +90,7 @@ impl World {
     /// A checkout of the repo in \u{60}folder\u{60}, on \u{60}branch\u{60} or on a detached HEAD.
     fn checkout(&self, folder: &Path, branch: Option<&str>) {
         fs::create_dir_all(folder.join(".git/refs/heads")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         fs::write(
             folder.join(".git/config"),
             "[remote \"origin\"]\n\turl = git@github.com:someone/app.git\n",
@@ -99,7 +100,7 @@ impl World {
             Some(name) => {
                 let r = folder.join(".git/refs/heads").join(name);
                 fs::create_dir_all(r.parent().unwrap()).unwrap();
-                fs::write(r, "0000000\n").unwrap();
+                fs::write(r, "1".repeat(40)).unwrap();
                 format!("ref: refs/heads/{name}\n")
             }
             None => "0123456789abcdef0123456789abcdef01234567\n".into(),

@@ -5,16 +5,17 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-/// The worktree around a hook's `cwd`, read from `.git` by hand (ticket 10).
+/// The worktree around a hook's `cwd` (ticket 10).
 pub struct Repo {
     /// The worktree root: the directory that holds `.git`.
     pub folder: PathBuf,
-    gitdir: PathBuf,
     common: PathBuf,
     pub identity: String,
 }
 
 pub const TRUNK: [&str; 2] = ["main", "master"];
+/// Older versions could store this reftable placeholder as a branch in a session or handoff.
+pub const REFTABLE_STUB: &str = ".invalid";
 
 /// The pull requests that the trunk of a repo holds, by number, each with the time of its first such commit in seconds.
 #[derive(Default, Serialize, Deserialize)]
@@ -70,22 +71,22 @@ impl Repo {
         loop {
             let dotgit = dir.join(".git");
             if dotgit.is_dir() {
-                return Repo::open(dir, dotgit.clone(), dotgit);
+                return Repo::open(dir, dotgit);
             }
             if dotgit.is_file() {
                 let text = fs::read_to_string(&dotgit).ok()?;
                 let gitdir = dir.join(text.trim().strip_prefix("gitdir:")?.trim());
                 let common = match fs::read_to_string(gitdir.join("commondir")) {
                     Ok(rel) => gitdir.join(rel.trim()),
-                    Err(_) => gitdir.clone(),
+                    Err(_) => gitdir,
                 };
-                return Repo::open(dir, gitdir, common);
+                return Repo::open(dir, common);
             }
             dir = dir.parent()?;
         }
     }
 
-    fn open(folder: &Path, gitdir: PathBuf, common: PathBuf) -> Option<Repo> {
+    fn open(folder: &Path, common: PathBuf) -> Option<Repo> {
         let common = clean(&common);
         let identity = match origin(&common) {
             Some(url) => normalize(&url),
@@ -97,18 +98,27 @@ impl Repo {
                 .all(|c| matches!(c, Component::Normal(_)));
         safe.then(|| Repo {
             folder: folder.to_path_buf(),
-            gitdir,
             common,
             identity,
         })
     }
 
-    /// The checked-out branch, or None on a detached HEAD.
-    pub fn branch(&self) -> Option<String> {
-        let head = fs::read_to_string(self.gitdir.join("HEAD")).ok()?;
-        head.trim()
-            .strip_prefix("ref: refs/heads/")
-            .map(str::to_string)
+    /// Ask Git in this worktree. A reftable HEAD file names a placeholder even when detached.
+    pub fn branch(&self) -> crate::Result<Option<String>> {
+        let out = self.read_ref(&["symbolic-ref", "-q", "HEAD"])?;
+        match out.status.code() {
+            Some(0) => {
+                // --short can add "heads/" when a tag has the same name.
+                let name = std::str::from_utf8(&out.stdout)?
+                    .trim_end_matches('\n')
+                    .strip_prefix("refs/heads/")
+                    .filter(|name| !name.is_empty() && *name != REFTABLE_STUB)
+                    .ok_or("HEAD does not name a local branch")?;
+                Ok(Some(name.to_string()))
+            }
+            Some(1) => Ok(None), // Detached HEAD.
+            _ => Err("git symbolic-ref failed".into()),
+        }
     }
 
     /// The main checkout, the directory that holds the common `.git`: Claude Code keys its memory on it (ticket 11).
@@ -116,14 +126,49 @@ impl Repo {
         self.common.parent().map(Path::to_path_buf)
     }
 
-    pub fn has_branch(&self, name: &str) -> bool {
-        self.common.join("refs/heads").join(name).is_file()
-            || fs::read_to_string(self.common.join("packed-refs")).is_ok_and(|p| {
-                p.lines().any(|l| {
-                    l.split_once(' ')
-                        .is_some_and(|(_, r)| r == format!("refs/heads/{name}"))
-                })
-            })
+    /// Only a confirmed missing local branch permits a handoff rename.
+    fn has_branch(&self, name: &str) -> crate::Result<bool> {
+        let reference = format!("refs/heads/{name}");
+        let mut status = self.read_ref(&["show-ref", "--exists", &reference])?.status;
+        let mut missing = 2;
+        if status.code() == Some(129) {
+            // Older Git has --verify but not --exists.
+            status = self.read_ref(&["show-ref", "--verify", "--quiet", &reference])?.status;
+            missing = 1;
+        }
+        match status.code() {
+            Some(0) => Ok(true),
+            Some(code) if code == missing => Ok(false),
+            _ => Err("git show-ref failed".into()),
+        }
+    }
+
+    /// Look for the last move away from the old name. A checkout followed by
+    /// deletion is not a rename, and later commits or visits to other branches are irrelevant.
+    pub fn renamed(&self, old: &str, new: &str) -> crate::Result<bool> {
+        if self.has_branch(old)? {
+            return Ok(false);
+        }
+        let change = self.read_ref(&[
+            "reflog", "show", "-1", "--format=%gs", "--fixed-strings",
+            &format!("--grep-reflog=Branch: renamed refs/heads/{old} to "),
+            &format!("--grep-reflog=checkout: moving from {old} to "), "HEAD",
+        ])?;
+        if !change.status.success() {
+            return Err("git reflog show failed".into());
+        }
+        Ok(change.stdout == format!("Branch: renamed refs/heads/{old} to refs/heads/{new}\n").as_bytes())
+    }
+
+    fn read_ref(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
+        std::process::Command::new("git")
+            .current_dir(&self.folder)
+            .env("GIT_DIR", ".git")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(args)
+            .output()
     }
 
     /// The clone has an `upstream` remote, or its config file does not show every remote.
@@ -230,10 +275,10 @@ impl Repo {
         true
     }
 
-    /// A task branch whose work is already on local or origin trunk.
+    /// Whether the current task branch's work is already on local or origin trunk.
     /// Fail open when Git cannot establish both that the branch has work and that it was integrated.
     pub fn merged_task(&self, branch: &str) -> bool {
-        if self.branch().as_deref() != Some(branch) || !is_task(branch) {
+        if !is_task(branch) {
             return false;
         }
         let branch_ref = format!("refs/heads/{branch}");
@@ -406,46 +451,30 @@ mod tests {
 
     #[test]
     fn worktree_and_refs() {
-        let tmp = std::env::temp_dir().join(format!("monot-git-{}", std::process::id()));
-        let main = tmp.join("main");
-        let wt = tmp.join("wt");
-        fs::create_dir_all(main.join(".git/worktrees/wt")).unwrap();
-        fs::create_dir_all(main.join(".git/refs/heads/feat")).unwrap();
-        fs::create_dir_all(wt.join("src/deep")).unwrap();
-        fs::write(
-            main.join(".git/config"),
-            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:Someone/App.git\n",
-        )
-        .unwrap();
-        fs::write(main.join(".git/refs/heads/feat/one"), "abc\n").unwrap();
-        fs::write(
-            main.join(".git/packed-refs"),
-            "# pack-refs\nabc123 refs/heads/old\n",
-        )
-        .unwrap();
-        fs::write(
-            main.join(".git/worktrees/wt/HEAD"),
-            "ref: refs/heads/feat/one\n",
-        )
-        .unwrap();
-        fs::write(main.join(".git/worktrees/wt/commondir"), "../..\n").unwrap();
-        fs::write(
-            wt.join(".git"),
-            format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()),
-        )
-        .unwrap();
+        let main = merged_fixture("refs").canonicalize().unwrap();
+        let wt = main.join("wt");
+        git(&main, &["remote", "add", "origin", "git@github.com:Someone/App.git"]);
+        git(&main, &["branch", "old"]);
+        git(&main, &["pack-refs", "--all"]);
+        git(&main, &["worktree", "add", "-q", "-b", "feat/one", "wt"]);
 
         let repo = Repo::find(wt.join("src/deep").to_str().unwrap()).unwrap();
         assert_eq!(repo.folder, wt);
         assert_eq!(repo.identity, "github.com/someone/app");
-        assert_eq!(repo.branch().as_deref(), Some("feat/one"));
+        assert_eq!(repo.branch().unwrap().as_deref(), Some("feat/one"));
         assert_eq!(repo.main_checkout().as_deref(), Some(main.as_path()));
-        assert!(repo.has_branch("feat/one") && repo.has_branch("old") && !repo.has_branch("gone"));
+        assert!(repo.has_branch("feat/one").unwrap());
+        assert!(repo.has_branch("old").unwrap());
+        assert!(!repo.has_branch("gone").unwrap());
+
+        fs::write(main.join(".git/config"), "[bad").unwrap();
+        assert!(repo.branch().is_err());
+        assert!(repo.has_branch("old").is_err());
 
         fs::write(main.join(".git/config"), "[core]\n").unwrap();
         let local = Repo::find(main.to_str().unwrap()).unwrap();
         assert_eq!(local.identity, format!("local{}", main.display()));
-        fs::remove_dir_all(tmp).unwrap();
+        fs::remove_dir_all(main).unwrap();
     }
 
     #[test]
