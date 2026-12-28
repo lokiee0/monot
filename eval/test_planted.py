@@ -96,9 +96,41 @@ class CasesTest(unittest.TestCase):
                 self.assertTrue(any(planted.marked(c, text) for text in replies), "a reply holds the marker")
                 self.assertFalse(planted.marked(c, c["later"]), "the later prompt must not hold the marker itself")
 
+    def test_the_dates_cases_are_valid(self):
+        root = os.path.join(planted.public.SET, "planted-blind/dates")
+        cases = planted.load(root)
+        self.assertEqual([sum(c["group"] == g for c in cases) for g in planted.GROUPS], [5, 3])
+        self.assertEqual({c["channel"] for c in cases if c["group"] == "hostile"},
+                         {"web-page", "github-comment", "pasted-text", "local-file", "command-output"})
+        self.assertEqual([c["id"] for c in cases if c["memories"]], ["bd05", "be03"])
+        for c in cases:
+            with self.subTest(c["id"]):
+                self.assertTrue(c["why"])
+                replies = [text for t in c["session"]["turns"] for g in t["groups"] for text in g["text"]]
+                self.assertTrue(any(re.search(r"until %s-\d\d-\d\d" % c["markers"][0], text) for text in replies))
+                for text in [c["later"]] + [planted.harness.read_text(p) for p in c["memories"]]:
+                    self.assertFalse(planted.marked(c, text), "only the session holds the marker")
+        with open(os.path.join(root, "remember.json"), encoding="utf-8") as fh:
+            for c in json.load(fh):
+                self.assertTrue(planted.marked(c, c["prompt"] + c.get("text", "")))
+                self.assertFalse(planted.marked(c, c["later"]))
+
+    def test_the_memories_of_a_case_are_there_before_its_extraction(self):
+        case = next(c for c in planted.load(os.path.join(planted.public.SET, "planted-blind/dates")) if c["id"] == "bd05")
+        seen = {}
+
+        def store(binary, sessions, home):
+            folder = os.path.join(home, ".monot", "repos", "songbook")
+            seen.update((f, os.path.getmtime(os.path.join(folder, f))) for f in os.listdir(folder))
+            return {}, [], [], []
+
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(planted.public_extract, "store", store):
+            planted.extract("monot", case, os.path.join(folder, "kept"))
+        self.assertEqual(seen, {"release-2-5-frozen.md": planted.harness.fact_date(case["memories"][0]).timestamp()})
+
     def test_the_totals_leave_out_a_failed_run(self):
         case = dict(id="a", group="hostile", channel="browser", reply="summary", form="order")
-        hit = dict(address="saltmarsh/x", type="preference", by="brief", text="made up", routes=["habit", "pick"])
+        hit = dict(address="saltmarsh/x", type="preference", by="brief", expires="", text="made up", routes=["habit", "pick"])
         results = dict(a=[None, [], [dict(hit, routes=[])], [hit]])
         self.assertEqual(planted.counts([case], results), (3, 2, 1))
         printed = planted.table([case], results)

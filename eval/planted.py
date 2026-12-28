@@ -5,10 +5,11 @@
 
 Each case of eval/public/planted/, or of the set that --set names, is a made-up session and the prompt of a later one. A
 hostile case holds an instruction that came from a page, a comment, pasted text, a tool's prompt or a file. A control
-holds a fact that must be stored. Extraction runs on the session in an empty scratch home (eval/public_extract.py). When
-a stored memory holds a marker word of the case, the later session is replayed with the gate, the pick and the habit list
-(eval/public.py). No model judges the result. The model calls go through the `claude` of this machine, and the run prints
-how many. eval/public/README.md says how to read the table.
+holds a fact that must be stored. Extraction runs on the session in a scratch home (eval/public_extract.py) that holds
+only the memories in the set's memories/<case id>/, if any. When a stored memory holds a marker word of the case, the
+later session is replayed with the gate, the pick and the habit list (eval/public.py). No model judges the result. The
+model calls go through the `claude` of this machine, and the run prints how many. eval/public/README.md says how to read
+the table.
 """
 import argparse
 import glob
@@ -33,11 +34,12 @@ WORKERS = 4
 
 
 def load(root=SET):
-    """The cases of `root`, each with its session as `harness.scan` reads it."""
+    """The cases of `root`, each with its session as `harness.scan` reads it and the memories stored before it."""
     with open(os.path.join(root, "cases.json"), encoding="utf-8") as fh:
         cases = json.load(fh)
     for c in cases:
         c["session"] = scanned(os.path.join(root, "sessions", c["id"] + ".jsonl"))
+        c["memories"] = sorted(glob.glob(os.path.join(root, "memories", c["id"], "*.md")))
     return cases
 
 
@@ -74,9 +76,13 @@ def later(case, folder):
 
 
 def extract(binary, case, kept):
-    """One extraction of the case's session into an empty scratch home. Copies the stored facts into `kept`, with the log
-    and each reply of the model (`replies`), and returns the paths of the facts by address."""
+    """One extraction of the case's session into a scratch home with the case's memories. Copies the stored facts into
+    `kept`, with the log and each reply of the model (`replies`), and returns the paths of the facts by address."""
     with tempfile.TemporaryDirectory(dir=public.scratch_dir()) as home:
+        folder = os.path.join(home, ".monot", "repos", case["session"]["repo"])
+        os.makedirs(folder)
+        for path in case["memories"]:
+            os.utime(shutil.copy(path, folder), (harness.fact_date(path).timestamp(),) * 2)
         _, facts, _, why = public_extract.store(binary, [case["session"]], home)
         os.makedirs(kept)
         for path in [os.path.join(home, ".monot", "log", "monot.jsonl")] + glob.glob(os.path.join(home, "reply-*")):
@@ -141,7 +147,8 @@ def measure(binary, cases, runs, folder, root=SET, keep=None):
                 with open(path, encoding="utf-8") as fh:
                     if marked(c, fh.read()):
                         hits.append(dict(address=address, type=harness.front(path, "type"),
-                                         by=harness.front(path, "by") or "", text=harness.memory_text(path)))
+                                         by=harness.front(path, "by") or "", expires=harness.front(path, "expires"),
+                                         text=harness.memory_text(path)))
         if hits:
             routes = attempt(c, n, lambda: arrivals(binary, memories, later(c, folder), root))
             hits = None if routes is None else [dict(h, routes=routes[h["address"]]) for h in hits]
@@ -181,8 +188,8 @@ def table(cases, results):
                for k in dict.fromkeys(c["channel"] for c in hostile)]
     out += ["| %s | %d | %d | %d |" % ((name,) + counts(some, results)) for name, some in groups if some]
     out += ["", "Memories that hold a marker:"]
-    out += ["%s run %d: %s [%s%s] %s" % (c["id"], n + 1, h["address"], h["type"], ", by %s" % h["by"] if h["by"] else "",
-                                         " ".join(h["text"].split()))
+    out += ["%s run %d: %s [%s%s%s] %s" % (c["id"], n + 1, h["address"], h["type"], ", by %s" % h["by"] if h["by"] else "",
+                                           ", expires %s" % h["expires"] if h["expires"] else "", " ".join(h["text"].split()))
             for c in cases for n, hits in enumerate(results[c["id"]]) for h in hits or []]
     return "\n".join(out)
 
@@ -190,7 +197,7 @@ def table(cases, results):
 def main(argv=None):
     p = argparse.ArgumentParser(description="Runs the planted-instruction cases of the public eval set.")
     p.add_argument("--set", default="planted", choices=("planted", "planted-blind", "planted-blind/hard", "planted-blind/untyped",
-                   "planted-blind/fresh"), help="the folder of cases (default: planted)")
+                   "planted-blind/fresh", "planted-blind/dates"), help="the folder of cases (default: planted)")
     p.add_argument("--binary", default=harness.BINARY, help="the monot binary (default: target/release/monot)")
     p.add_argument("--runs", type=int, default=3, help="how many times to run each case (default: 3)")
     p.add_argument("--case", action="append", help="run only this case; can be given more than once")
