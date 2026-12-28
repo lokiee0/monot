@@ -585,7 +585,10 @@ fn repo(env: &Env) -> Check {
     let Some(repo) = git::Repo::find(&env.cwd.to_string_lossy()) else {
         return ok("this folder is not a git repo, so there is no repo to check");
     };
-    let branch = repo.branch();
+    let branch = match repo.branch() {
+        Ok(branch) => branch,
+        Err(e) => return fail(format!("{}: cannot read HEAD: {e}", repo.identity)),
+    };
     let record = match branch.as_deref() {
         None => "detached HEAD, so no handoff record".to_string(),
         Some(b) if !git::is_task(b) => {
@@ -860,6 +863,7 @@ mod tests {
         let root = scratch("repo");
         let (home, folder) = (root.join("home"), root.join("app"));
         fs::create_dir_all(folder.join(".git/refs/heads")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         fs::write(
             folder.join(".git/config"),
             "[remote \"origin\"]\n\turl = git@github.com:someone/app.git\n",
@@ -920,7 +924,8 @@ mod tests {
     fn repo_fails_when_the_index_cannot_be_opened() {
         let root = scratch("repo-bad-index");
         let (home, folder) = (root.join("home"), root.join("app"));
-        fs::create_dir_all(folder.join(".git")).unwrap();
+        fs::create_dir_all(folder.join(".git/refs")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         fs::create_dir_all(&home).unwrap();
         fs::write(

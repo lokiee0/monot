@@ -90,6 +90,7 @@ impl World {
     /// A checkout of the repo in \u{60}folder\u{60}, on \u{60}branch\u{60} or on a detached HEAD.
     fn checkout(&self, folder: &Path, branch: Option<&str>) {
         fs::create_dir_all(folder.join(".git/refs/heads")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         fs::write(
             folder.join(".git/config"),
             "[remote \"origin\"]\n\turl = git@github.com:someone/app.git\n",
@@ -99,7 +100,7 @@ impl World {
             Some(name) => {
                 let r = folder.join(".git/refs/heads").join(name);
                 fs::create_dir_all(r.parent().unwrap()).unwrap();
-                fs::write(r, "0000000\n").unwrap();
+                fs::write(r, "1".repeat(40)).unwrap();
                 format!("ref: refs/heads/{name}\n")
             }
             None => "0123456789abcdef0123456789abcdef01234567\n".into(),
@@ -489,6 +490,21 @@ fn the_queue_entry_notes_the_branch_only_when_it_changed_at_the_end_of_a_turn() 
         json!([[ms(1, 1), "feat/x"], [ms(3, 1), "feat/y"]]),
         "{e}"
     );
+}
+
+#[test]
+fn a_failed_git_read_ends_the_previous_branch_in_codex_history() {
+    let w = World::new("unknown-branch");
+    let mut s = Sess::new(&w, "c0000000-0000-7000-8000-000000000003", &w.folder, json!({}));
+    w.start(&s, "startup");
+    s.turn(&w, "fix the export", "Done.");
+    w.checkout(&w.folder, Some("feat/y"));
+    let mut env = w.env.clone();
+    env.push(("PATH".into(), w.root.join("bin").display().to_string()));
+    let no_git = World { env, root: w.root.clone(), folder: w.folder.clone(), home: w.home.clone() };
+    s.turn(&no_git, "check the import", "Checked.");
+    s.turn(&w, "finish the import", "Finished.");
+    assert_eq!(w.entry(&s.sid)["branches"], json!([[ms(1, 1), "feat/x"], [ms(2, 1), ""], [ms(3, 1), "feat/y"]]));
 }
 
 #[test]

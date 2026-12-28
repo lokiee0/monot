@@ -30,6 +30,7 @@ impl World {
         let _ = fs::remove_dir_all(&root);
         let folder = root.join("w");
         fs::create_dir_all(folder.join(".git/refs/heads")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         fs::write(
             folder.join(".git/config"),
             "[remote \"origin\"]\n\turl = git@github.com:someone/app.git\n",
@@ -53,6 +54,7 @@ impl World {
     fn repo(&self, name: &str, origin: Option<&str>) -> World {
         let folder = self.root.join(name);
         fs::create_dir_all(folder.join(".git/refs/heads")).unwrap();
+        fs::create_dir_all(folder.join(".git/objects")).unwrap();
         let remote = origin.map_or(String::new(), |url| format!("[remote \"origin\"]\n\turl = {url}\n"));
         fs::write(folder.join(".git/config"), remote).unwrap();
         World { folder, ..self.clone() }
@@ -64,9 +66,11 @@ impl World {
             format!("ref: refs/heads/{name}\n"),
         )
         .unwrap();
-        let r = self.folder.join(".git/refs/heads").join(name);
-        fs::create_dir_all(r.parent().unwrap()).unwrap();
-        fs::write(r, "0000000\n").unwrap();
+        if !self.folder.join(".git/refs/heads").join(name).is_file() {
+            let tree = git_at(self, &["write-tree"], 0);
+            let base = git_at(self, &["commit-tree", &tree, "-m", "base"], 0);
+            git_at(self, &["update-ref", "HEAD", &base], 0);
+        }
     }
 
     fn spawn(&self, args: &[&str]) -> Child {
@@ -227,9 +231,16 @@ fn said(text: &str, tool: Option<Value>) -> Value {
     json!({"type": "assistant", "message": {"role": "assistant", "content": content}})
 }
 
+fn base_commit(w: &World) -> String {
+    git_at(w, &["init", "-q", "-b", "main"], 0);
+    commit_at(w, "base", 0);
+    git_at(w, &["rev-parse", "HEAD"], 0)
+}
+
 #[test]
 fn a_new_session_gets_the_earlier_sessions_state() {
     let w = World::new("handoff");
+    let hash = base_commit(&w);
     w.branch("feat/x");
     w.hook(&["handoff"], "E", json!({"source": "startup"}));
     let edit = json!({"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": w.folder.join("src/export.py")}});
@@ -245,7 +256,7 @@ fn a_new_session_gets_the_earlier_sessions_state() {
         "E",
         &[
             user("open the PR"),
-            said("Opened PR #345 at abc1234def. Next: ask for review.", None),
+            said(&format!("Opened PR #345 at {hash}. Next: ask for review."), None),
         ],
         "",
     );
@@ -285,11 +296,11 @@ fn a_new_session_gets_the_earlier_sessions_state() {
     assert!(ctx.contains("(github.com/someone/app/handoffs/feat--x)"));
     assert!(ctx.contains("## Goal\nBuild ABC-12 so exports stop failing on empty rows\n"));
     assert!(
-        ctx.contains("## Last ask\nopen the PR\n## Last answer\nOpened PR #345 at abc1234def. Next: ask for review.\n")
+        ctx.contains(&format!("## Last ask\nopen the PR\n## Last answer\nOpened PR #345 at {hash}. Next: ask for review.\n"))
     );
-    assert!(ctx.contains(
-        "tickets: ABC-12\nprs: #345\ncommits: abc1234def\npaths: src/export.py, src/other.py\n"
-    ));
+    assert!(ctx.contains(&format!(
+        "tickets: ABC-12\nprs: #345\ncommits: {hash}\npaths: src/export.py, src/other.py\n"
+    )));
     assert!(!ctx.contains("---"), "frontmatter is never injected");
     assert!(
         w.pushed("S", "and now?").is_none(),
@@ -343,6 +354,7 @@ fn a_new_session_gets_the_earlier_sessions_state() {
 #[test]
 fn a_prompt_that_names_the_branchs_record_gets_it_before_the_branch_settles() {
     let w = World::new("identifier");
+    let hash = base_commit(&w);
     let edit = |p: &str| json!({"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": w.folder.join(p)}});
     w.branch("feat/y");
     w.hook(&["handoff"], "Y", json!({"source": "startup"}));
@@ -350,7 +362,7 @@ fn a_prompt_that_names_the_branchs_record_gets_it_before_the_branch_settles() {
     w.branch("feat/x");
     w.hook(&["handoff"], "E", json!({"source": "startup"}));
     w.turn("E", &[user("Build ABC-12 in the docs"), said("Editing.", Some(edit("docs/x.md")))], "");
-    w.turn("E", &[user("open the PR"), said("Opened PR #345 at abc1234def.", None)], "");
+    w.turn("E", &[user("open the PR"), said(&format!("Opened PR #345 at {hash}."), None)], "");
     let first = |sid: &str, prompt: &str| {
         w.hook(&["handoff"], sid, json!({"source": "startup"}));
         w.pushed(sid, prompt)
@@ -359,7 +371,7 @@ fn a_prompt_that_names_the_branchs_record_gets_it_before_the_branch_settles() {
         ("A", "/implement docs/x.md"),
         ("B", "@docs/x.md"),
         ("C", "is #345 green?"),
-        ("D", "is abc1234 in?"),
+        ("D", &format!("is {} in?", &hash[..32])),
     ] {
         let ctx = first(sid, prompt).unwrap_or_default();
         assert!(ctx.starts_with("Handoff record for branch feat/x"), "{prompt}: {ctx}");
@@ -413,6 +425,8 @@ fn a_merged_branch_does_not_push_or_rewrite_its_old_record() {
     git(&["commit", "-qm", "integrate old task"]);
     git(&["checkout", "-q", "feat/x"]);
     w.hook(&["handoff"], "S", json!({"source": "startup"}));
+    let no_git = World { path: Some(w.root.join("empty")), ..w.clone() };
+    assert!(no_git.pushed("S", "check docs/x.md").is_none(), "a failed read cannot identify another task");
     assert!(w.pushed("S", "check docs/x.md").is_none(), "identifier route");
     w.turn("S", &[user("Start unrelated work"), said("Working on it.", None)], "");
     assert!(w.pushed("S", "continue unrelated work").is_none(), "settle route");
@@ -564,6 +578,476 @@ fn start(w: &World, sid: &str) {
 
 fn turn(w: &World, sid: &str, prompt: &str, answer: &str) {
     w.turn(sid, &[user(prompt), said(answer, None)], "");
+}
+
+fn ref_formats() -> &'static [&'static str] {
+    static FORMATS: std::sync::LazyLock<&[&str]> = std::sync::LazyLock::new(|| {
+        let help = Command::new("git").env("LC_ALL", "C").args(["init", "-h"]).output().unwrap();
+        let usage = String::from_utf8_lossy(&help.stdout);
+        if usage.contains("--ref-format") {
+            &["files", "reftable"]
+        } else {
+            assert!(usage.contains("git init"), "could not check git init options");
+            eprintln!("This Git has no --ref-format option. Only files tests can run.");
+            &["files"]
+        }
+    });
+    &FORMATS
+}
+
+fn branch_world(case: &str, format: &str) -> World {
+    let mut w = World::new(&format!("refs-{case}-{format}"));
+    w.folder = w.root.join("repo");
+    fs::create_dir(&w.folder).unwrap();
+    w.path = std::env::var_os("PATH").map(PathBuf::from);
+    if ref_formats().contains(&"reftable") {
+        git_at(&w, &["init", "-q", "-b", "feat/a", &format!("--ref-format={format}")], 0);
+    } else {
+        git_at(&w, &["init", "-q", "-b", "feat/a"], 0);
+    }
+    git_at(&w, &["remote", "add", "origin", "git@github.com:someone/app.git"], 0);
+    commit_at(&w, "base", 0);
+    git_at(&w, &["branch", "feat/b"], 0);
+    start(&w, "S");
+    w
+}
+
+#[test]
+fn branch_refs_keep_two_existing_tasks_apart() {
+    for &format in ref_formats() {
+        let w = branch_world("switch", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert!(w.record(".invalid").is_none(), "{format}: {:?}", w.record(".invalid"));
+        assert_eq!(log_of(&w, "hop")[0]["renamed"], false, "{format}");
+        let a = w.record("feat--a").unwrap();
+        let b = w.record("feat--b").unwrap();
+        assert!(a.contains("Export ready.") && !a.contains("XYZ-34"), "{format}: {a}");
+        assert!(b.contains("Import ready.") && !b.contains("ABC-12"), "{format}: {b}");
+        run_git(&w, &["switch", "-q", "feat/a"]);
+        turn(&w, "S", "check the export", "Export tested.");
+        assert_eq!(w.record("feat--b").unwrap(), b);
+        assert!(w.record("feat--a").unwrap().contains("Export tested."));
+        let (counted, calls) = counted_git(&w);
+        assert!(counted.pushed("S", "continue with the tests").is_none());
+        assert!(counted.pushed("S", "test src/unrelated.rs and PR #98").is_none());
+        assert!(!calls.exists(), "{format}: {:?}", fs::read_to_string(&calls));
+    }
+}
+
+#[test]
+fn branch_refs_accept_git_trace_on_switch_and_rename() {
+    for &format in ref_formats() {
+        let mut w = branch_world("trace", format);
+        turn(&w, "S", "Fix ABC-12", "Export ready.");
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        let bin = w.root.join("bin");
+        let real = std::env::var("PATH").unwrap();
+        program(&bin.join("git"), &format!("#!/bin/sh\nGIT_TRACE=1 PATH='{real}' exec git \"$@\"\n"));
+        w.path = Some(bin);
+        turn(&w, "S", "Fix XYZ-34", "Import ready.");
+        assert!(w.record("feat--b").expect(format).contains("XYZ-34"));
+        run_git(&w, &["branch", "-m", "feat/import"]);
+        turn(&w, "S", "test the import", "Tests passed.");
+        assert!(w.record("feat--import").expect(format).contains("XYZ-34"));
+        assert!(w.record("feat--b").is_none());
+        assert!(log_of(&w, "error").is_empty());
+    }
+}
+
+#[test]
+fn branch_refs_keep_session_progress_when_the_header_is_missing() {
+    for &format in ref_formats() {
+        let w = branch_world("header", format);
+        turn(&w, "S", "Fix ABC-12", "Export ready.");
+        let path = w.home.join(".monot/repos").join(APP).join("handoffs/feat--a.md");
+        let original = w.record("feat--a").unwrap();
+        let notes = "## Notes\nKeep this edit.\n";
+        put(&path, notes);
+        turn(&w, "S", "test the export", "Tests passed.");
+        assert_eq!(w.record("feat--a").unwrap(), notes);
+        assert_eq!(session_of(&w, "S")["turns"], 2, "{format}");
+        assert!(!log_of(&w, "error").is_empty());
+        put(&path, &format!("{original}\n{notes}"));
+        turn(&w, "S", "finish the export", "Done.");
+        let record = w.record("feat--a").unwrap();
+        assert!(record.contains(notes) && record.contains("Done."));
+    }
+}
+
+#[test]
+fn branch_refs_reject_another_branch_with_the_same_file_name() {
+    for &format in ref_formats() {
+        let w = branch_world("same-name", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["switch", "-qc", "feat--a"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(w.record("feat--a").unwrap(), a, "{format}");
+        assert!(log_of(&w, "error").iter().any(|e| e["error"].as_str().unwrap().contains("belongs to")));
+    }
+}
+
+#[test]
+fn branch_refs_a_deleted_branch_is_not_a_rename() {
+    for &format in ref_formats() {
+        let w = branch_world("delete", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        run_git(&w, &["branch", "-qd", "feat/a"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(log_of(&w, "hop")[0]["renamed"], false, "{format}");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(!w.record("feat--b").unwrap().contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_skip_an_own_record_and_share_a_lookup_with_the_pick() {
+    for &format in ref_formats() {
+        let w = branch_world("prompt", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Opened PR #77.");
+        let (counted, calls) = counted_git(&w);
+        assert!(counted.pushed("S", "continue with the tests").is_none());
+        assert!(!calls.exists(), "{format}: {:?}", fs::read_to_string(&calls));
+
+        start(&w, "D");
+        w.memory(&w.home.join(".monot/repos").join(APP), "kiwi", "decision", OLD, "Kiwi import", "Check each row.");
+        let p = Provider::start(vec![answer(json!({"ids": []}))]);
+        picks_on(&counted, &p);
+        transcript(&w, "D", &[]);
+        assert!(prompt(&counted, "D", "p", "is #77 green?").contains("Opened PR #77."));
+        assert_eq!(pick_line(&w, "p")["skip"], Value::Null);
+        assert!(p.requests()[0].1["messages"][1]["content"].as_str().unwrap().contains("## Git branch\nfeat/a\n"));
+        let commands = fs::read_to_string(&calls).unwrap();
+        assert_eq!(commands.matches("symbolic-ref").count(), 1, "{format}: {commands}");
+    }
+}
+
+#[test]
+fn branch_refs_move_the_record_and_ledger_on_rename() {
+    for &format in ref_formats() {
+        let w = branch_world("rename", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Opened PR #77.");
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        commit_at(&w, "export", 0);
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        run_git(&w, &["switch", "-q", "feat/export"]);
+        turn(&w, "S", "test it", "Tests passed.");
+        assert!(w.record("feat--a").is_none());
+        let rec = w.record("feat--export").expect(format);
+        for part in ["branch: feat/export\n", "Fix ABC-12 in the export", "prs: #77", "Tests passed."] {
+            assert!(rec.contains(part), "{format}: {rec}");
+        }
+        assert_eq!(log_of(&w, "hop")[0]["renamed"], true);
+    }
+}
+
+#[test]
+fn branch_refs_distinguish_a_failed_reflog_read_from_missing_history() {
+    for &format in ref_formats() {
+        let w = branch_world("history", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        run_git(&w, &["config", "log.date", "invalid"]);
+        turn(&w, "S", "try the change", "Unknown history.");
+        assert!(log_of(&w, "error").iter().any(|e| e["error"] == "git reflog show failed"));
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(w.record("feat--export").is_none());
+
+        run_git(&w, &["config", "--unset", "log.date"]);
+        run_git(&w, &["reflog", "delete", "HEAD@{0}"]);
+        turn(&w, "S", "start another task", "New task.");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(!w.record("feat--export").unwrap().contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_distinguish_a_broken_name_from_a_missing_object() {
+    let w = branch_world("broken", "files");
+    turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+    let a = w.record("feat--a").unwrap();
+    run_git(&w, &["branch", "-m", "feat/export"]);
+    // Deliberately damage a loose ref in this disposable files repository.
+    let old = w.folder.join(".git/refs/heads/feat/a");
+    fs::write(&old, "broken\n").unwrap();
+    turn(&w, "S", "try to continue", "Missing name.");
+    assert_eq!(w.record("feat--a").unwrap(), a);
+    assert!(w.record("feat--export").is_none());
+    assert!(log_of(&w, "error").iter().any(|e| e["cmd"] == "capture --job"));
+    fs::write(old, "1".repeat(40)).unwrap();
+    turn(&w, "S", "Work on XYZ-34", "Another task.");
+    assert_eq!(w.record("feat--a").unwrap(), a);
+    assert!(!w.record("feat--export").unwrap().contains("ABC-12"));
+}
+
+#[test]
+fn branch_refs_recreated_destination_is_a_new_task() {
+    for &format in ref_formats() {
+        let w = branch_world("recreate", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["branch", "-m", "feat/import"]);
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        run_git(&w, &["branch", "-D", "feat/import"]);
+        commit_at(&w, "another base", 0);
+        run_git(&w, &["switch", "-qc", "feat/import"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(log_of(&w, "hop")[0]["renamed"], false, "{format}");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(!w.record("feat--import").unwrap().contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_ignore_a_previous_rename_in_another_worktree() {
+    for &format in ref_formats() {
+        let w = branch_world("stale", format);
+        run_git(&w, &["branch", "-m", "feat/old"]);
+        run_git(&w, &["worktree", "add", "-q", "-b", "feat/a", "../linked"]);
+        let linked = World { folder: w.root.join("linked"), ..w.clone() };
+        start(&linked, "D");
+        turn(&linked, "D", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&linked, &["switch", "-q", "--detach"]);
+        run_git(&linked, &["branch", "-D", "feat/a"]);
+        turn(&w, "D", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(log_of(&w, "hop")[0]["renamed"], false, "{format}");
+        assert!(w.record("feat--a").unwrap().contains("ABC-12"));
+        assert!(!w.record("feat--old").unwrap().contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_rename_in_place_and_keep_the_ledger() {
+    for &format in ref_formats() {
+        for new in ["feat--a", "Feat/a"] {
+            let w = branch_world(&format!("in-place-{new}").replace('/', "-"), format);
+            turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+            run_git(&w, &["branch", "-M", new]);
+            turn(&w, "S", "try again", "Export tested.");
+            turn(&w, "S", "finish the task", "Export complete.");
+            let stem = new.replace('/', "--");
+            let rec = w.record(&stem).unwrap();
+            assert!(rec.contains(&format!("branch: {new}\n")) && rec.contains("ABC-12") && rec.contains("Export complete."), "{format}: {rec}");
+            assert_eq!(session_of(&w, "S")["ledger"], json!([format!("{APP}/handoffs/{stem}")]));
+            assert!(log_of(&w, "error").is_empty());
+        }
+    }
+}
+
+#[test]
+fn branch_refs_rename_leaves_a_foreign_source_alone() {
+    for &format in ref_formats() {
+        let w = branch_world("foreign", format);
+        run_git(&w, &["switch", "-qc", "feat--a"]);
+        start(&w, "D");
+        turn(&w, "D", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["switch", "-q", "feat/a"]);
+        run_git(&w, &["branch", "-m", "feat/import"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(w.record("feat--import").expect(format).contains("XYZ-34"));
+    }
+}
+
+#[test]
+fn branch_refs_follow_two_renames_between_turns() {
+    for &format in ref_formats() {
+        let w = branch_world("chain", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["branch", "-m", "feat/tmp"]);
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        turn(&w, "S", "test it", "Tests passed.");
+        assert!(w.record("feat--a").is_none());
+        assert!(w.record("feat--export").expect(format).contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_ignore_signature_output_and_quoted_checkout_messages() {
+    for &format in ref_formats() {
+        let w = branch_world("signed", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let key = w.root.join("signing-key");
+        assert!(Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key).status().unwrap().success());
+        run_git(&w, &["config", "gpg.format", "ssh"]);
+        run_git(&w, &["config", "user.signingkey", key.to_str().unwrap()]);
+        git_at(&w, &["commit", "--allow-empty", "-qS", "-m", "signed"], 0);
+        fs::remove_file(&key).unwrap();
+        run_git(&w, &["config", "log.showSignature", "true"]);
+        run_git(&w, &["branch", "-m", "feat/signed"]);
+        turn(&w, "S", "test it", "Tests passed.");
+        assert!(w.record("feat--signed").expect(format).contains("ABC-12"));
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        commit_at(&w, "quote checkout: moving from feat/signed to feat/b", 0);
+        turn(&w, "S", "finish it", "Export complete.");
+        assert!(w.record("feat--export").expect(format).contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_resume_a_rename_with_an_empty_destination() {
+    for &format in ref_formats() {
+        let w = branch_world("empty", format);
+        turn(&w, "S", "Fix ABC-12", "Export ready.");
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        put(&w.home.join(".monot/repos").join(APP).join("handoffs/feat--export.md"), "");
+        turn(&w, "S", "test it", "Tests passed.");
+        assert!(w.record("feat--a").is_none());
+        let record = w.record("feat--export").expect(format);
+        assert!(record.contains("ABC-12") && record.contains("Tests passed."));
+    }
+}
+
+#[test]
+fn branch_refs_resume_after_moving_the_file_before_updating_its_header() {
+    for &format in ref_formats() {
+        let w = branch_world("interrupted", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        let dir = w.home.join(".monot/repos").join(APP).join("handoffs");
+        fs::rename(dir.join("feat--a.md"), dir.join("feat--export.md")).unwrap();
+        turn(&w, "S", "test it", "Tests passed.");
+        let rec = w.record("feat--export").unwrap();
+        assert!(rec.contains("branch: feat/export\n") && rec.contains("ABC-12") && rec.contains("Tests passed."), "{format}: {rec}");
+    }
+}
+
+#[test]
+fn branch_refs_keep_detached_turns_with_their_task() {
+    for &format in ref_formats() {
+        let w = branch_world("detach", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["switch", "-q", "--detach"]);
+        turn(&w, "S", "test the export at this commit", "Checked PR #77.");
+        let a = w.record("feat--a").expect(format);
+        assert!(a.contains("Checked PR #77."));
+        start(&w, "D");
+        turn(&w, "D", "Check XYZ-34 in the import", "Import ready.");
+        assert!(session_of(&w, "D")["waiting"].is_string());
+        assert!(w.record(".invalid").is_none() && w.record("").is_none());
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        turn(&w, "D", "test it", "Import tested.");
+        let b = w.record("feat--b").unwrap();
+        assert!(b.contains("XYZ-34") && !b.contains("ABC-12"), "{b}");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+    }
+}
+
+#[test]
+fn branch_refs_in_a_linked_worktree_survive_pack_refs() {
+    for &format in ref_formats() {
+        let w = branch_world("linked", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["worktree", "add", "-q", "../linked", "feat/b"]);
+        run_git(&w, &["tag", "feat/b"]);
+        run_git(&w, &["pack-refs", "--all"]);
+        let linked = World { folder: w.root.join("linked"), ..w.clone() };
+        turn(&linked, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert!(w.record("feat--a").expect(format).contains("Export ready."));
+        let b = w.record("feat--b").expect(format);
+        assert!(b.contains("branch: feat/b\n") && !b.contains("ABC-12"), "{b}");
+    }
+}
+
+#[test]
+fn branch_refs_serialize_a_new_capture_with_a_rename() {
+    for &format in ref_formats() {
+        let w = branch_world("concurrent", format);
+        turn(&w, "S", "Fix ABC-12", "Export ready.");
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        start(&w, "D");
+        // Pause the second session after it reads the destination, before it writes.
+        let bin = w.root.join("bin");
+        let real = std::env::var("PATH").unwrap();
+        program(&bin.join("git"), &format!(r#"#!/bin/sh
+if [ "$1" = cat-file ]; then
+    echo ready > "$HOME/ready"
+    i=0
+    while [ ! -e "$HOME/go" ] && [ "$i" -lt 500 ]; do /bin/sleep .02; i=$((i+1)); done
+fi
+PATH='{real}' exec git "$@"
+"#));
+        let other = World { path: Some(bin), ..w.clone() };
+        let writer = std::thread::spawn(move || turn(&other, "D", "Fix XYZ-34", "Done in commit abc1234def."));
+        wait_for(&w.home.join("ready"), "ready");
+        let dir = fs::File::open(w.home.join(".monot/repos").join(APP).join("handoffs")).unwrap();
+        let locked = matches!(dir.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+        drop(dir);
+        let rename = std::thread::spawn({
+            let w = w.clone();
+            move || turn(&w, "S", "test ABC-12", "Tests passed.")
+        });
+        put(&w.home.join("go"), "");
+        writer.join().unwrap();
+        rename.join().unwrap();
+        assert!(locked, "{format}: another writer can replace the destination");
+        assert!(w.record("feat--a").unwrap().contains("ABC-12"));
+        assert!(w.record("feat--export").unwrap().contains("XYZ-34"));
+        assert!(w.pushed("S", "continue with the tests").is_none());
+    }
+}
+
+#[test]
+fn branch_refs_never_overwrite_a_rename_destination() {
+    for &format in ref_formats() {
+        let w = branch_world("collision", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        let a = w.record("feat--a").expect(format);
+        let b = w.record("feat--b").expect(format);
+        run_git(&w, &["branch", "-M", "feat/a"]);
+        turn(&w, "S", "test the renamed import", "Import tested.");
+        assert_eq!(w.record("feat--a").unwrap(), a, "{format}");
+        assert_eq!(w.record("feat--b").unwrap(), b);
+        assert!(log_of(&w, "error").iter().any(|e| e["error"].as_str().unwrap().contains("cannot move handoff")));
+        turn(&w, "S", "finish the renamed import", "Import finished.");
+        let s = session_of(&w, "S");
+        assert_eq!(s["branch"], "feat/a");
+        assert_eq!(s["turns"], 2);
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert_eq!(w.record("feat--b").unwrap(), b);
+        assert_eq!(log_of(&w, "error").len(), 1);
+        fs::remove_file(w.home.join(".monot/repos").join(APP).join("handoffs/feat--b.md")).unwrap();
+        turn(&w, "S", "continue", "Conflict resolved.");
+        assert!(w.record("feat--a").unwrap().contains("Conflict resolved."));
+    }
+}
+
+#[test]
+fn branch_refs_do_not_carry_a_failed_read_into_another_task() {
+    for &format in ref_formats() {
+        let w = branch_world("error", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        let no_git = World { path: Some(w.root.join("empty")), ..w.clone() };
+        turn(&no_git, "S", "Investigate DEF-56", "Unknown branch.");
+        assert!(log_of(&w, "error").iter().any(|e| e["cmd"] == "capture --job"));
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(!w.record("feat--b").unwrap().contains("DEF-56"));
+        assert!(w.record(".invalid").is_none());
+    }
+}
+
+#[test]
+fn branch_refs_leave_an_old_reftable_placeholder_alone() {
+    let w = branch_world("legacy", ref_formats().last().unwrap());
+    let legacy = "---\nbranch: .invalid\naliases: ABC-12\nwriters: E\nupdated_at: 2099-01-01T00:00:00Z\n---\n## Goal\nMixed tasks\n";
+    put(&w.home.join(".monot/repos").join(APP).join("handoffs/.invalid.md"), legacy);
+    put(&w.home.join(".monot/sessions/S.json"), &json!({"repo": APP, "branch": ".invalid"}).to_string());
+    assert!(w.pushed("S", "What happened to ABC-12?").is_none());
+    turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+    assert_eq!(w.record(".invalid").unwrap(), legacy);
+    assert!(!w.record("feat--a").unwrap().contains("ABC-12"));
 }
 
 #[test]
@@ -772,7 +1256,8 @@ fn a_lower_case_ticket_in_a_file_name_finds_and_learns_the_alias() {
 #[test]
 fn keys_are_redacted_and_renames_move_the_record() {
     let w = World::new("rename");
-    w.branch("orca/tmp");
+    base_commit(&w);
+    run_git(&w, &["switch", "-qc", "orca/tmp"]);
     w.hook(&["handoff"], "E", json!({"source": "startup"}));
     let token = "ghp_Zq8Xw3Kp9Lm2Nv7Bc4Rt6Yh1Jd5Fg0Sa3Ew8";
     w.turn(
@@ -786,13 +1271,12 @@ fn keys_are_redacted_and_renames_move_the_record() {
     let rec = w.record("orca--tmp").unwrap();
     assert!(rec.contains("[REDACTED:github-pat]") && !rec.contains(token));
 
-    fs::remove_file(w.folder.join(".git/refs/heads/orca/tmp")).unwrap();
-    w.branch("feat/y");
+    run_git(&w, &["branch", "-m", "feat/y"]);
     w.turn("E", &[user("next"), said("Done.", None)], "");
     assert!(w.record("orca--tmp").is_none());
     assert!(w.record("feat--y").unwrap().contains("branch: feat/y\n"));
 
-    w.branch("feat/z");
+    run_git(&w, &["switch", "-qc", "feat/z"]);
     w.turn("E", &[user("switch"), said("Switched.", None)], "");
     assert!(
         w.record("feat--y").is_some() && w.record("feat--z").is_some(),
@@ -1441,6 +1925,7 @@ const HOOK_CAP: usize = 10_000;
 #[test]
 fn the_longest_prompt_hook_output_stays_under_the_hook_cap() {
     let w = World::new("cap");
+    let hash = base_commit(&w);
     w.branch("feat/abc-12-exports-stop-failing-on-empty-rows-after-the-null-check-moves-ahead-of-the-seal");
     w.hook(&["handoff"], "E", json!({"source": "startup"}));
     let edits: Vec<Value> = (0..12)
@@ -1458,7 +1943,7 @@ fn the_longest_prompt_hook_output_stays_under_the_hook_cap() {
         "",
     );
     let answer = format!(
-        "Opened PR #345 at abc1234def. {} Next: ask for review.",
+        "Opened PR #345 at {hash}. {} Next: ask for review.",
         "The null check now runs before the batch seals, so an empty row no longer reaches the export writer. "
             .repeat(13)
     );
@@ -2159,6 +2644,7 @@ fn extraction_takes_the_memory_lock_only_to_write() {
 #[test]
 fn a_rewrite_from_a_flag_is_no_remembered_fact() {
     let w = World::new("flag-not-remembered");
+    w.branch("main");
     let repo = w.home.join(".monot/repos").join(APP);
     // A run of session M rewrote the memory from this flag's note, and gave it the flag's time.
     let stamps = "source: E0 2025-12-01T00:00:00.000Z\nupdated: M 2026-01-01T00:00:00.000Z\n";
@@ -2327,6 +2813,7 @@ fn remember_refuses_a_replaces_it_cannot_write_and_leaves_every_file() {
 #[test]
 fn a_memory_replaced_through_remember_is_a_remembered_fact_of_the_next_run() {
     let w = World::new("replace-remembered");
+    w.branch("main");
     let repo = w.home.join(".monot/repos").join(APP);
     w.memory(&repo, "export-cache", "gotcha", OLD, FIFTEEN, FIFTEEN);
     let p = Provider::start(vec![answer(json!({"facts": []})), answer(json!({"decisions": []}))]);
@@ -6890,6 +7377,7 @@ const CARRY_GOAL: &str = "Build the walrus export for ABC-12, please do it step 
 #[test]
 fn a_detached_session_starts_its_new_branchs_record_from_the_waiting_turns() {
     let w = World::new("carry-create");
+    let hash = base_commit(&w);
     detach_head(&w);
     start(&w, "S");
     turn(&w, "S", CARRY_GOAL, "Step 1 done, opened PR #77.");
@@ -6897,7 +7385,7 @@ fn a_detached_session_starts_its_new_branchs_record_from_the_waiting_turns() {
         &w,
         "S",
         "now write the tests for it, all of the edge cases too",
-        "Tests are in commit abc1234f.",
+        &format!("Tests are in commit {hash}."),
     );
     assert!(
         w.record("").is_none()
@@ -6919,7 +7407,7 @@ fn a_detached_session_starts_its_new_branchs_record_from_the_waiting_turns() {
     );
     assert!(
         rec.contains(&format!(
-            "## Goal\n{CARRY_GOAL}\n## Identifiers\ntickets: ABC-12\nprs: #77\ncommits: abc1234f\n"
+            "## Goal\n{CARRY_GOAL}\n## Identifiers\ntickets: ABC-12\nprs: #77\ncommits: {hash}\n"
         )),
         "{rec}"
     );
@@ -9010,7 +9498,7 @@ fn trunk_world(name: &str) -> (World, PathBuf) {
     (w, repo)
 }
 
-fn git_at(w: &World, args: &[&str], days_ago: u64) {
+fn git_at(w: &World, args: &[&str], days_ago: u64) -> String {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - days_ago * 86_400;
     let out = Command::new("git")
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"])
@@ -9023,6 +9511,7 @@ fn git_at(w: &World, args: &[&str], days_ago: u64) {
         .output()
         .unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
 fn commit_at(w: &World, subject: &str, days_ago: u64) {

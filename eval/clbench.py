@@ -405,6 +405,7 @@ class Arm:
         self.picks, self.full_system_prompt = picks, full_system_prompt
         self.folder = folder or os.path.join(out, "proj")
         os.makedirs(os.path.join(self.folder, ".git", "refs", "heads"), exist_ok=True)
+        os.makedirs(os.path.join(self.folder, ".git", "objects"), exist_ok=True)
         with open(os.path.join(self.folder, ".git", "config"), "w") as fh:
             fh.write('[remote "origin"]\n\turl = https://github.com/made-up/clbench-db\n')
         with open(os.path.join(self.folder, ".git", "HEAD"), "w") as fh:
