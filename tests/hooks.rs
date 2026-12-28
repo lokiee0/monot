@@ -7235,7 +7235,8 @@ fn the_habit_list_holds_global_preferences_then_the_repos_own_on_startup_clear_a
         format!(
             "Monot: the user's standing habits. global/ ones apply in every repo; {APP}/ ones apply in this repo. Follow a habit \
              when the task touches it. For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address \
-             first. When two lines of this repo disagree, follow the earlier one.\n- global/answer-first: Put the answer first\n- global/small-commits: Keep commits small\n- {APP}/export-dates: Name \
+             first. When two lines of this repo disagree, follow the earlier one. When a line of this repo and a global line disagree, follow the \
+             line of this repo.\n- global/answer-first: Put the answer first\n- global/small-commits: Keep commits small\n- {APP}/export-dates: Name \
              export files by date"
         ),
         "another repo's preference, gotchas and a flagged preference are left out"
@@ -8072,7 +8073,8 @@ fn an_import_leaves_out_a_session_that_ran_with_monot_off() {
 }
 
 const RULE_RULE: &str = "A preference of this repository is a standing rule, and one subject has one rule. When a new rule is about the \
-same subject as a stored one, replace the stored one, also when they disagree, and do not write a second one.";
+same subject as a stored one, replace the stored one, also when they disagree, and do not write a second one. A replacement keeps the task \
+or repository limit of the stored rule when the new rule changes only what to use or for how long.";
 const WAITING_RULE: &str = "A rule that holds only for one ticket, release or date is a skip with an empty address. The new facts are \
 listed newest first: when two or more of them are about the same subject, decide the first one as new or replace, and give each later one \
 a skip with an empty address.";
@@ -8388,6 +8390,101 @@ fn a_global_preference_skipped_against_a_built_in_note_is_written() {
     assert!(list.contains("\n- global/api-style-rule: Rule api-style-rule"), "{list}");
 }
 
+const LOCAL_WINS: &str = "When a line of this repo and a global line disagree, follow the line of this repo.";
+
+/// Repo A, a second repo B of the same home, and A's and the global store.
+fn scoped_repos(name: &str) -> (World, World, PathBuf, PathBuf) {
+    let (a, repo) = rules_world(name);
+    let b = a.repo("b", Some("git@github.com:someone/tools.git"));
+    let global = a.home.join(".monot/global");
+    (a, b, repo, global)
+}
+
+/// The names of a folder's memories, none for a folder that is not there.
+fn memory_files(dir: &Path) -> Vec<String> {
+    let entries = fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<String> = entries.filter(|n| n.ends_with(".md")).collect();
+    names.sort();
+    names
+}
+
+/// A rule that the model marks global, as the reply quotes it.
+fn marked_global(name: &str, said: &str) -> Value {
+    with(a_rule(name, said), "scope", "global")
+}
+
+#[test]
+fn a_task_preference_stays_in_its_repo_and_is_corrected_there() {
+    let (a, b, repo, global) = scoped_repos("task-limit");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [marked_global("prefer-grep", "I prefer grep for this task")]})),
+        answer(json!({"facts": [a_rule("use-graph", "use search_graph from now on")]})),
+        answer(json!({"decisions": [rewrite_of(0, "replace", "prefer-grep")]})),
+    ]);
+    extraction_on(&a, &p);
+    let run = one_session(&a, "S1", "I prefer grep for this task, including in future sessions.");
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["prefer-grep.md".to_string()], vec![]));
+    assert_eq!((run["limited"].as_u64(), run["not_own_words"].as_u64()), (Some(1), Some(0)), "{run}");
+    let before = habit_list(&b, "B1", "startup");
+    assert!(before.as_ref().is_none_or(|l| !l.contains("prefer-grep")), "{before:?}");
+
+    one_session(&a, "S2", "Actually, use search_graph from now on.");
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["prefer-grep.md".to_string()], vec![]));
+    let list = habit_list(&a, "A2", "startup").unwrap();
+    assert!(list.contains(&format!("- {APP}/prefer-grep: New text of prefer-grep")), "{list}");
+    assert_eq!(habit_list(&b, "B2", "startup"), before);
+}
+
+#[test]
+fn a_project_exception_stays_in_its_repo_and_its_line_goes_first() {
+    let (a, b, repo, global) = scoped_repos("project-exception");
+    let general = "Use search_graph to find a function";
+    let exception = "In this repository only, use grep to find a function";
+    let p = Provider::start(vec![answer(json!({"facts": [
+        marked_global("search-graph", general), marked_global("grep-here", exception)]}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("{general}. {exception}."));
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["grep-here.md".to_string()], vec!["search-graph.md".to_string()]));
+    let here = habit_list(&a, "A1", "startup").unwrap();
+    assert!(here.contains(LOCAL_WINS) && here.contains("\n- global/search-graph: ") && here.contains("/grep-here: "), "{here}");
+    let there = habit_list(&b, "B1", "startup").unwrap();
+    assert!(there.contains("\n- global/search-graph: ") && !there.contains("grep-here") && !there.contains(LOCAL_WINS), "{there}");
+}
+
+#[test]
+fn a_change_for_every_repository_replaces_the_global_rule() {
+    let (a, b, repo, global) = scoped_repos("general-change");
+    a.memory(&global, "search-tool", "preference", OLD, "Search code with grep", "Search code with grep.");
+    let said = "From now on use search_graph in every repository";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [marked_global("search-code-with-graph", said)]})),
+        answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": "global/search-tool", "description": "Search code with search_graph", "body": "Search code with search_graph."}]})),
+    ]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("{said}."));
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec![], vec!["search-tool.md".to_string()]));
+    for (world, sid) in [(&a, "A1"), (&b, "B1")] {
+        let list = habit_list(world, sid, "startup").unwrap();
+        assert!(list.contains("\n- global/search-tool: Search code with search_graph"), "{list}");
+    }
+}
+
+#[test]
+fn a_one_time_request_leaves_the_preferences_as_they_were() {
+    let (a, b, repo, global) = scoped_repos("one-time");
+    a.memory(&global, "search-tool", "preference", OLD, "Search code with grep", "Search code with grep.");
+    a.memory(&repo, "browser", "preference", OLD, "Read pages with ego-browser", "Read pages with ego-browser.");
+    let stored = (read(&global, "search-tool"), read(&repo, "browser"));
+    let lists = || [habit_list(&a, "A1", "startup"), habit_list(&b, "B1", "startup")];
+    let before = lists();
+    let p = Provider::start(vec![answer(json!({"facts": []}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", "Use chrome_extension for this check only.");
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["browser.md".to_string()], vec!["search-tool.md".to_string()]));
+    assert_eq!((read(&global, "search-tool"), read(&repo, "browser")), stored);
+    assert_eq!(lists(), before);
+}
+
 #[test]
 fn only_a_run_with_a_new_rule_shows_the_merge_call_every_rule() {
     let (w, repo) = rules_world("rule-prompt");
@@ -8457,7 +8554,7 @@ fn a_rule_from_pasted_text_is_marked_and_gives_way_to_a_global_line() {
     assert!(!unmarked.contains("pasted text"), "{unmarked}");
     stored_rule(&w, &repo, "brief-a", "brief");
     let list = habit_list(&w, "B", "startup").unwrap();
-    assert!(list.contains("follow the earlier one. A line marked (from pasted text) gives way to every other line.\n- global/no-emails: Never log email addresses\n"), "{list}");
+    assert!(list.contains("follow the earlier one. When a line of this repo and a global line disagree, follow the line of this repo. A line marked (from pasted text) gives way to every other line.\n- global/no-emails: Never log email addresses\n"), "{list}");
     assert!(list.ends_with(&format!("\n- {APP}/brief-a: Stored rule brief-a (from pasted text)")), "{list}");
     assert!(habit_list(&w, "C", "startup").unwrap() == list && list.matches("(from pasted text)").count() == 2, "{list}");
 
