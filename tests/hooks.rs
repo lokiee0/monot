@@ -461,6 +461,23 @@ fn a_correction_leaves_the_task_name_in_the_goal() {
 }
 
 #[test]
+fn a_correction_with_a_comma_after_the_name_leaves_the_task_name_in_the_goal() {
+    let w = World::new("goal-comma");
+    w.branch("feat/sync");
+    let goal = "Nightly sync: when should we run the account import?";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("At midnight.", None)], "");
+    let change = "Nightly sync, use quarter past six in the morning.";
+    start(&w, "B");
+    assert!(w.pushed("B", change).is_some());
+    w.turn("B", &[user(change), said("At 06:15.", None)], "");
+    start(&w, "C");
+    let ctx = w.pushed("C", "Resume nightly sync.").unwrap();
+    assert!(ctx.contains("quarter past six"), "{ctx}");
+    assert!(ctx.contains(&format!("## Goal\n{goal}\n")), "{ctx}");
+}
+
+#[test]
 fn a_turn_with_no_reply_leaves_an_older_answer_and_brings_the_caution() {
     let w = World::new("empty-reply");
     w.branch("feat/sync");

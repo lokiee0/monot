@@ -225,13 +225,13 @@ impl Record {
 
     /// The Goal is the first ask that names a ticket or has 40 or more characters. A Goal that is a question and
     /// names no ticket gives way to the next such ask: a side question came before the task (build step 7). A Goal
-    /// with a task name gives way only to an ask that opens with the same name.
+    /// with a task name gives way only to an ask that would give the Goal the same name.
     fn sets_goal(&self, ask: &str) -> bool {
         let sets_a_task = ask.chars().count() >= 40 || TICKET.is_match(ask);
         let side_question = !TICKET.is_match(&self.goal) && self.goal.trim_end().ends_with('?');
         sets_a_task
             && (self.goal.is_empty() || side_question)
-            && self.task_name().is_none_or(|name| Self::opening(typed(ask)).0.to_lowercase() == name)
+            && self.task_name().is_none_or(|name| Self::name_of(&cut(ask, 300)) == Some(name))
     }
 
     /// Ticket 13's cut ladder: the generous caps above hold until the body passes 800 tokens, then
@@ -379,7 +379,12 @@ impl Record {
     }
 
     fn task_name(&self) -> Option<String> {
-        let goal = typed(&self.goal).trim();
+        Self::name_of(&self.goal)
+    }
+
+    /// The task name of a Goal that holds `text`.
+    fn name_of(text: &str) -> Option<String> {
+        let goal = typed(text).trim();
         let (name, details) = Self::opening(goal);
         // Only a label's mark makes a heading. Before any other mark stands a clause or a sentence.
         let mark = goal[name.len()..].trim_start_matches([' ', '\t', '\r']);
@@ -836,6 +841,13 @@ mod tests {
             ask(&mut r, work);
             assert_eq!(r.goal, work, "{side}: a clause before a comma is no heading that the Goal keeps");
         }
+
+        // An ask that would leave the Goal with no task name: the cut removes Codex Desktop's closing mark.
+        let named = "Nightly sync: when should we run the account import?";
+        let mut r = Record { goal: named.into(), ..Default::default() };
+        let context = "- src/accounts.py\n".repeat(20);
+        ask(&mut r, &format!("<pasted_content>{context}</pasted_content>\nNightly sync: run it at dawn."));
+        assert_eq!(r.goal, named);
     }
 
     #[test]
