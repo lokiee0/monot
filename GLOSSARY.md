@@ -279,7 +279,7 @@ One model call over the short form of a repo's old sessions, newest first, that 
 _Avoid_: backfill, sync, extraction (that reads each new session whole)
 
 **Dedupe**:
-The step in extraction that compares each proposed fact with the existing memories most like it, and writes the fact new, skips it as a repeat, or replaces an existing fact with a merged text. When a run holds a new rule, the call gets every rule of the repo too, so that one subject keeps one rule. A preference that the call gives as the replacement of a rule that `remember` wrote in the same session is skipped onto that rule, which keeps its description and body; one from a turn that starts after that write is written as a new rule. Global memories can be replaced, never reconciled. Built-in memories and handoff records are never replaced.
+The step in extraction that compares each proposed fact with the existing memories most like it, and writes the fact new, skips it as a repeat, or replaces an existing fact with a merged text. When a run holds a new rule, the call gets every rule of the repo too, so that one subject keeps one rule. A preference that the call gives as the replacement of a rule that `remember` wrote in the same session is skipped onto that rule, which keeps its description and body; one from a turn that starts after that write is written as a new rule. A preference of either scope that the call skips onto a built-in memory or onto a fact of another type is written as new. Global memories can be replaced, never reconciled. Built-in memories and handoff records are never replaced.
 _Avoid_: merge, consolidation, cleanup
 
 **Reconcile**:

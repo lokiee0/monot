@@ -1140,7 +1140,8 @@ fn store(run: Run) -> Result<Value, Fail> {
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
             }
-            Some(d) if d.action == "skip" && new_rule(f) && no_rule(d) => {
+            // The habit list holds no built-in note and no other type, so a preference of either scope is written.
+            Some(d) if d.action == "skip" && f.kind == "preference" && no_rule(d) => {
                 line["why"] = json!("not a preference");
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"

@@ -8368,6 +8368,27 @@ fn a_turn_after_the_remember_write_is_written_beside_the_remembered_rule() {
 }
 
 #[test]
+fn a_global_preference_skipped_against_a_built_in_note_is_written() {
+    let (w, _) = rules_world("global-rule-skip");
+    w.memory(&w.builtin_dir(), "api-style", "feedback", "", "The house style rule for the api", "The house style rule for the api.");
+    let slug = w.builtin_dir().parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    let typed = "Keep the house style for every api";
+    let mut fact = a_rule("api-style-rule", typed);
+    fact["scope"] = json!("global");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [fact]})),
+        answer(json!({"decisions": [verdict(0, "skip", &format!("builtin/{slug}/api-style"))]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", &format!("{typed}."));
+    let written = read(&w.home.join(".monot/global"), "api-style-rule");
+    assert!(written.contains("\ndescription: Rule api-style-rule\n"), "{written:?} {:?}", log_of(&w, "dedupe"));
+    assert_eq!(log_of(&w, "dedupe").into_iter().filter(|l| l["why"] == "not a preference").count(), 1);
+    let list = habit_list(&w, "S2", "startup").unwrap();
+    assert!(list.contains("\n- global/api-style-rule: Rule api-style-rule"), "{list}");
+}
+
+#[test]
 fn only_a_run_with_a_new_rule_shows_the_merge_call_every_rule() {
     let (w, repo) = rules_world("rule-prompt");
     w.memory(&repo, "indent", "preference", OLD, "Indent with tabs", "Indent with tabs.");
