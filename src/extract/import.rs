@@ -527,7 +527,7 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
             let row = named().max_by_key(|r| r.at).unwrap_or(oldest);
             let handed: Vec<_> = named().flat_map(|r| r.handed.iter().cloned()).collect();
             let Some(mut f) = screen.fact(v, &own, &scanner).filter(|_| screen.adopted(v, &own, &handed)) else { continue };
-            if f.kind == "state" && index::expires_from((row.at / 1000) as u64, [&f.description, &f.body]).as_str() <= today {
+            if f.kind == "state" && index::expires_from((row.at / 1000) as u64, f.dated()).as_str() <= today {
                 *screen.dropped.entry("expired").or_default() += 1;
                 continue;
             }

@@ -9428,3 +9428,88 @@ fn an_import_keeps_the_end_day_that_a_merge_rewords() {
     let memory = read(&repo, "release-freeze");
     assert!(memory.contains("ends on 2999-05-25") && memory.contains("expires: 2999-05-26\n"), "{memory}");
 }
+
+const CLAIM: &str = "The release freeze applies until 2999-12-31.";
+
+fn state_fact(text: &str, unchecked: bool) -> Value {
+    json!({"type": "state", "name": "release-freeze", "description": text, "body": text, "scope": "repo", "said": "",
+           "turn": 0, "seen": 0, "unchecked": unchecked, "directs": false})
+}
+
+fn rewrite_of_freeze(text: &str) -> (u16, Value) {
+    answer(json!({"decisions": [{"fact": 0, "action": "replace", "address": format!("{APP}/release-freeze"),
+        "description": text, "body": text}]}))
+}
+
+/// The expiry after one session whose fact and merge reply replace a stored memory of `kind`.
+fn expires_after_merge(name: &str, kind: &str, source: &str, old: &str, fact: Value, merged: &str) -> String {
+    let (w, repo) = rules_world(name);
+    w.memory(&repo, "release-freeze", kind, &format!("source: earlier 2026-01-01T09:00:00.000Z\n{source}"), old, old);
+    let p = Provider::start(vec![answer(json!({"facts": [fact]})), rewrite_of_freeze(merged)]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Note the release freeze.");
+    let memory = read(&repo, "release-freeze");
+    assert!(memory.contains(merged), "{memory}");
+    expires_of(&repo, "release-freeze")
+}
+
+#[test]
+fn an_unchecked_claim_names_no_end_day_then_or_after_a_merge() {
+    let (w, repo) = rules_world("state-end-unchecked");
+    let merged = "The release freeze applies until 2999-12-31 and blocks tags.";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [state_fact(CLAIM, true)]})),
+        answer(json!({"facts": [state_fact("The release freeze blocks tags.", false)]})),
+        rewrite_of_freeze(merged),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Note the release freeze.");
+    let first = expires_of(&repo, "release-freeze");
+    assert!(!first.is_empty() && first.as_str() < "2999", "{first}");
+    one_session(&w, "S2", "Does the release freeze block tags?");
+    assert!(read(&repo, "release-freeze").contains(merged), "{}", read(&repo, "release-freeze"));
+    assert_eq!(expires_of(&repo, "release-freeze"), first);
+}
+
+#[test]
+fn an_unchecked_day_does_not_move_a_checked_one() {
+    let day = expires_after_merge("state-end-kept", "state", "expires: 2999-01-02\n",
+        "The release freeze applies until 2999-01-01.", state_fact(CLAIM, true), CLAIM);
+    assert_eq!(day, "2999-01-02");
+}
+
+#[test]
+fn a_checked_end_day_counts_and_a_day_that_never_counted_does_not() {
+    let old = "The release freeze plan: until 2999-12-31.";
+    let day = expires_after_merge("state-end-new", "decision", "", old,
+        state_fact("The release freeze applies until 2999-06-30.", false),
+        "The release freeze applies until 2999-06-30. The plan said until 2999-12-31.");
+    assert_eq!(day, "2999-07-01");
+}
+
+#[test]
+fn an_import_drops_an_old_unchecked_claim_and_keeps_to_checked_days() {
+    let (w, repo) = rules_world("state-end-import-unchecked");
+    old_session(&w, "old", &w.folder, "cli", &[
+        ("2026-01-03T09:00:00Z", user("Note the release freeze.")),
+        ("2026-01-03T09:01:00Z", said(CLAIM, None))]);
+    let fact = |name: &str, text: &str, unchecked: bool| {
+        json!({"lines": [1], "type": "state", "name": name, "description": text, "body": text, "scope": "repo",
+               "said": "", "unchecked": unchecked, "directs": false})
+    };
+    let merged = "The release freeze applies until 2999-06-30. The plan said until 2999-12-31.";
+    w.memory(&repo, "release-freeze", "decision", "source: earlier 2026-01-01T09:00:00.000Z\n",
+             "The release freeze plan", "The release freeze plan: until 2999-12-31.");
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_600);
+    fs::File::options().write(true).open(repo.join("release-freeze.md")).unwrap().set_modified(then).unwrap();
+    let p = Provider::start(vec![
+        answer(json!({"facts": [fact("release-freeze", "The release freeze applies until 2999-06-30.", false),
+                                fact("tag-ban", CLAIM, true)]})),
+        rewrite_of_freeze(merged),
+    ]);
+    p.install(&w);
+    import(&w, "NOW");
+    assert!(read(&repo, "tag-ban").is_empty(), "{}", read(&repo, "tag-ban"));
+    assert!(read(&repo, "release-freeze").contains(merged), "{}", read(&repo, "release-freeze"));
+    assert_eq!(expires_of(&repo, "release-freeze"), "2999-07-01");
+}
