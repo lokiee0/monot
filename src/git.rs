@@ -145,6 +145,17 @@ impl Repo {
         Ok(false)
     }
 
+    fn reflog(&self, reference: &str, filters: &[&str]) -> crate::Result<String> {
+        let mut args = vec!["reflog", "show", "--no-show-signature", "--format=%gs", "--basic-regexp"];
+        args.extend_from_slice(filters);
+        args.push(reference);
+        let out = self.read_ref(&args)?;
+        if !out.status.success() {
+            return Err("git reflog show failed".into());
+        }
+        Ok(String::from_utf8(out.stdout)?)
+    }
+
     /// The worktree must have left the old name by rename, not checkout. The
     /// destination's own reflog starts over if the branch was deleted and recreated.
     pub fn renamed(&self, old: &str, new: &str) -> crate::Result<bool> {
@@ -153,51 +164,52 @@ impl Repo {
         if self.has_branch(old)? && (!old.eq_ignore_ascii_case(new) || self.has_branch(new)?) {
             return Ok(false);
         }
-        let reflog = |reference: &str, filters: &[&str]| -> crate::Result<String> {
-            let mut args = vec!["reflog", "show", "--no-show-signature", "--format=%gs", "--basic-regexp"];
-            args.extend_from_slice(filters);
-            args.push(reference);
-            let out = self.read_ref(&args)?;
-            if !out.status.success() {
-                return Err("git reflog show failed".into());
-            }
-            Ok(String::from_utf8(out.stdout)?)
-        };
         // Git forbids the other basic regexp metacharacters in branch names.
         let name = old.replace('.', r"\.");
-        let last = reflog("HEAD", &[
+        let last = self.reflog("HEAD", &[
             "-1", &format!("--grep-reflog=^Branch: renamed refs/heads/{name} to "),
             &format!("--grep-reflog=^checkout: moving from {name} to "),
         ])?;
+        Ok(last.starts_with("Branch: renamed refs/heads/")
+            && self.rename_entry(old, new)?.as_deref() == Some(last.trim_end()))
+    }
+
+    /// A pending move already passed the worktree check. Another worktree can
+    /// finish it only if the destination still has the original rename in its history.
+    pub fn rename_entry(&self, old: &str, new: &str) -> crate::Result<Option<String>> {
         const RENAME: &str = "Branch: renamed refs/heads/";
-        if !last.starts_with(RENAME) {
-            return Ok(false);
-        }
-        let moves = reflog(&format!("refs/heads/{new}"), &["--grep-reflog=^Branch: renamed refs/heads/"])?;
+        let moves = self.reflog(&format!("refs/heads/{new}"), &["--grep-reflog=^Branch: renamed refs/heads/"])?;
         let mut branch = new;
         for line in moves.lines() {
             let Some((from, to)) = line.strip_prefix(RENAME).and_then(|s| s.split_once(" to refs/heads/")) else {
-                return Ok(false);
+                return Ok(None);
             };
             if to != branch {
-                return Ok(false);
+                return Ok(None);
             }
             if from == old {
-                return Ok(line == last.trim_end());
+                return Ok(Some(line.to_string()));
             }
             branch = from;
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    fn local_command(&self) -> std::process::Command {
+        let mut cmd = std::process::Command::new("git");
+        cmd.current_dir(&self.folder)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            // Older Git can ignore GIT_NO_LAZY_FETCH. Disallow every transport.
+            .env("GIT_ALLOW_PROTOCOL", "");
+        cmd
     }
 
     fn read_ref(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
-        std::process::Command::new("git")
-            .current_dir(&self.folder)
+        self.local_command()
             .env("GIT_DIR", ".git")
             .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_WORK_TREE")
             .env("LC_ALL", "C")
-            .env("GIT_NO_LAZY_FETCH", "1")
             .args(args)
             .output()
     }
@@ -211,21 +223,20 @@ impl Repo {
     }
 
     pub fn head(&self, branch: &str) -> Option<String> {
-        self.git(&["rev-parse", &format!("refs/heads/{branch}")])
+        self.git_local(&["rev-parse", &format!("refs/heads/{branch}")])
     }
 
     /// The candidates that name a commit of this repo, by one `git cat-file --batch-check` call (issue 10).
     /// Keeps them all when Git fails, as before the check.
     pub fn commits(&self, candidates: Vec<String>) -> Vec<String> {
         use std::io::Write;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         if candidates.is_empty() {
             return candidates;
         }
         let input: String = candidates.iter().map(|c| format!("{c}^{{commit}}\n")).collect();
-        let out = Command::new("git")
+        let out = self.local_command()
             .args(["cat-file", "--batch-check=%(objecttype)"])
-            .current_dir(&self.folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -245,20 +256,9 @@ impl Repo {
         candidates.into_iter().zip(lines).filter(|(_, l)| *l == "commit").map(|(c, _)| c).collect()
     }
 
-    fn git(&self, args: &[&str]) -> Option<String> {
-        self.git_env(args, &[])
-    }
-
-    /// For the merge read: a partial clone starts no fetch.
     fn git_local(&self, args: &[&str]) -> Option<String> {
-        self.git_env(args, &[("GIT_NO_LAZY_FETCH", "1")])
-    }
-
-    fn git_env(&self, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
-        std::process::Command::new("git")
+        self.local_command()
             .args(args)
-            .envs(env.iter().copied())
-            .current_dir(&self.folder)
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -313,7 +313,7 @@ impl Repo {
             return false;
         }
         let branch_ref = format!("refs/heads/{branch}");
-        let run = |args: &[&str]| self.git(args);
+        let run = |args: &[&str]| self.git_local(args);
         let has_work = run(&["reflog", "show", "--format=%gs", &branch_ref]).is_some_and(|log| {
             log.lines()
                 .any(|line| line.starts_with("commit") || line.starts_with("cherry-pick"))
@@ -668,6 +668,20 @@ mod tests {
         git(&tmp, &["branch", "-m", "main", "develop"]);
         let mut none = Merges::default();
         assert!(repo.trunk().is_none() && !repo.read_merges(&mut none) && none.is_empty(), "no trunk ref");
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn checking_a_commit_in_a_partial_clone_never_fetches_it() {
+        let tmp = merged_fixture("partial");
+        git(&tmp, &["config", "uploadpack.allowFilter", "true"]);
+        git(&tmp, &["clone", "-q", "--filter=blob:none", "-o", "storage",
+                    &format!("file://{}", tmp.display()), "copy"]);
+        let copy = Repo::find(tmp.join("copy").to_str().unwrap()).unwrap();
+        let local = copy.head("main").unwrap().trim().to_string();
+        git(&tmp, &["commit", "-q", "--allow-empty", "-m", "remote only"]);
+        let remote = Repo::find(tmp.to_str().unwrap()).unwrap().head("main").unwrap().trim().to_string();
+        assert_eq!(copy.commits(vec![local.clone(), remote]), [local]);
         fs::remove_dir_all(tmp).unwrap();
     }
 

@@ -668,7 +668,7 @@ fn sweep() {
     for dir in dirs {
         // Do not retire a record while another session replaces it. SessionStart
         // can leave a busy directory for the next sweep.
-        let Ok(lock) = fs::File::open(&dir) else { continue };
+        let Ok(lock) = record::lock_file(&dir) else { continue };
         if lock.try_lock().is_err() {
             continue;
         }
@@ -1059,12 +1059,9 @@ fn route(
         let task = s["branch"].as_str().filter(|b| git::is_task(b))
             .map(|b| dir.join(format!("{}.md", record::stem(b))))
             .filter(|path| !seen(s, &address_of(&repo.identity, path)));
-        seen_here.chain(task).filter_map(|path| {
-            let rec = Record::parse(&fs::read_to_string(&path).ok()?);
-            Some((path, rec))
-        }).collect()
+        record::candidates(&dir, seen_here.chain(task))
     };
-    // A protected rename destination still describes the other task.
+    // A session from before conflicts were shared migrates on its next capture.
     if let Some(conflicts) = s["conflicts"].as_object() {
         candidates.retain(|(path, _)| !conflicts.contains_key(&address_of(&repo.identity, path)));
     }
@@ -1325,21 +1322,7 @@ fn capture_record(repo: Option<git::Repo>, head: String, sid: &str, turn: &turn:
     }
     let mut result = Ok(());
     if let (Some(repo), Some(scanner)) = (&repo, &scanner) {
-        // Two sessions have different session locks but share both sides of a
-        // rename. Hold the directory lock from the first read through publication.
-        let _handoffs = if git::is_task(&branch) {
-            let dir = record::dir(&home(), &repo.identity);
-            create_private_dir(&dir)?;
-            let lock = fs::File::open(dir)?;
-            lock.lock()?;
-            if let Some(old) = moved_from {
-                rename(repo, &old, &branch, &mut s)?;
-            }
-            Some(lock)
-        } else {
-            None
-        };
-        result = write_record(repo, &branch, branch == head, sid, turn, scanner, &mut s);
+        result = write_record(repo, &branch, branch == head, moved_from.as_deref(), sid, turn, scanner, &mut s);
         if branch != head && git::is_task(&branch) {
             log(json!({"event": "trunk", "session": sid, "branch": branch}));
         }
@@ -1423,6 +1406,7 @@ fn write_record(
     repo: &git::Repo,
     branch: &str,
     current: bool,
+    moved_from: Option<&str>,
     sid: &str,
     turn: &turn::Turn,
     scanner: &scan::Scanner,
@@ -1432,18 +1416,37 @@ fn write_record(
     let path = dir.join(format!("{}.md", record::stem(branch)));
     let address = address_of(&repo.identity, &path);
     let holds = !git::is_task(branch);
-    let old = if holds { None } else { read_record(&path)? };
-    // The session follows the new branch even when both handoffs exist. Leave
-    // both alone until the user resolves the conflict, without logging every turn.
-    if let Some(conflicts) = s.get_mut("conflicts").and_then(Value::as_object_mut)
-        && let Some(source) = conflicts.get(&address).and_then(Value::as_str)
-    {
-        let from = dir.join(format!("{}.md", record::stem(source)));
-        if old.is_some() && from.try_exists()? {
+    let home_dir = user_home();
+    let mut found = turn.mine(&repo.folder.to_string_lossy(), &home_dir.to_string_lossy(), |p| {
+        turn::resolve(p, &repo.folder, &home_dir).exists()
+    });
+    // The eval scratch repo contains no objects from the recorded transcript.
+    if std::env::var("MONOT_REPLAY_TRANSCRIPT").as_deref() != Ok("1") {
+        // A `gh pr` command can print a merge commit the local repo has not fetched yet.
+        let in_repo = repo.commits(found.commits.clone());
+        found.commits.retain(|c| in_repo.contains(c) || turn.gh_printed(c));
+    }
+    if turn.real {
+        for t in turn::named_tickets(&turn.ask, || known(&repo.identity)) {
+            if !found.aliases.contains(&t) {
+                found.aliases.push(t);
+            }
+        }
+    }
+    // Other sessions can publish while Git checks this turn's commits. Read
+    // the handoff under the same lock as the rename and the final write.
+    let _lock = if holds {
+        None
+    } else {
+        create_private_dir(&dir)?;
+        let lock = record::lock_file(&dir)?;
+        lock.lock()?;
+        if !prepare_handoff(repo, &dir, moved_from, branch, s)? {
             return Ok(());
         }
-        conflicts.remove(&address);
-    }
+        Some(lock)
+    };
+    let old = if holds { None } else { read_record(&path)? };
     if let Some(rec) = &old && rec.branch != branch {
         if rec.branch.is_empty() {
             return Err(format!("handoff for {branch} has no branch header").into());
@@ -1483,23 +1486,6 @@ fn write_record(
         }
         out
     };
-    let home_dir = user_home();
-    let mut found = turn.mine(&repo.folder.to_string_lossy(), &home_dir.to_string_lossy(), |p| {
-        turn::resolve(p, &repo.folder, &home_dir).exists()
-    });
-    // The eval scratch repo contains no objects from the recorded transcript.
-    if std::env::var("MONOT_REPLAY_TRANSCRIPT").as_deref() != Ok("1") {
-        // A `gh pr` command can print a merge commit the local repo has not fetched yet.
-        let in_repo = repo.commits(found.commits.clone());
-        found.commits.retain(|c| in_repo.contains(c) || turn.gh_printed(c));
-    }
-    if turn.real {
-        for t in turn::named_tickets(&turn.ask, || known(&repo.identity)) {
-            if !found.aliases.contains(&t) {
-                found.aliases.push(t);
-            }
-        }
-    }
     found.commands = found.commands.iter().map(|c| clean(c, "command")).collect();
     let ask = if full && turn.real { clean(&turn.ask, "last_ask") } else { String::new() };
     let answer = if full { clean(&turn.answer(), "last_answer") } else { String::new() };
@@ -1518,9 +1504,43 @@ fn write_record(
     Ok(())
 }
 
-/// Ticket 12: move the record and its ledger entry after Git confirms the rename.
-fn rename(repo: &git::Repo, old: &str, new: &str, s: &mut Value) -> Result<()> {
-    let dir = record::dir(&home(), &repo.identity);
+/// Follow the original handoff through a further rename, or retry it after
+/// either side of a collision was moved aside. All sessions share this map.
+fn prepare_handoff(repo: &git::Repo, dir: &Path, previous: Option<&str>, branch: &str, s: &mut Value) -> Result<bool> {
+    let mut pending = record::conflicts(dir)?;
+    let prior = previous.unwrap_or(branch);
+    let saved = pending.remove(prior);
+    let key = format!("{}/handoffs/{}", repo.identity, record::stem(prior));
+    let legacy = s["conflicts"][&key].as_str().map(str::to_string);
+    let retry = saved.as_deref().or(legacy.as_deref());
+    let Some(source) = retry.or(previous) else {
+        return Ok(!pending.values().any(|b| b == branch));
+    };
+    // Another session can have seen this same rename first.
+    let existing = pending.remove(branch);
+    if existing.as_deref().is_some_and(|other| other != source) {
+        return Ok(false);
+    }
+    let ready = move_handoff(repo, dir, source, branch, retry.is_some(), s)?;
+    if !ready && (existing.is_some() || prior == branch && saved.is_some()) {
+        return Ok(false);
+    }
+    if !ready {
+        log(json!({"event": "error", "cmd": "capture --job",
+                   "error": format!("cannot move handoff from {source} to {branch}: destination exists")}));
+        pending.insert(branch.to_string(), source.to_string());
+    }
+    if saved.is_some() || existing.is_some() || !ready || legacy.is_some() {
+        write_atomic(&dir.join(".conflicts.json"), &serde_json::to_vec(&pending)?)?;
+        if let Some(entries) = s["conflicts"].as_object_mut() {
+            entries.remove(&key);
+        }
+    }
+    Ok(ready)
+}
+
+/// Move only the source branch's record and ledger entry. False means both files exist.
+fn move_handoff(repo: &git::Repo, dir: &Path, old: &str, new: &str, retry: bool, s: &mut Value) -> Result<bool> {
     let (from, to) = (
         dir.join(format!("{}.md", record::stem(old))),
         dir.join(format!("{}.md", record::stem(new))),
@@ -1529,22 +1549,19 @@ fn rename(repo: &git::Repo, old: &str, new: &str, s: &mut Value) -> Result<()> {
         address_of(&repo.identity, &from),
         address_of(&repo.identity, &to),
     );
-    if s["conflicts"][&old_address].is_string() {
-        return Ok(());
-    }
     let mut rec = match read_record(&from)? {
         // feat/a and feat--a can share a file. Only its owner can move it.
-        Some(rec) if rec.branch != old => return Ok(()),
+        Some(rec) if rec.branch != old => return Ok(true),
         Some(rec) => {
             let same = from == to || (to.try_exists()? && from.canonicalize()? == to.canonicalize()?);
             if !same {
                 // A zero-byte reservation left by an interrupted older writer
                 // contains no history. Never publish one ourselves.
                 if read_record(&to)?.is_some() {
-                    s["conflicts"][new_address] = json!(old);
-                    log(json!({"event": "error", "cmd": "capture --job",
-                               "error": format!("cannot move handoff from {old} to {new}: destination exists")}));
-                    return Ok(());
+                    return Ok(false);
+                }
+                if retry && repo.rename_entry(old, new)?.is_none() {
+                    return Ok(true);
                 }
                 fs::rename(&from, &to)?;
             }
@@ -1553,7 +1570,7 @@ fn rename(repo: &git::Repo, old: &str, new: &str, s: &mut Value) -> Result<()> {
         // A previous writer may have stopped between the move and the header update.
         None => match read_record(&to)? {
             Some(rec) if rec.branch == old => rec,
-            _ => return Ok(()),
+            _ => return Ok(true),
         },
     };
     rec.branch = new.to_string();
@@ -1564,7 +1581,7 @@ fn rename(repo: &git::Repo, old: &str, new: &str, s: &mut Value) -> Result<()> {
             .filter(|a| **a == old_address.as_str())
             .for_each(|a| *a = json!(new_address));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Ticket 19: a record's address is its file's path under the repos root, without `.md`.

@@ -1,4 +1,5 @@
 use crate::turn::{Found, TICKET, commits_in, norm_path, paths_in, prs_in, resolve, tickets};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -384,17 +385,42 @@ fn whole_in(text: &str, path: &str) -> bool {
     })
 }
 
+/// Exclusive locks on NFS require a writable file descriptor.
+pub fn lock_file(dir: &Path) -> std::io::Result<fs::File> {
+    fs::File::options().write(true).create(true).truncate(false).open(dir.join(".lock"))
+}
+
+/// A pending rename maps the Git branch to the name that still owns its history.
+pub fn conflicts(dir: &Path) -> crate::Result<BTreeMap<String, String>> {
+    match fs::read(dir.join(".conflicts.json")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Neither side of a conflict is safe for automatic recall or retirement.
+pub fn candidates(dir: &Path, paths: impl Iterator<Item = PathBuf>) -> Vec<(PathBuf, Record)> {
+    let Ok(pending) = conflicts(dir) else { return vec![] };
+    paths.filter_map(|path| {
+        let rec = Record::parse(&fs::read_to_string(&path).ok()?);
+        if rec.branch.is_empty() || pending.contains_key(&rec.branch) || pending.values().any(|b| b == &rec.branch) {
+            return None;
+        }
+        Some((path, rec))
+    }).collect()
+}
+
 /// The live records in a handoffs directory, with their files.
 pub fn live(dir: &Path) -> Vec<(PathBuf, Record)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return vec![];
     };
-    entries
+    let paths = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "md"))
-        .filter_map(|p| Some((p.clone(), Record::parse(&fs::read_to_string(&p).ok()?))))
-        .collect()
+        .filter(|p| p.extension().is_some_and(|x| x == "md"));
+    candidates(dir, paths)
 }
 
 /// Sets `retired_at` and moves the file to `retired/<stem>.<date>.md`, so a returning task never collides with it.
