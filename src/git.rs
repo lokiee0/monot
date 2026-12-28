@@ -13,6 +13,14 @@ pub struct Repo {
     pub identity: String,
 }
 
+/// The same rename can appear under several later branch names in this clone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rename {
+    pub source: String,
+    common: PathBuf,
+    event: String,
+}
+
 pub const TRUNK: [&str; 2] = ["main", "master"];
 /// Older versions could store this reftable placeholder as a branch in a session or handoff.
 pub const REFTABLE_STUB: &str = ".invalid";
@@ -158,11 +166,11 @@ impl Repo {
 
     /// The worktree must have left the old name by rename, not checkout. The
     /// destination's own reflog starts over if the branch was deleted and recreated.
-    pub fn renamed(&self, old: &str, new: &str) -> crate::Result<bool> {
+    pub fn renamed(&self, old: &str, new: &str) -> crate::Result<Option<Rename>> {
         // A case-insensitive checkout can retain the spelling of a shared prefix
         // in the branch list even though HEAD and both reflogs use the new name.
         if self.has_branch(old)? && (!old.eq_ignore_ascii_case(new) || self.has_branch(new)?) {
-            return Ok(false);
+            return Ok(None);
         }
         // Git forbids the other basic regexp metacharacters in branch names.
         let name = old.replace('.', r"\.");
@@ -170,29 +178,41 @@ impl Repo {
             "-1", &format!("--grep-reflog=^Branch: renamed refs/heads/{name} to "),
             &format!("--grep-reflog=^checkout: moving from {name} to "),
         ])?;
-        Ok(last.starts_with("Branch: renamed refs/heads/")
-            && self.rename_entry(old, new)?.as_deref() == Some(last.trim_end()))
+        if !last.starts_with("Branch: renamed refs/heads/") {
+            return Ok(None);
+        }
+        Ok(self.renames(new)?.into_iter().find(|r| r.source == old)
+            .filter(|r| r.event.split_once("} ").is_some_and(|(_, msg)| msg == last.trim_end())))
     }
 
-    /// A pending move already passed the worktree check. Another worktree can
-    /// finish it only if the destination still has the original rename in its history.
-    pub fn rename_entry(&self, old: &str, new: &str) -> crate::Result<Option<String>> {
-        const RENAME: &str = "Branch: renamed refs/heads/";
-        let moves = self.reflog(&format!("refs/heads/{new}"), &["--grep-reflog=^Branch: renamed refs/heads/"])?;
+    pub fn owns(&self, rename: &Rename) -> bool {
+        rename.common == self.common
+    }
+
+    /// Follow only consecutive renames. The commit and reflog time distinguish
+    /// a later task that reuses the same pair of names.
+    pub fn renames(&self, new: &str) -> crate::Result<Vec<Rename>> {
+        let moves = self.reflog(&format!("refs/heads/{new}"), &[
+            "--grep-reflog=^Branch: renamed refs/heads/", "--date=raw", "--format=%H %gD %gs",
+        ])?;
+        let mut history = vec![];
         let mut branch = new;
         for line in moves.lines() {
-            let Some((from, to)) = line.strip_prefix(RENAME).and_then(|s| s.split_once(" to refs/heads/")) else {
-                return Ok(None);
-            };
+            let Some((commit, rest)) = line.split_once(' ') else { break };
+            let Some((_, entry)) = rest.split_once("@{") else { break };
+            let Some((_, names)) = entry.split_once("} Branch: renamed refs/heads/") else { break };
+            let Some((from, to)) = names.split_once(" to refs/heads/") else { break };
             if to != branch {
-                return Ok(None);
+                break;
             }
-            if from == old {
-                return Ok(Some(line.to_string()));
-            }
+            history.push(Rename {
+                source: from.to_string(),
+                common: self.common.clone(),
+                event: format!("{commit} {entry}"),
+            });
             branch = from;
         }
-        Ok(None)
+        Ok(history)
     }
 
     fn local_command(&self) -> std::process::Command {
@@ -329,14 +349,13 @@ impl Repo {
                 })
                 .filter(|trunk| run(&["rev-parse", "--verify", trunk]).is_some())
                 .any(|trunk| {
-                    run(&["cherry", &trunk, &branch_ref]).is_some_and(|lines| {
-                        !lines.lines().any(|line| line.starts_with('+'))
-                            || run(&["merge-tree", "--write-tree", &trunk, &branch_ref])
-                                .zip(run(&["rev-parse", &format!("{trunk}^{{tree}}")]))
-                                .is_some_and(|(merged, trunk_tree)| {
-                                    merged.trim() == trunk_tree.trim()
-                                })
-                    })
+                    // A partial clone can lack blobs for patch IDs but still have
+                    // both final trees. A clean merge that changes nothing is proof.
+                    run(&["cherry", &trunk, &branch_ref])
+                        .is_some_and(|lines| !lines.lines().any(|line| line.starts_with('+')))
+                        || run(&["merge-tree", "--write-tree", &trunk, &branch_ref])
+                            .zip(run(&["rev-parse", &format!("{trunk}^{{tree}}")]))
+                            .is_some_and(|(merged, trunk_tree)| merged.trim() == trunk_tree.trim())
                 })
     }
 }
@@ -682,6 +701,37 @@ mod tests {
         git(&tmp, &["commit", "-q", "--allow-empty", "-m", "remote only"]);
         let remote = Repo::find(tmp.to_str().unwrap()).unwrap().head("main").unwrap().trim().to_string();
         assert_eq!(copy.commits(vec![local.clone(), remote]), [local]);
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn a_partial_clone_detects_a_squash_without_fetching_missing_files() {
+        let tmp = merged_fixture("partial-squash");
+        git(&tmp, &["config", "uploadpack.allowFilter", "true"]);
+        git(&tmp, &["clone", "-q", "--filter=blob:none", "-o", "storage",
+                    &format!("file://{}", tmp.display()), "copy"]);
+        let copy = tmp.join("copy");
+        let repo = Repo::find(copy.to_str().unwrap()).unwrap();
+        git(&copy, &["config", "user.name", "Test"]);
+        git(&copy, &["config", "user.email", "test@example.invalid"]);
+        git(&copy, &["switch", "-qc", "feat/export"]);
+        for text in ["draft", "done"] {
+            fs::write(copy.join("export"), text).unwrap();
+            git(&copy, &["add", "export"]);
+            git(&copy, &["commit", "-qm", text]);
+        }
+        assert!(!repo.merged_task("feat/export"));
+        fs::write(tmp.join("export"), "trunk draft").unwrap();
+        git(&tmp, &["add", "export"]);
+        git(&tmp, &["commit", "-qm", "other work"]);
+        fs::write(tmp.join("export"), "done").unwrap();
+        fs::write(tmp.join("other"), "trunk only").unwrap();
+        git(&tmp, &["add", "export", "other"]);
+        git(&tmp, &["commit", "-qm", "squash"]);
+        git(&copy, &["fetch", "-q", "storage", "main:main"]);
+        assert!(repo.merged_task("feat/export"));
+        let objects = repo.git_local(&["rev-list", "--objects", "--missing=print", "main"]).unwrap();
+        assert!(objects.lines().any(|l| l.starts_with('?')), "{objects}");
         fs::remove_dir_all(tmp).unwrap();
     }
 

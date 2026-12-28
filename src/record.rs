@@ -391,7 +391,9 @@ pub fn lock_file(dir: &Path) -> std::io::Result<fs::File> {
 }
 
 /// A pending rename maps the Git branch to the name that still owns its history.
-pub fn conflicts(dir: &Path) -> crate::Result<BTreeMap<String, String>> {
+pub type Conflicts = BTreeMap<String, crate::git::Rename>;
+
+pub fn conflicts(dir: &Path) -> crate::Result<Conflicts> {
     match fs::read(dir.join(".conflicts.json")) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
@@ -399,12 +401,17 @@ pub fn conflicts(dir: &Path) -> crate::Result<BTreeMap<String, String>> {
     }
 }
 
+pub fn reserved(pending: &Conflicts, file: &str) -> bool {
+    pending.iter().any(|(to, r)| file == stem(to) || file == stem(&r.source))
+}
+
 /// Neither side of a conflict is safe for automatic recall or retirement.
 pub fn candidates(dir: &Path, paths: impl Iterator<Item = PathBuf>) -> Vec<(PathBuf, Record)> {
     let Ok(pending) = conflicts(dir) else { return vec![] };
     paths.filter_map(|path| {
         let rec = Record::parse(&fs::read_to_string(&path).ok()?);
-        if rec.branch.is_empty() || pending.contains_key(&rec.branch) || pending.values().any(|b| b == &rec.branch) {
+        let file = path.file_stem()?.to_str()?;
+        if rec.branch.is_empty() || reserved(&pending, file) {
             return None;
         }
         Some((path, rec))
