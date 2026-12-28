@@ -11,7 +11,8 @@ pub const RETIRE_SECS: u64 = 7 * 86400;
 const OPENERS: &[&str] = &[
     "hey", "hi", "hello", "there", "thanks", "thank", "you", "ok", "okay", "please", "good", "morning",
     "afternoon", "evening", "quick", "question", "one", "more", "thing", "next", "step", "follow", "up", "also",
-    "so", "now", "well", "sorry", "great", "yes", "no", "sure", "wait", "again", "claude", "codex",
+    "so", "now", "well", "sorry", "great", "yes", "no", "sure", "wait", "again", "claude", "codex", "before", "we",
+    "start",
 ];
 
 /// A task's handoff record (ticket 14). The file is the writer's only state.
@@ -150,16 +151,16 @@ impl Record {
             }
         }
         if full {
-            // Codex Desktop's context above the request is not the task, and would push it past the cut.
-            let task = match typed(ask).trim() {
+            // Codex Desktop's context above the request is not what was asked, and would push it past the cuts.
+            let request = match typed(ask).trim() {
                 "" => ask,
                 request => request,
             };
-            if self.sets_goal(task) {
-                self.goal = cut(task, 300);
+            if self.sets_goal(ask) {
+                self.goal = cut(request, 300);
             }
             if !ask.is_empty() {
-                self.ask = cut(ask, 400);
+                self.ask = cut(request, 400);
             }
             if !answer.is_empty() {
                 self.answer = cut_answer(answer, 1600);
@@ -235,13 +236,16 @@ impl Record {
 
     /// The Goal is the first ask that names a ticket or has 40 or more characters. A Goal that is a question and
     /// names no ticket gives way to the next such ask: a side question came before the task (build step 7). A Goal
-    /// with a task name gives way only to an ask that opens with the same name.
+    /// with a task name gives way only to an ask that opens with the same name, unless a comma follows the name: such
+    /// an opening is a clause, as in "In this repo, is it on?", and not a heading.
     fn sets_goal(&self, ask: &str) -> bool {
         let sets_a_task = ask.chars().count() >= 40 || TICKET.is_match(ask);
         let side_question = !TICKET.is_match(&self.goal) && self.goal.trim_end().ends_with('?');
+        let goal = typed(&self.goal).trim_start();
+        let clause = goal[Self::opening(goal).0.len()..].trim_start().starts_with([',', '，']);
         sets_a_task
             && (self.goal.is_empty() || side_question)
-            && self.task_name().is_none_or(|name| Self::opening(ask).0.to_lowercase() == name)
+            && (clause || self.task_name().is_none_or(|name| Self::opening(typed(ask)).0.to_lowercase() == name))
     }
 
     /// Ticket 13's cut ladder: the generous caps above hold until the body passes 800 tokens, then
@@ -834,6 +838,13 @@ mod tests {
         ask(&mut r, "Why does ABC-12 fail on empty rows?");
         ask(&mut r, work);
         assert_eq!(r.goal, "Why does ABC-12 fail on empty rows?", "a question that names a ticket is the task");
+
+        for side in ["Before we start, is the cleanup setting on?", "In this repo, is the cleanup setting on?"] {
+            let mut r = Record::default();
+            ask(&mut r, side);
+            ask(&mut r, work);
+            assert_eq!(r.goal, work, "{side}: a clause before a comma is no heading that the Goal keeps");
+        }
     }
 
     #[test]

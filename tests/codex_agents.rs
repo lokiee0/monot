@@ -867,6 +867,19 @@ fn a_task_name_is_read_below_the_context_of_codex_desktop() {
     let goal = "Nightly sync. Import new accounts at midnight.";
     w.session(C, true).turn(&w, &wrapped(goal), "Scheduled.");
     assert!(w.record().contains(&format!("## Goal\n{goal}\n")), "{}", w.record());
-    let ctx = w.session(D, true).prompt(&w, &wrapped("Resume nightly sync."));
+    let mut d = w.session(D, true);
+    let ctx = d.prompt(&w, &wrapped("Resume nightly sync."));
     assert!(ctx.contains("## Last answer\nScheduled."), "{ctx}");
+    let change = "Change nightly sync to noon.";
+    d.turn(&w, &wrapped(change), "Done.");
+    assert!(w.record().contains(&format!("## Last ask\n{change}\n")), "{}", w.record());
+}
+
+#[test]
+fn a_short_request_below_the_context_of_codex_desktop_sets_the_goal() {
+    let w = World::new("wrapped-short");
+    let wrapped = |ask: &str| format!("# Context from my IDE setup:\n\n## My request for Codex:\n{ask}");
+    w.session(C, true).turn(&w, &wrapped("Nightly sync. Skip guests."), "Skipped.");
+    let ctx = w.session(D, true).prompt(&w, &wrapped("Resume nightly sync."));
+    assert!(ctx.contains("## Goal\nNightly sync. Skip guests.\n"), "{ctx}");
 }
