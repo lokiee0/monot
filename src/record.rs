@@ -150,8 +150,13 @@ impl Record {
             }
         }
         if full {
-            if self.sets_goal(ask) {
-                self.goal = cut(ask, 300);
+            // Codex Desktop's context above the request is not the task, and would push it past the cut.
+            let task = match typed(ask).trim() {
+                "" => ask,
+                request => request,
+            };
+            if self.sets_goal(task) {
+                self.goal = cut(task, 300);
             }
             if !ask.is_empty() {
                 self.ask = cut(ask, 400);
@@ -236,7 +241,7 @@ impl Record {
         let side_question = !TICKET.is_match(&self.goal) && self.goal.trim_end().ends_with('?');
         sets_a_task
             && (self.goal.is_empty() || side_question)
-            && self.task_name().is_none_or(|name| Self::opening(typed(ask)).0.to_lowercase() == name)
+            && self.task_name().is_none_or(|name| Self::opening(ask).0.to_lowercase() == name)
     }
 
     /// Ticket 13's cut ladder: the generous caps above hold until the body passes 800 tokens, then
@@ -887,6 +892,9 @@ mod tests {
         for (start, want) in [("Nightly sync.", "nightly sync"), ("Catalog import:", "catalog import")] {
             assert_eq!(name(format!("{start} Fix the job.")).as_deref(), Some(want));
         }
+        // A record that holds Codex Desktop's context in its Goal.
+        let wrapped = "<pasted_content># Context from my IDE setup:</pasted_content>\nNightly sync. Fix the job.";
+        assert_eq!(name(wrapped.into()).as_deref(), Some("nightly sync"));
     }
 
     #[test]

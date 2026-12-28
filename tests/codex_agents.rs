@@ -859,8 +859,14 @@ fn a_branch_goes_from_claude_code_to_codex_and_back_to_the_same_open_session() {
 #[test]
 fn a_task_name_is_read_below_the_context_of_codex_desktop() {
     let w = World::new("wrapped-name");
-    let wrapped = |ask: &str| format!("# Context from my IDE setup:\n\n## My request for Codex:\n{ask}");
-    w.session(C, true).turn(&w, &wrapped("Nightly sync. Import new accounts at midnight."), "Scheduled.");
+    // Longer than the 300 characters that a Goal keeps.
+    let tabs = "- src/accounts.py: src/accounts.py\n".repeat(12);
+    let wrapped = |ask: &str| {
+        format!("# Context from my IDE setup:\n\n## Open tabs:\n{tabs}\n## My request for Codex:\n{ask}")
+    };
+    let goal = "Nightly sync. Import new accounts at midnight.";
+    w.session(C, true).turn(&w, &wrapped(goal), "Scheduled.");
+    assert!(w.record().contains(&format!("## Goal\n{goal}\n")), "{}", w.record());
     let ctx = w.session(D, true).prompt(&w, &wrapped("Resume nightly sync."));
     assert!(ctx.contains("## Last answer\nScheduled."), "{ctx}");
 }
