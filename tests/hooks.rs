@@ -366,7 +366,7 @@ fn a_task_name_brings_the_record_to_the_correction_and_the_next_session() {
     let other = "Weekly sync update. Skip guest accounts.";
     assert!(start("B", other).is_none());
     w.turn("B", &[user(other), said("Unrelated.", None)], "");
-    assert!(start("C", "Resume nightly sync for XYZ-99.").is_none());
+    assert!(start("C", "Nightly sync: XYZ-99 next step.").is_none());
     let correction = "Correction for nightly sync. Start at dawn instead.";
     let before = start("D", correction).unwrap_or_default();
     assert!(before.contains("Scheduled for midnight."), "{before}");
@@ -381,8 +381,8 @@ fn a_task_name_brings_the_record_to_the_correction_and_the_next_session() {
 }
 
 #[test]
-fn a_later_correction_can_reach_a_task_without_a_file_in_the_request() {
-    let w = World::new("later-correction");
+fn a_session_without_the_record_leaves_the_answer_and_the_next_one_is_warned() {
+    let w = World::new("unseen-correction");
     w.branch("feat/sync");
     let start = |sid: &str, prompt: &str| {
         w.hook(&["handoff"], sid, json!({"source": "startup"}));
@@ -399,14 +399,13 @@ fn a_later_correction_can_reach_a_task_without_a_file_in_the_request() {
 
     let amend = "Actually, use noon.";
     assert!(start("C", amend).is_none());
-    let mut prompt = user(amend);
-    prompt["timestamp"] = json!("2099-01-01T00:00:00.000Z");
+    // A prompt later than the saved answer: the time does not protect it.
+    let prompt = at(user(amend), "2099-01-01T00:00:00.000Z");
     w.turn("C", &[prompt, said("The nightly_sync() job now runs at noon.", None)], "");
     let latest = start("D", "Continue nightly sync.").unwrap();
-    assert!(latest.contains(&format!("## Last ask\n{amend}\n")), "{latest}");
-    assert!(latest.contains("runs at noon") && !latest.contains("Scheduled for dawn"));
-    assert!(latest.contains(goal));
-    assert!(!latest.contains("later turn"), "{latest}");
+    assert!(latest.contains(&format!("## Last ask\n{change}\n")), "{latest}");
+    assert!(latest.contains("## Last answer\nScheduled for dawn."), "{latest}");
+    assert!(latest.contains(goal) && latest.contains("later turn"), "{latest}");
 }
 
 #[test]
@@ -420,20 +419,60 @@ fn an_unconfirmed_turn_preserves_the_answer_and_warns_on_return() {
     let goal = "Import jobs: run the jobs every ten minutes.";
     assert!(start("A", goal).is_none());
     w.turn("A", &[user(goal), said("Every ten minutes.", None)], "");
-    for (sid, ask, answer, time) in [
-        ("B", "Actually, use five.", "Export jobs now take five.", "2099-01-01T00:00:00Z"),
-        ("C", "Actually, use two.", "Import jobs now take two.", "2001-01-01T00:00:00Z"),
-        ("D", "Actually, use two for XYZ-91.", "Import jobs now take two.", "2099-01-01T00:00:00Z"),
-    ] {
-        assert!(start(sid, ask).is_none());
-        w.turn(sid, &[at(user(ask), time), said(answer, None)], "");
-    }
-    let ctx = start("E", "Resume import jobs.").unwrap();
+    assert!(start("B", "Actually, use two.").is_none());
+    let prompt = at(user("Actually, use two."), "2099-01-01T00:00:00.000Z");
+    w.turn("B", &[prompt, said("Import jobs now take two.", None)], "");
+    let ctx = start("C", "Resume import jobs.").unwrap();
     assert!(ctx.contains("## Last answer\nEvery ten minutes."), "{ctx}");
     assert!(ctx.contains("later turn") && ctx.contains("history"), "{ctx}");
-    w.turn("E", &[user("Keep ten."), said("Confirmed.", None)], "");
-    let next = start("F", "Resume import jobs.").unwrap();
+    w.turn("C", &[user("Keep ten."), said("Confirmed.", None)], "");
+    let next = start("D", "Resume import jobs.").unwrap();
     assert!(!next.contains("later turn") && next.contains("Confirmed."), "{next}");
+}
+
+#[test]
+fn a_greeting_at_the_start_of_the_goal_is_no_task_name() {
+    let w = World::new("greeting");
+    w.branch("feat/sync");
+    // 40 characters or more, so that the ask sets the Goal.
+    let goal = "Hey Claude, fix the sync job before the nightly run.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Fixed.", None)], "");
+    assert!(w.record("feat--sync").unwrap().contains(&format!("## Goal\n{goal}\n")));
+    start(&w, "B");
+    assert!(w.pushed("B", "Hey Claude, what does lint say?").is_none());
+}
+
+#[test]
+fn a_correction_leaves_the_task_name_in_the_goal() {
+    let w = World::new("goal-name");
+    w.branch("feat/sync");
+    let goal = "Nightly sync: when should we run the account import?";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("At midnight.", None)], "");
+    start(&w, "B");
+    assert!(w.pushed("B", "Resume nightly sync.").is_some());
+    let change = "Actually, use quarter past six in the morning.";
+    w.turn("B", &[user(change), said("At 06:15.", None)], "");
+    start(&w, "C");
+    let ctx = w.pushed("C", "Resume nightly sync.").unwrap();
+    assert!(ctx.contains(&format!("## Goal\n{goal}\n")), "{ctx}");
+    assert!(ctx.contains(&format!("## Last ask\n{change}\n")), "{ctx}");
+}
+
+#[test]
+fn a_turn_with_no_reply_brings_no_caution() {
+    let w = World::new("empty-reply");
+    w.branch("feat/sync");
+    let goal = "Nightly sync: import new accounts at midnight.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+    w.turn("A", &[user("Use dawn instead.")], "");
+    start(&w, "B");
+    let ctx = w.pushed("B", "Resume nightly sync.").unwrap();
+    assert!(ctx.contains("## Last ask\nUse dawn instead.\n"), "{ctx}");
+    assert!(ctx.contains("## Last answer\nScheduled for midnight."), "{ctx}");
+    assert!(!ctx.contains("later turn"), "{ctx}");
 }
 
 #[test]

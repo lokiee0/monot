@@ -855,3 +855,12 @@ fn a_branch_goes_from_claude_code_to_codex_and_back_to_the_same_open_session() {
     assert_eq!(w.pushes(&a), ["return"]);
     assert_eq!(w.pushes(&c), ["alias", "return"]);
 }
+
+#[test]
+fn a_task_name_is_read_below_the_context_of_codex_desktop() {
+    let w = World::new("wrapped-name");
+    let wrapped = |ask: &str| format!("# Context from my IDE setup:\n\n## My request for Codex:\n{ask}");
+    w.session(C, true).turn(&w, &wrapped("Nightly sync. Import new accounts at midnight."), "Scheduled.");
+    let ctx = w.session(D, true).prompt(&w, &wrapped("Resume nightly sync."));
+    assert!(ctx.contains("## Last answer\nScheduled."), "{ctx}");
+}

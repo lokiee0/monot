@@ -1412,7 +1412,8 @@ fn read_record(path: &Path) -> Result<Option<Record>> {
     }
 }
 
-/// An unseen record gets only identifiers unless a newer correction can be tied to its task.
+/// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
+/// so the record's last ask and answer stay the earlier session's until the push.
 fn write_record(
     repo: &git::Repo,
     branch: &str,
@@ -1495,7 +1496,7 @@ fn write_record(
         return Ok(());
     }
     let fresh = old.is_none();
-    let known_record = fresh || seen(s, &address);
+    let full = fresh || seen(s, &address);
     let waiting = s["waiting"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
     let now = record::iso_ms(now_ms());
     if current && !holds
@@ -1528,17 +1529,8 @@ fn write_record(
         out
     };
     found.commands = found.commands.iter().map(|c| clean(c, "command")).collect();
-    let reply = turn.answer();
-    let full = known_record
-        || (turn.real
-            && !turn.relayed
-            && turn.ask.chars().count() < PASTED_CHARS
-            && rec.folder == repo.folder.to_string_lossy()
-            && found.aliases.iter().all(|t| rec.aliases.contains(t))
-            && turn::ms_of(rec.written()).is_some_and(|t| turn.at > t)
-            && rec.confirms_correction(&turn.ask, &reply));
     let ask = if full && turn.real { clean(&turn.ask, "last_ask") } else { String::new() };
-    let answer = if full { clean(&reply, "last_answer") } else { String::new() };
+    let answer = if full { clean(&turn.answer(), "last_answer") } else { String::new() };
     rec.merge(&found, &ask, &answer, full, sid, &now);
     if holds {
         s["waiting"] = json!(rec.render());

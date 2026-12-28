@@ -6,6 +6,13 @@ use std::path::{Path, PathBuf};
 /// 800 tokens at 2.6 characters a token, the median over 727 text-only replies in Claude 5 transcripts here.
 const BUDGET_CHARS: usize = 2080;
 pub const RETIRE_SECS: u64 = 7 * 86400;
+/// Words of a greeting or a filler, and the agents' names. A heading made only of these is no task name.
+// ken: a word list; an opener with a word that is not here still becomes a name.
+const OPENERS: &[&str] = &[
+    "hey", "hi", "hello", "there", "thanks", "thank", "you", "ok", "okay", "please", "good", "morning",
+    "afternoon", "evening", "quick", "question", "one", "more", "thing", "next", "step", "follow", "up", "also",
+    "so", "now", "well", "sorry", "great", "yes", "no", "sure", "wait", "again", "claude", "codex",
+];
 
 /// A task's handoff record (ticket 14). The file is the writer's only state.
 #[derive(Default)]
@@ -134,6 +141,9 @@ impl Record {
         if self.answered_at.is_empty() && !self.answer.is_empty() {
             self.answered_at = self.updated_at.clone();
         }
+        // A turn with no reply, of a session that has the record, leaves `updated_at` level with `answered_at`:
+        // moving it alone would show the caution of a partial merge.
+        let level = !self.answered_at.is_empty() && self.updated_at == self.answered_at;
         for a in &found.aliases {
             if !self.aliases.contains(a) {
                 self.aliases.push(a.clone());
@@ -185,7 +195,9 @@ impl Record {
         if !self.writers.iter().any(|w| w == session) {
             self.writers.push(session.to_string());
         }
-        self.updated_at = now.to_string();
+        if !(full && answer.is_empty() && level) {
+            self.updated_at = now.to_string();
+        }
         self.fit();
     }
 
@@ -217,11 +229,14 @@ impl Record {
     }
 
     /// The Goal is the first ask that names a ticket or has 40 or more characters. A Goal that is a question and
-    /// names no ticket gives way to the next such ask: a side question came before the task (build step 7).
+    /// names no ticket gives way to the next such ask: a side question came before the task (build step 7). A Goal
+    /// with a task name gives way only to an ask that opens with the same name.
     fn sets_goal(&self, ask: &str) -> bool {
         let sets_a_task = ask.chars().count() >= 40 || TICKET.is_match(ask);
         let side_question = !TICKET.is_match(&self.goal) && self.goal.trim_end().ends_with('?');
-        sets_a_task && (self.goal.is_empty() || side_question)
+        sets_a_task
+            && (self.goal.is_empty() || side_question)
+            && self.task_name().is_none_or(|name| Self::opening(typed(ask)).0.to_lowercase() == name)
     }
 
     /// Ticket 13's cut ladder: the generous caps above hold until the body passes 800 tokens, then
@@ -369,41 +384,29 @@ impl Record {
     }
 
     fn task_name(&self) -> Option<String> {
-        let (name, details) = Self::opening(&self.goal);
+        let (name, details) = Self::opening(typed(&self.goal));
         if details.is_empty() || name.split_whitespace().nth(1).is_none()
             || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
         {
             return None;
         }
-        Some(name.to_lowercase())
+        let name = name.to_lowercase();
+        let opener = name.split([' ', '-', '_']).all(|w| w.is_empty() || OPENERS.contains(&w));
+        (!opener).then_some(name)
     }
 
     // Require the whole name in a continuation or update, not a mention in another request.
     fn names_task(&self, text: &str) -> bool {
         let Some(name) = self.task_name() else { return false };
-        let request = Self::opening(text).0.to_lowercase();
+        // Codex Desktop puts the IDE's context above what the person typed.
+        let at = if crate::codex() { crate::codex::request_at(text) } else { 0 };
+        let request = Self::opening(&text[at..]).0.to_lowercase();
         let prefixes = ["resume ", "continue ", "pick up ", "back to ",
                         "correction for ", "correction to ", "update for ", "update on "];
         request == name
             || prefixes.iter().any(|prefix| request.strip_prefix(prefix) == Some(&name))
             || [" update", " correction"].iter().any(|suffix| request.strip_suffix(suffix) == Some(&name))
             || request.strip_prefix(&format!("change {name} to ")).is_some_and(|value| !value.is_empty())
-    }
-
-    // "Actually, use X" alone does not identify a task. The reply must tie X to the saved task.
-    pub fn confirms_correction(&self, ask: &str, answer: &str) -> bool {
-        let ask = ask.trim().trim_end_matches('.').to_lowercase();
-        let Some(value) = ask.strip_prefix("actually, use ")
-            .or_else(|| ask.strip_prefix("actually use "))
-            .or_else(|| ask.strip_prefix("use ")?.strip_suffix(" instead"))
-        else { return false };
-        let value = value.trim().trim_matches('`');
-        if value.is_empty() || !value.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')) {
-            return false;
-        }
-        let Some(name) = self.task_name() else { return false };
-        let answer = answer.to_lowercase();
-        whole_in(&answer, value) && (whole_in(&answer, &name) || whole_in(&answer, &name.replace(' ', "_")))
     }
 
     /// The File route's test: one of the record's paths, resolved through its own folder, is `file`, or `body` (the
@@ -424,6 +427,13 @@ impl Record {
         }
         spellings.iter().any(|s| whole_in(body, s))
     }
+}
+
+/// The text after the block that `codex::marked` puts around what the person did not type.
+fn typed(text: &str) -> &str {
+    text.strip_prefix("<pasted_content>")
+        .and_then(|t| t.split_once("</pasted_content>"))
+        .map_or(text, |(_, typed)| typed)
 }
 
 /// The session's coding agent, as `answered_by` names it.
@@ -869,17 +879,14 @@ mod tests {
     }
 
     #[test]
-    fn a_short_correction_needs_the_task_and_value_in_the_answer() {
-        let r = Record { goal: "Asset format: export icons as PNG.".into(), ..Default::default() };
-        let yes = "Asset format now uses SVG.";
-        assert!(r.confirms_correction("Actually use SVG.", yes));
-        assert!(r.confirms_correction("Use `SVG` instead.", "asset_format returns SVG"));
-        assert!(!r.confirms_correction("Actually, use SVG.", "Asset format now uses SVGZ."));
-        assert!(!r.confirms_correction("Actually, use SVG.", "Other_asset_format returns SVG."));
-        assert!(!r.confirms_correction("Actually, use SVG.", "Understood."));
-        assert!(!r.confirms_correction("Actually, use SVG?", yes));
-        assert!(!r.confirms_correction("Compare SVG and PNG.", yes));
-        assert!(!r.confirms_correction("<pasted_content>Actually use SVG.</pasted_content>", yes));
+    fn a_greeting_or_a_filler_is_no_task_name() {
+        let name = |goal: String| Record { goal, ..Default::default() }.task_name();
+        for start in ["Hey Claude,", "Quick question:", "One more thing.", "Thank you.", "Quick follow-up:"] {
+            assert_eq!(name(format!("{start} fix the sync job.")), None, "{start}");
+        }
+        for (start, want) in [("Nightly sync.", "nightly sync"), ("Catalog import:", "catalog import")] {
+            assert_eq!(name(format!("{start} Fix the job.")).as_deref(), Some(want));
+        }
     }
 
     #[test]
