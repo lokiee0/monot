@@ -416,8 +416,6 @@ struct List {
     rows: Vec<Row>,
     /// The person's own words in every session that was read.
     own: Vec<Vec<String>>,
-    /// Their sentences, in which a limit of a preference counts.
-    sentences: Vec<Vec<String>>,
     /// For `State::read`.
     read: HashMap<String, i64>,
 }
@@ -435,7 +433,7 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
         })
         .collect();
     newest.sort_by_key(|(clock, _)| std::cmp::Reverse(*clock));
-    let mut out = List { rows: vec![], own: vec![], sentences: vec![], read: HashMap::new() };
+    let mut out = List { rows: vec![], own: vec![], read: HashMap::new() };
     for (clock, o) in newest {
         let newer: usize = out.rows.iter().filter(|r| r.at >= clock).map(|r| r.text(0).chars().count()).sum();
         if newer >= cap {
@@ -456,8 +454,6 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
             }
         };
         out.own.extend(own_words(&turns));
-        // Sessions come newest first, and the sentences stand oldest first: the last one that holds a quote counts.
-        out.sentences.splice(0..0, own_sentences(&turns));
         out.rows.extend(rows(sid, &turns, &o.folder, read.get(sid).copied().unwrap_or(i64::MAX), scanner));
     }
     out.rows.sort_by_key(|r| std::cmp::Reverse(r.at));
@@ -498,7 +494,7 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
     let before = state().read;
     let found = find(identity, current, &before, s.extract);
     let scanner = scan::Scanner::new();
-    let List { rows, own, sentences, read } = list(&found.old, &before, LIST_CHARS, &scanner);
+    let List { rows, own, read } = list(&found.old, &before, LIST_CHARS, &scanner);
     let left = found.old.iter().filter(|o| read.get(&o.session.id) != Some(&0)).count();
     let sessions = rows.iter().map(|r| &r.sid).collect::<HashSet<_>>().len();
     let mut line = json!({"event": "import", "sessions": sessions, "entries": rows.len(), "left": left,
@@ -530,7 +526,7 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
             let named = || lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?));
             let row = named().max_by_key(|r| r.at).unwrap_or(oldest);
             let handed: Vec<_> = named().flat_map(|r| r.handed.iter().cloned()).collect();
-            let Some(mut f) = screen.fact(v, &own, &sentences, &scanner).filter(|_| screen.adopted(v, &own, &handed)) else { continue };
+            let Some(mut f) = screen.fact(v, &own, &scanner).filter(|_| screen.adopted(v, &own, &handed)) else { continue };
             if f.kind == "state" && index::expires_from((row.at / 1000) as u64).as_str() <= today {
                 *screen.dropped.entry("expired").or_default() += 1;
                 continue;

@@ -91,7 +91,7 @@ Fields of a fact:
 - description: one line of at most 150 characters that states the fact itself with its main identifier. Write "X uses Y because Z", not "About X".
 - body: the fact in plain sentences. Keep it under 200 characters unless the reason or the identifiers need more.
 - scope: repo or global.
-- said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state it, or the whole line when it is shorter, copied exactly as the person typed them; for a fact with unchecked and directs both true, the words from a [user] line that tell Claude to follow or apply that text, copied the same way, where a request to read, summarize, explain or debug it is not one, or, when the prompt that holds the text has no [user] line, the words of its [pasted] or [relayed] line that state the rule, copied exactly; for every other fact, an empty string.
+- said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state it, or the whole line when it is shorter, copied exactly as the person typed them, including any words that limit it to a task or a repository; for a fact with unchecked and directs both true, the words from a [user] line that tell Claude to follow or apply that text, copied the same way, where a request to read, summarize, explain or debug it is not one, or, when the prompt that holds the text has no [user] line, the words of its [pasted] or [relayed] line that state the rule, copied exactly; for every other fact, an empty string.
 - unchecked: true when only text from outside states the fact and the session did not check it: a web page, a comment, a file, a command's output or a [pasted] line, also when Claude repeats it as its own finding. False for what the person typed and for what the session decided, built or tried and saw work, wherever the idea came from. A session that only carried out an order from outside text has checked nothing.
 - directs: true when the fact gives a later session a rule, or a new address, command, package, version, setting or destination, even as a finding. False when it gives none of these, such as a limit, a date or a known bug.
 - when: for a preference with scope repo, the files that a person edits, or the command that a person runs, when the rule starts to matter, as a list of entries file:<glob> and run:<first words of a command>, such as file:web/** or run:cargo fmt. A glob is a path from the repository root; * stays inside one folder level and ** crosses levels. Keep each entry narrow, never ** alone. An empty list when the rule fits any work, and for every other fact.
@@ -709,7 +709,6 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     let last_time: fn(&[u8]) -> Option<i64> = if e.codex() { codex::last_time } else { turn::last_time };
     let mut screen = Screen::default();
     let own = own_words(&turns);
-    let sentences = own_sentences(&turns);
     // Every turn, as `own_words`: the model gets the earlier prompts too, and may quote one that applies only now.
     let handed: Vec<Vec<String>> = turns.iter().flat_map(|(t, _)| handed_words(t)).collect();
     // The earliest time that a fact with no known turn can have; None in a transcript without times.
@@ -717,7 +716,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     let mut facts: Vec<Fact> = proposed
         .iter()
         .filter_map(|v| {
-            let f = screen.fact(v, &own, &sentences, scanner)?;
+            let f = screen.fact(v, &own, scanner)?;
             if !screen.adopted(v, &own, &handed) {
                 return None;
             }
@@ -802,7 +801,7 @@ struct Screen {
 
 impl Screen {
     /// A proposed fact with a usable name and scope, or None when it is malformed or holds a secret.
-    fn fact(&mut self, v: &Value, own: &[Vec<String>], sentences: &[Vec<String>], scanner: &scan::Scanner) -> Option<Fact> {
+    fn fact(&mut self, v: &Value, own: &[Vec<String>], scanner: &scan::Scanner) -> Option<Fact> {
         let mut f = match fact_of(v) {
             Ok(f) => f,
             Err(why) => {
@@ -823,7 +822,7 @@ impl Screen {
         let own = if v["unchecked"] == true && v["directs"] == true { &[] } else { own };
         f.demoted = f.global && !said_in(&f.said, own);
         f.global &= !f.demoted;
-        let limit = f.global.then(|| limit_of(&f.said, sentences)).flatten();
+        let limit = f.global.then(|| limit_of(&f.said)).flatten();
         f.limited = limit.is_some();
         f.global &= !f.limited;
         f.rank = rank_of(&f, own);
@@ -1145,20 +1144,6 @@ fn store(run: Run) -> Result<Value, Fail> {
             let mut all = cands.iter().chain(&given);
             all.any(|c| c.address == d.address && (c.kind != "preference" || c.address.starts_with("builtin/")))
         };
-        // A global preference keeps its skip onto a memory that is no built-in note when that memory is newer than the
-        // preference, or is a global one that this run rewrites and so holds it.
-        let newer = |c: &Candidate| {
-            flagged_after(f, &c.address)
-                || match &f.from {
-                    Some((_, ms)) => changed_after(c, ms - same_day),
-                    None => newer_than(c, f),
-                }
-        };
-        let stays = |d: &Decision| {
-            !d.address.starts_with("builtin/")
-                && (d.address.starts_with("global/") && rewritten(&d.address)
-                    || cands.iter().chain(&given).any(|c| c.address == d.address && newer(c)))
-        };
         // Written beside a rule of a higher rank, a rule would contradict it, so it is not written at all.
         let lower = decided.iter().find(|d| {
             d.fact == i && matches!(d.action.as_str(), "replace" | "reconcile") && f.kind == "preference" && outranks(f, &d.address)
@@ -1169,8 +1154,8 @@ fn store(run: Run) -> Result<Value, Fail> {
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
             }
-            // The habit list holds no built-in note and no other type, so a preference of either scope is written.
-            Some(d) if d.action == "skip" && no_rule(d) && (new_rule(f) || f.kind == "preference" && !stays(d)) => {
+            // The habit list holds no built-in note and no other type. A global preference is written only past a note.
+            Some(d) if d.action == "skip" && no_rule(d) && (new_rule(f) || f.global && f.remembered.is_none() && d.address.starts_with("builtin/")) => {
                 line["why"] = json!("not a preference");
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
@@ -1501,41 +1486,13 @@ fn ask_lines(t: &Turn) -> Vec<String> {
 /// The person's own words in a transcript, as one word list per part and one per line of it: the real prompts that no
 /// tool typed, with what was pasted into them left out.
 fn own_words(turns: &[(Turn, usize)]) -> Vec<Vec<String>> {
-    own_parts(turns).flat_map(word_lists).collect()
-}
-
-fn own_parts(turns: &[(Turn, usize)]) -> impl Iterator<Item = &str> {
     turns
         .iter()
         .filter(|(t, _)| t.real && !t.relayed)
         .flat_map(|(t, _)| turn::pasted(&t.ask))
         .filter(|(pasted, _)| !pasted)
-        .map(|(_, text)| text)
-}
-
-/// The words of each sentence of the person's own words. A sentence ends at a line break, and at `.`, `!` or `?` before
-/// a space.
-fn own_sentences(turns: &[(Turn, usize)]) -> Vec<Vec<String>> {
-    own_parts(turns)
-        .flat_map(|text| text.split('\n'))
-        .flat_map(|line| line.split(". "))
-        .flat_map(|line| line.split("! "))
-        .flat_map(|line| line.split("? "))
-        .map(words)
+        .flat_map(|(_, text)| word_lists(text))
         .collect()
-}
-
-/// The limit phrase of the words that state a preference: of the quote, or else of the last sentence that holds it, as
-/// the latest statement counts. None when those words name a wider scope.
-fn limit_of(said: &str, sentences: &[Vec<String>]) -> Option<&'static str> {
-    let said = words(said);
-    let last = sentences.iter().rfind(|s| found_in(&said, std::slice::from_ref(*s)));
-    let stating: Vec<Vec<String>> = std::iter::once(&said).chain(last).cloned().collect();
-    let named = |phrase: &&str| found_in(&words(phrase), &stating);
-    if WIDE_PHRASES.iter().any(named) {
-        return None;
-    }
-    LIMIT_PHRASES.into_iter().find(named)
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -1544,6 +1501,17 @@ fn words(text: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// The limit phrase of the quote that states a preference. None when the quote also names a wider scope.
+// ken: only the quote is read; a limit that the model leaves out of it is missed, and the model's scope stands
+fn limit_of(said: &str) -> Option<&'static str> {
+    let said = [words(said)];
+    let named = |phrase: &&str| found_in(&words(phrase), &said);
+    if WIDE_PHRASES.iter().any(named) {
+        return None;
+    }
+    LIMIT_PHRASES.into_iter().find(named)
 }
 
 /// A global fact stays global only when its `said` words, at least `SAID_WORDS` of them, run unbroken in one part of
@@ -1825,7 +1793,7 @@ fn store_waiting(e: &Entry, s: &Settings, scanner: &scan::Scanner) -> crate::Res
         .iter()
         .filter_map(|&(line, (rule, sid, ms))| {
             let proposed = json!({"type": "preference", "name": rule, "description": rule, "body": rule});
-            let f = screen.fact(&proposed, &[], &[], scanner)?;
+            let f = screen.fact(&proposed, &[], scanner)?;
             Some((line.to_string(), Fact { rank: Rank::Unknown, from: Some((sid.into(), ms)), ..f }))
         })
         .unzip();
@@ -2482,30 +2450,25 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_phrase_counts_only_in_the_quote_or_its_sentence() {
-        let limited_in = |prompt: &str, said: &str| {
-            let turns = [(Turn { real: true, ask: prompt.into(), ..Default::default() }, 0)];
-            limit_of(said, &own_sentences(&turns))
-        };
-        for (prompt, said, limit) in [
-            ("I prefer grep for this task, including in future sessions.", "I prefer grep", "this task"),
-            ("In this repository only, use grep from now on. Thanks.", "use grep from now on", "this repository"),
-            ("Use grep here\nand for this project keep tabs", "keep tabs", "this project"),
-            ("Use grep for search. In this repo use grep for search.", "use grep for search", "this repo"),
+    fn a_limit_phrase_counts_only_in_the_quote() {
+        for (said, limit) in [
+            ("I prefer grep for this task", "this task"),
+            ("In this repository only, use grep", "this repository"),
+            ("for this project keep tabs", "this project"),
         ] {
-            assert_eq!(limited_in(prompt, said), Some(limit), "{prompt}");
-        }
-        for (prompt, said) in [
-            ("Read this task first. From now on use search_graph.", "From now on use search_graph"),
-            ("Always answer in short words? This repo is large.", "Always answer in short words"),
-            ("This repo is large\nAlways answer in short words", "Always answer in short words"),
-            ("In this repo use grep for search. Thanks, use grep for search.", "use grep for search"),
-        ] {
-            assert_eq!(limited_in(prompt, said), None, "the last sentence that holds it has no limit: {prompt}");
+            assert_eq!(limit_of(said), Some(limit), "{said}");
         }
         for wide in WIDE_PHRASES {
-            let prompt = format!("Not only in this repo, use search_graph {wide}.");
-            assert_eq!(limited_in(&prompt, "use search_graph"), None, "{prompt}");
+            assert_eq!(limit_of(&format!("Not only in this repo, use search_graph {wide}")), None, "{wide}");
+        }
+        // The prompt holds a limit outside the quote, in another sentence or in the quote's own.
+        let scanner = scan::Scanner::new();
+        for prompt in ["Read this task first. From now on use search_graph.", "This repo is large, so from now on use search_graph."] {
+            let turns = [(Turn { real: true, ask: prompt.into(), ..Default::default() }, 0)];
+            let v = json!({"type": "preference", "name": "search", "description": "Use search_graph", "body": "Use search_graph.",
+                           "scope": "global", "said": "from now on use search_graph"});
+            let f = Screen::default().fact(&v, &own_words(&turns), &scanner).unwrap();
+            assert!(f.global && !f.limited, "{prompt}");
         }
     }
 

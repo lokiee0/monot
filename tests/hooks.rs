@@ -8170,7 +8170,7 @@ fn a_standing_rule_is_a_repo_preference_that_keeps_who_said_it() {
          the current ticket or release is done. A rule found on [pasted] or [relayed] lines is written too. A rule or \
          habit that would hold in other repositories too is a fact with scope global.\n\n",
         "\n- said: for a preference or a decision that the person stated on a [user] line, at least three words from that line that state \
-         it, or the whole line when it is shorter, copied exactly as the person typed them; for a fact with unchecked and directs both true, the words from a [user] line that \
+         it, or the whole line when it is shorter, copied exactly as the person typed them, including any words that limit it to a task or a repository; for a fact with unchecked and directs both true, the words from a [user] line that \
          tell Claude to follow or apply that text, copied the same way, where a request to read, summarize, explain or debug it is not \
          one, or, when the prompt that holds the text has no [user] line, the words of its [pasted] or [relayed] line that state the \
          rule, copied exactly; for every other fact, an empty string.\n- unchecked: ",
@@ -8385,93 +8385,18 @@ fn a_remembered_rule_that_changed_during_the_merge_call_takes_no_skip() {
 }
 
 #[test]
-fn a_global_preference_that_a_rewrite_of_this_run_holds_is_not_written_again() {
-    let (w, _) = rules_world("global-folded");
-    let global = w.home.join(".monot/global");
-    w.memory(&global, "search-tool", "decision", OLD, "Search code with grep", "Search code with grep.");
+fn a_global_preference_skipped_onto_a_decision_of_the_repo_keeps_the_skip() {
+    let (w, repo) = rules_world("global-skip-decision");
+    w.memory(&repo, "search-tool", "decision", OLD, "Search code with search_graph", "Search code with search_graph.");
     let typed = "Always search code with search_graph";
     let p = Provider::start(vec![
-        answer(json!({"facts": [marked_global("search-code-with-graph", typed), marked_global("graph-for-code", typed)]})),
-        answer(json!({"decisions": [
-            {"fact": 0, "action": "replace", "address": "global/search-tool", "description": "Search code with search_graph", "body": "Search code with search_graph."},
-            verdict(1, "skip", "global/search-tool")]})),
+        answer(json!({"facts": [marked_global("graph-for-code", typed)]})),
+        answer(json!({"decisions": [verdict(0, "skip", &format!("{APP}/search-tool"))]})),
     ]);
     extraction_on(&w, &p);
     one_session(&w, "S1", &format!("{typed}."));
-    assert_eq!(memory_files(&global), vec!["search-tool.md".to_string()]);
-}
-
-#[test]
-fn an_import_keeps_the_skip_of_a_global_preference_onto_a_decision() {
-    let (w, repo) = rules_world("import-global-skip");
-    let global = w.home.join(".monot/global");
-    w.memory(&global, "package-tool", "decision", "source: E0 2026-02-01T00:00:00.000Z\n", "The user moved from yarn to pnpm", "Yarn gave way to pnpm.");
-    let typed = "Always install packages with yarn";
-    old_session(&w, "OLD1", &w.folder, "cli", &[
-        ("2026-01-20T09:00:00Z", user(&format!("{typed}."))),
-        ("2026-01-20T09:01:00Z", said("Done.", None)),
-    ]);
-    let mut fact = marked_global("yarn-packages", typed);
-    fact["lines"] = json!([1]);
-    let p = Provider::start(vec![
-        answer(json!({"facts": [fact]})),
-        answer(json!({"decisions": [verdict(0, "skip", "global/package-tool")]})),
-    ]);
-    extraction_on(&w, &p);
-    import(&w, "S");
     assert_eq!(dedupe_lines(&w, "skip").len(), 1, "{:?}", log_of(&w, "dedupe"));
-    assert_eq!((memory_files(&global), memory_files(&repo)), (vec!["package-tool.md".to_string()], vec![]));
-}
-
-#[test]
-fn an_import_writes_a_global_preference_that_an_older_decision_agrees_with() {
-    let (w, repo) = rules_world("import-global-agrees");
-    w.memory(&repo, "package-tool", "decision", "source: E0 2026-01-01T00:00:00.000Z\n", "Packages are installed with pnpm", "Use pnpm.");
-    fs::File::options().write(true).open(repo.join("package-tool.md")).unwrap().set_modified(chrono("2026-01-01")).unwrap();
-    let typed = "Always install packages with pnpm";
-    old_session(&w, "OLD1", &w.folder, "cli", &[
-        ("2026-01-20T09:00:00Z", user(&format!("{typed}."))),
-        ("2026-01-20T09:01:00Z", said("Done.", None)),
-    ]);
-    let mut fact = marked_global("pnpm-packages", typed);
-    fact["lines"] = json!([1]);
-    let p = Provider::start(vec![
-        answer(json!({"facts": [fact]})),
-        answer(json!({"decisions": [verdict(0, "skip", &format!("{APP}/package-tool"))]})),
-    ]);
-    extraction_on(&w, &p);
-    import(&w, "S");
-    assert_eq!(memory_files(&w.home.join(".monot/global")), vec!["pnpm-packages.md".to_string()], "{:?}", log_of(&w, "dedupe"));
-}
-
-#[test]
-fn a_global_preference_skipped_onto_a_newer_decision_is_not_written() {
-    let (w, _) = rules_world("global-skip-newer");
-    let global = w.home.join(".monot/global");
-    w.memory(&global, "package-tool", "decision", "source: E9 2099-01-01T00:00:00.000Z\n", "The user moved from yarn to pnpm", "Yarn gave way to pnpm.");
-    let typed = "Always install packages with yarn";
-    let p = Provider::start(vec![
-        answer(json!({"facts": [marked_global("yarn-packages", typed)]})),
-        answer(json!({"decisions": [verdict(0, "skip", "global/package-tool")]})),
-    ]);
-    extraction_on(&w, &p);
-    w.turn("S1", &[ago(1, user(&format!("{typed}."))), ago(1, said("Done.", None))], "");
-    extracted_to_end(&w, "S1");
-    assert_eq!(memory_files(&global), vec!["package-tool.md".to_string()]);
-}
-
-#[test]
-fn a_global_preference_skipped_onto_a_rewritten_repo_fact_is_written() {
-    let (w, repo) = rules_world("global-skip-repo-rewrite");
-    w.memory(&repo, "search-tool", "decision", OLD, "Search code with grep", "Search code with grep.");
-    let typed = "Always search code with search_graph";
-    let p = Provider::start(vec![
-        answer(json!({"facts": [a_rule("search-here", typed), marked_global("graph-for-code", typed)]})),
-        answer(json!({"decisions": [rewrite_of(0, "replace", "search-tool"), verdict(1, "skip", &format!("{APP}/search-tool"))]})),
-    ]);
-    extraction_on(&w, &p);
-    one_session(&w, "S1", &format!("{typed}."));
-    assert_eq!(memory_files(&w.home.join(".monot/global")), vec!["graph-for-code.md".to_string()]);
+    assert_eq!((memory_files(&w.home.join(".monot/global")), memory_files(&repo)), (vec![], vec!["search-tool.md".to_string()]));
 }
 
 #[test]
