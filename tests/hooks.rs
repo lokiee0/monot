@@ -8424,6 +8424,57 @@ fn an_import_keeps_the_skip_of_a_global_preference_onto_a_decision() {
 }
 
 #[test]
+fn an_import_writes_a_global_preference_that_an_older_decision_agrees_with() {
+    let (w, repo) = rules_world("import-global-agrees");
+    w.memory(&repo, "package-tool", "decision", "source: E0 2026-01-01T00:00:00.000Z\n", "Packages are installed with pnpm", "Use pnpm.");
+    fs::File::options().write(true).open(repo.join("package-tool.md")).unwrap().set_modified(chrono("2026-01-01")).unwrap();
+    let typed = "Always install packages with pnpm";
+    old_session(&w, "OLD1", &w.folder, "cli", &[
+        ("2026-01-20T09:00:00Z", user(&format!("{typed}."))),
+        ("2026-01-20T09:01:00Z", said("Done.", None)),
+    ]);
+    let mut fact = marked_global("pnpm-packages", typed);
+    fact["lines"] = json!([1]);
+    let p = Provider::start(vec![
+        answer(json!({"facts": [fact]})),
+        answer(json!({"decisions": [verdict(0, "skip", &format!("{APP}/package-tool"))]})),
+    ]);
+    extraction_on(&w, &p);
+    import(&w, "S");
+    assert_eq!(memory_files(&w.home.join(".monot/global")), vec!["pnpm-packages.md".to_string()], "{:?}", log_of(&w, "dedupe"));
+}
+
+#[test]
+fn a_global_preference_skipped_onto_a_newer_decision_is_not_written() {
+    let (w, _) = rules_world("global-skip-newer");
+    let global = w.home.join(".monot/global");
+    w.memory(&global, "package-tool", "decision", "source: E9 2099-01-01T00:00:00.000Z\n", "The user moved from yarn to pnpm", "Yarn gave way to pnpm.");
+    let typed = "Always install packages with yarn";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [marked_global("yarn-packages", typed)]})),
+        answer(json!({"decisions": [verdict(0, "skip", "global/package-tool")]})),
+    ]);
+    extraction_on(&w, &p);
+    w.turn("S1", &[ago(1, user(&format!("{typed}."))), ago(1, said("Done.", None))], "");
+    extracted_to_end(&w, "S1");
+    assert_eq!(memory_files(&global), vec!["package-tool.md".to_string()]);
+}
+
+#[test]
+fn a_global_preference_skipped_onto_a_rewritten_repo_fact_is_written() {
+    let (w, repo) = rules_world("global-skip-repo-rewrite");
+    w.memory(&repo, "search-tool", "decision", OLD, "Search code with grep", "Search code with grep.");
+    let typed = "Always search code with search_graph";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [a_rule("search-here", typed), marked_global("graph-for-code", typed)]})),
+        answer(json!({"decisions": [rewrite_of(0, "replace", "search-tool"), verdict(1, "skip", &format!("{APP}/search-tool"))]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", &format!("{typed}."));
+    assert_eq!(memory_files(&w.home.join(".monot/global")), vec!["graph-for-code.md".to_string()]);
+}
+
+#[test]
 fn a_global_preference_skipped_against_a_built_in_note_is_written() {
     let (w, _) = rules_world("global-rule-skip");
     w.memory(&w.builtin_dir(), "api-style", "feedback", "", "The house style rule for the api", "The house style rule for the api.");

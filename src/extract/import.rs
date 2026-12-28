@@ -456,7 +456,8 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
             }
         };
         out.own.extend(own_words(&turns));
-        out.sentences.extend(own_sentences(&turns));
+        // Sessions come newest first, and the sentences stand oldest first: the last one that holds a quote counts.
+        out.sentences.splice(0..0, own_sentences(&turns));
         out.rows.extend(rows(sid, &turns, &o.folder, read.get(sid).copied().unwrap_or(i64::MAX), scanner));
     }
     out.rows.sort_by_key(|r| std::cmp::Reverse(r.at));

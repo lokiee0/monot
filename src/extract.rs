@@ -1145,6 +1145,20 @@ fn store(run: Run) -> Result<Value, Fail> {
             let mut all = cands.iter().chain(&given);
             all.any(|c| c.address == d.address && (c.kind != "preference" || c.address.starts_with("builtin/")))
         };
+        // A global preference keeps its skip onto a memory that is no built-in note when that memory is newer than the
+        // preference, or is a global one that this run rewrites and so holds it.
+        let newer = |c: &Candidate| {
+            flagged_after(f, &c.address)
+                || match &f.from {
+                    Some((_, ms)) => changed_after(c, ms - same_day),
+                    None => newer_than(c, f),
+                }
+        };
+        let stays = |d: &Decision| {
+            !d.address.starts_with("builtin/")
+                && (d.address.starts_with("global/") && rewritten(&d.address)
+                    || cands.iter().chain(&given).any(|c| c.address == d.address && newer(c)))
+        };
         // Written beside a rule of a higher rank, a rule would contradict it, so it is not written at all.
         let lower = decided.iter().find(|d| {
             d.fact == i && matches!(d.action.as_str(), "replace" | "reconcile") && f.kind == "preference" && outranks(f, &d.address)
@@ -1155,15 +1169,8 @@ fn store(run: Run) -> Result<Value, Fail> {
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
             }
-            // The habit list holds no built-in note and no other type, so a preference of either scope is written. A
-            // global one keeps its skip when this run rewrites that memory, which then holds it, and in an import when
-            // the memory is no built-in note: an old session's preference can be what that memory replaced.
-            Some(d) if d.action == "skip"
-                && no_rule(d)
-                && (new_rule(f)
-                    || f.kind == "preference"
-                        && (d.address.starts_with("builtin/") || f.from.is_none() && !rewritten(&d.address))) =>
-            {
+            // The habit list holds no built-in note and no other type, so a preference of either scope is written.
+            Some(d) if d.action == "skip" && no_rule(d) && (new_rule(f) || f.kind == "preference" && !stays(d)) => {
                 line["why"] = json!("not a preference");
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
@@ -1518,19 +1525,17 @@ fn own_sentences(turns: &[(Turn, usize)]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The limit phrase of the words that state a preference: of the quote, or else of the sentences that hold it, when
-/// each of them has one, as a quote that is also said without a limit can be either. None when those words name a wider
-/// scope.
+/// The limit phrase of the words that state a preference: of the quote, or else of the last sentence that holds it, as
+/// the latest statement counts. None when those words name a wider scope.
 fn limit_of(said: &str, sentences: &[Vec<String>]) -> Option<&'static str> {
     let said = words(said);
-    let holding: Vec<&Vec<String>> = sentences.iter().filter(|s| found_in(&said, std::slice::from_ref(*s))).collect();
-    let texts = || holding.iter().copied().chain([&said]);
-    if texts().any(|t| WIDE_PHRASES.iter().any(|p| found_in(&words(p), std::slice::from_ref(t)))) {
+    let last = sentences.iter().rfind(|s| found_in(&said, std::slice::from_ref(*s)));
+    let stating: Vec<Vec<String>> = std::iter::once(&said).chain(last).cloned().collect();
+    let named = |phrase: &&str| found_in(&words(phrase), &stating);
+    if WIDE_PHRASES.iter().any(named) {
         return None;
     }
-    let limit = |t: &Vec<String>| LIMIT_PHRASES.into_iter().find(|p| found_in(&words(p), std::slice::from_ref(t)));
-    let every = || holding.iter().map(|s| limit(s)).collect::<Option<Vec<_>>>()?.first().copied();
-    limit(&said).or_else(every)
+    LIMIT_PHRASES.into_iter().find(named)
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -2486,6 +2491,7 @@ mod tests {
             ("I prefer grep for this task, including in future sessions.", "I prefer grep", "this task"),
             ("In this repository only, use grep from now on. Thanks.", "use grep from now on", "this repository"),
             ("Use grep here\nand for this project keep tabs", "keep tabs", "this project"),
+            ("Use grep for search. In this repo use grep for search.", "use grep for search", "this repo"),
         ] {
             assert_eq!(limited_in(prompt, said), Some(limit), "{prompt}");
         }
@@ -2495,7 +2501,7 @@ mod tests {
             ("This repo is large\nAlways answer in short words", "Always answer in short words"),
             ("In this repo use grep for search. Thanks, use grep for search.", "use grep for search"),
         ] {
-            assert_eq!(limited_in(prompt, said), None, "a sentence with no limit: {prompt}");
+            assert_eq!(limited_in(prompt, said), None, "the last sentence that holds it has no limit: {prompt}");
         }
         for wide in WIDE_PHRASES {
             let prompt = format!("Not only in this repo, use search_graph {wide}.");
