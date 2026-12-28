@@ -615,15 +615,6 @@ pub(crate) struct Fact {
     /// When the turn that states the fact ended, in ms. With no usable turn, when the run's first new turn started;
     /// None without times.
     stated: Option<i64>,
-    /// Only text from outside states it and the session did not check it, as the reply says.
-    unchecked: bool,
-}
-
-impl Fact {
-    /// The texts that can name the day a state lasts until: none for an unchecked claim.
-    fn dated(&self) -> [&str; 2] {
-        if self.unchecked { ["", ""] } else { [&self.description, &self.body] }
-    }
 }
 
 #[derive(Clone, Default)]
@@ -911,7 +902,7 @@ fn store(run: Run) -> Result<Value, Fail> {
         Some((sid, ms)) => format!("{sid} {}", record::iso_ms(*ms as u128)),
         None => format!("{sid} {}", record::iso_ms(f.and_then(|f| f.seen).map_or(ended, |ms| ended.min(ms as u128)))),
     };
-    // A state's 14 days count from this run, or from the session that an imported one comes from.
+    // A state expires 14 days after this run, or after the session that an imported one comes from.
     let since = |f: Option<&Fact>| f.and_then(|f| f.from.as_ref()).map_or(secs, |(_, ms)| (ms / 1000) as u64);
     let stamped = |c: &Candidate| changed_at(c, false).and_then(|t| record::parse_iso(&t)).map_or(0, |secs| secs as i64 * 1000);
     let changed_after = |c: &Candidate, ms: i64| stamped(c).max(c.mtime / 1_000_000) > ms;
@@ -1304,7 +1295,6 @@ fn remembered(
                 turn: String::new(),
                 rank,
                 when: vec![],
-                unchecked: false,
             });
         }
     }
@@ -1639,9 +1629,9 @@ fn date_file(path: &Path, f: Option<&Fact>) -> std::io::Result<()> {
     fs::File::options().write(true).open(path)?.set_modified(time)
 }
 
-fn expiry(kind: &str, secs: u64, texts: [&str; 2]) -> String {
+fn expiry(kind: &str, secs: u64) -> String {
     if kind == "state" {
-        index::expires_from(secs, texts)
+        index::expires_from(secs)
     } else {
         String::new()
     }
@@ -1665,7 +1655,7 @@ fn write_new(
             source: stamp.into(),
             turn: f.turn.clone(),
             updated: String::new(),
-            expires: expiry(&f.kind, secs, f.dated()),
+            expires: expiry(&f.kind, secs),
             body: f.body.clone(),
             by: f.rank,
             when: f.when.clone(),
@@ -1701,14 +1691,6 @@ pub(crate) fn replace(
     let backup = crate::cli::free_copy(path, &stem, secs);
     let copy = backup.file_name().unwrap_or_default().to_string_lossy().into_owned();
     crate::write_atomic(&backup, &text)?;
-    let mut expires = expiry(kind, since, [&d.description, &d.body]);
-    // Only `remember` gives `by`, and there the end day in the new text counts. A merged text can hold a day from the
-    // old one that never counted, so it counts only as far as the memory was kept. The new fact's own day always
-    // counts, also when the merge words it in another way.
-    if by.is_none() {
-        let own = f.filter(|_| d.action == "replace").map_or(["", ""], Fact::dated);
-        expires = expires.min(old.expires.clone()).max(expiry(kind, since, own));
-    }
     crate::write_atomic(
         path,
         &index::render(&Memory {
@@ -1723,7 +1705,7 @@ pub(crate) fn replace(
             source: old.source,
             turn: f.map_or_else(String::new, |f| f.turn.clone()),
             updated: stamp.into(),
-            expires,
+            expires: expiry(kind, since),
             body: d.body.clone(),
             // A flag and a fact of another type say nothing about who stated the rule. `by` is the most that a text
             // of the assistant's can have, so it never raises the rank.
@@ -1890,7 +1872,6 @@ fn fact_of(v: &Value) -> Result<Fact, &'static str> {
         seen: None,
         stated: None,
         rank: Rank::Brief,
-        unchecked: v["unchecked"] == true,
         // An entry that does not parse is dropped, not the fact.
         when: o.get("when").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter_map(crate::rules::entry).collect(),
     })
