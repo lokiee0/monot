@@ -102,6 +102,44 @@ class HarnessTest(unittest.TestCase):
         os.remove(path)
         return text
 
+    def test_checkout_uses_a_real_commit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, ".git", "refs", "heads"))
+            harness.checkout(folder, "feat/a")
+            harness.checkout(folder, "feat/b")
+            for branch in ("feat/a", "feat/b"):
+                subprocess.run(["git", "cat-file", "-e", "refs/heads/%s^{commit}" % branch], cwd=folder, check=True)
+
+    def replay_branches(self, branches):
+        path = os.path.join(harness.PROJECTS, "-w-app", "tasks.jsonl")
+        with open(path, "w") as fh:
+            for i, branch in enumerate(branches):
+                ts = "2026-01-05T10:%02d:00Z" % i
+                print(json.dumps(user(ts, "Check the export", branch)), file=fh)
+                print(json.dumps(said(ts, "Done in commit abc1234def.", branch, str(i))), file=fh)
+        s = dict(harness.scan(path), repo="example")
+        later = dict(harness.scan(os.path.join(harness.PROJECTS, "-w-app", "new.jsonl")), repo="example")
+        for turn in later["turns"]:
+            turn.update(branch_start=branches[-1], branch_end=branches[-1], ask="Check commit abc1234def")
+        pushes, _, events, _ = harness.replay(harness.BINARY, [s, later])
+        self.assertFalse([e for e in events if e["event"] == "error"])
+        return pushes, [e["renamed"] for e in events if e["event"] == "hop"]
+
+    @unittest.skipUnless(os.path.exists(harness.BINARY), "needs cargo build --release")
+    def test_replay_recalls_a_transcript_commit(self):
+        pushes, _ = self.replay_branches(["feat/a"])
+        self.assertEqual(pushes["new"][0]["how"], "identifier")
+
+    @unittest.skipUnless(os.path.exists(harness.BINARY), "needs cargo build --release")
+    def test_replay_renames_the_placeholder_at_the_next_prompt(self):
+        _, moves = self.replay_branches(["orca/tmp", "feat/a"])
+        self.assertEqual(moves, [True])
+
+    @unittest.skipUnless(os.path.exists(harness.BINARY), "needs cargo build --release")
+    def test_replay_drops_conflicting_scratch_branches(self):
+        _, moves = self.replay_branches(["orca/tmp", "feat/a", "feat/a/topic", "feat/a"])
+        self.assertEqual(moves, [True, False, False])
+
     def test_freeze_then_report(self):
         harness.freeze()
         cases = harness.read(os.path.join(harness.EVAL, "cases.jsonl"))

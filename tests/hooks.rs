@@ -66,9 +66,11 @@ impl World {
             format!("ref: refs/heads/{name}\n"),
         )
         .unwrap();
-        let r = self.folder.join(".git/refs/heads").join(name);
-        fs::create_dir_all(r.parent().unwrap()).unwrap();
-        fs::write(r, "1".repeat(40)).unwrap();
+        if !self.folder.join(".git/refs/heads").join(name).is_file() {
+            let tree = git_at(self, &["write-tree"], 0);
+            let base = git_at(self, &["commit-tree", &tree, "-m", "base"], 0);
+            git_at(self, &["update-ref", "HEAD", &base], 0);
+        }
     }
 
     fn spawn(&self, args: &[&str]) -> Child {
@@ -423,6 +425,8 @@ fn a_merged_branch_does_not_push_or_rewrite_its_old_record() {
     git(&["commit", "-qm", "integrate old task"]);
     git(&["checkout", "-q", "feat/x"]);
     w.hook(&["handoff"], "S", json!({"source": "startup"}));
+    let no_git = World { path: Some(w.root.join("empty")), ..w.clone() };
+    assert!(no_git.pushed("S", "check docs/x.md").is_none(), "a failed read cannot identify another task");
     assert!(w.pushed("S", "check docs/x.md").is_none(), "identifier route");
     w.turn("S", &[user("Start unrelated work"), said("Working on it.", None)], "");
     assert!(w.pushed("S", "continue unrelated work").is_none(), "settle route");
@@ -576,12 +580,31 @@ fn turn(w: &World, sid: &str, prompt: &str, answer: &str) {
     w.turn(sid, &[user(prompt), said(answer, None)], "");
 }
 
+fn ref_formats() -> &'static [&'static str] {
+    static FORMATS: std::sync::LazyLock<&[&str]> = std::sync::LazyLock::new(|| {
+        let help = Command::new("git").env("LC_ALL", "C").args(["init", "-h"]).output().unwrap();
+        let usage = String::from_utf8_lossy(&help.stdout);
+        if usage.contains("--ref-format") {
+            &["files", "reftable"]
+        } else {
+            assert!(usage.contains("git init"), "could not check git init options");
+            eprintln!("This Git has no --ref-format option. Only files tests can run.");
+            &["files"]
+        }
+    });
+    &FORMATS
+}
+
 fn branch_world(case: &str, format: &str) -> World {
     let mut w = World::new(&format!("refs-{case}-{format}"));
     w.folder = w.root.join("repo");
     fs::create_dir(&w.folder).unwrap();
     w.path = std::env::var_os("PATH").map(PathBuf::from);
-    git_at(&w, &["init", "-q", "-b", "feat/a", &format!("--ref-format={format}")], 0);
+    if ref_formats().contains(&"reftable") {
+        git_at(&w, &["init", "-q", "-b", "feat/a", &format!("--ref-format={format}")], 0);
+    } else {
+        git_at(&w, &["init", "-q", "-b", "feat/a"], 0);
+    }
     git_at(&w, &["remote", "add", "origin", "git@github.com:someone/app.git"], 0);
     commit_at(&w, "base", 0);
     git_at(&w, &["branch", "feat/b"], 0);
@@ -591,7 +614,7 @@ fn branch_world(case: &str, format: &str) -> World {
 
 #[test]
 fn branch_refs_keep_two_existing_tasks_apart() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("switch", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         run_git(&w, &["switch", "-q", "feat/b"]);
@@ -615,7 +638,7 @@ fn branch_refs_keep_two_existing_tasks_apart() {
 
 #[test]
 fn branch_refs_reject_another_branch_with_the_same_file_name() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("same-name", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         let a = w.record("feat--a").unwrap();
@@ -628,7 +651,7 @@ fn branch_refs_reject_another_branch_with_the_same_file_name() {
 
 #[test]
 fn branch_refs_a_deleted_branch_is_not_a_rename() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("delete", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         let a = w.record("feat--a").unwrap();
@@ -643,7 +666,7 @@ fn branch_refs_a_deleted_branch_is_not_a_rename() {
 
 #[test]
 fn branch_refs_skip_an_own_record_and_share_a_lookup_with_the_pick() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("prompt", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Opened PR #77.");
         let (counted, calls) = counted_git(&w);
@@ -665,7 +688,7 @@ fn branch_refs_skip_an_own_record_and_share_a_lookup_with_the_pick() {
 
 #[test]
 fn branch_refs_move_the_record_and_ledger_on_rename() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("rename", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Opened PR #77.");
         run_git(&w, &["branch", "-m", "feat/export"]);
@@ -684,7 +707,7 @@ fn branch_refs_move_the_record_and_ledger_on_rename() {
 
 #[test]
 fn branch_refs_distinguish_a_failed_reflog_read_from_missing_history() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("history", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         let a = w.record("feat--a").unwrap();
@@ -704,8 +727,147 @@ fn branch_refs_distinguish_a_failed_reflog_read_from_missing_history() {
 }
 
 #[test]
+fn branch_refs_distinguish_a_broken_name_from_a_missing_object() {
+    let w = branch_world("broken", "files");
+    turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+    let a = w.record("feat--a").unwrap();
+    run_git(&w, &["branch", "-m", "feat/export"]);
+    // Deliberately damage a loose ref in this disposable files repository.
+    let old = w.folder.join(".git/refs/heads/feat/a");
+    fs::write(&old, "broken\n").unwrap();
+    turn(&w, "S", "try to continue", "Missing name.");
+    assert_eq!(w.record("feat--a").unwrap(), a);
+    assert!(w.record("feat--export").is_none());
+    assert!(log_of(&w, "error").iter().any(|e| e["cmd"] == "capture --job"));
+    fs::write(old, "1".repeat(40)).unwrap();
+    turn(&w, "S", "Work on XYZ-34", "Another task.");
+    assert_eq!(w.record("feat--a").unwrap(), a);
+    assert!(!w.record("feat--export").unwrap().contains("ABC-12"));
+}
+
+#[test]
+fn branch_refs_recreated_destination_is_a_new_task() {
+    for &format in ref_formats() {
+        let w = branch_world("recreate", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["branch", "-m", "feat/import"]);
+        run_git(&w, &["switch", "-q", "feat/b"]);
+        run_git(&w, &["branch", "-D", "feat/import"]);
+        commit_at(&w, "another base", 0);
+        run_git(&w, &["switch", "-qc", "feat/import"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(log_of(&w, "hop")[0]["renamed"], false, "{format}");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(!w.record("feat--import").unwrap().contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_ignore_a_previous_rename_in_another_worktree() {
+    for &format in ref_formats() {
+        let w = branch_world("stale", format);
+        run_git(&w, &["branch", "-m", "feat/old"]);
+        run_git(&w, &["worktree", "add", "-q", "-b", "feat/a", "../linked"]);
+        let linked = World { folder: w.root.join("linked"), ..w.clone() };
+        start(&linked, "D");
+        turn(&linked, "D", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&linked, &["switch", "-q", "--detach"]);
+        run_git(&linked, &["branch", "-D", "feat/a"]);
+        turn(&w, "D", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(log_of(&w, "hop")[0]["renamed"], false, "{format}");
+        assert!(w.record("feat--a").unwrap().contains("ABC-12"));
+        assert!(!w.record("feat--old").unwrap().contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_rename_in_place_and_keep_the_ledger() {
+    for &format in ref_formats() {
+        for new in ["feat--a", "Feat/a"] {
+            let w = branch_world(&format!("in-place-{new}").replace('/', "-"), format);
+            turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+            run_git(&w, &["branch", "-M", new]);
+            turn(&w, "S", "try again", "Export tested.");
+            turn(&w, "S", "finish the task", "Export complete.");
+            let stem = new.replace('/', "--");
+            let rec = w.record(&stem).unwrap();
+            assert!(rec.contains(&format!("branch: {new}\n")) && rec.contains("ABC-12") && rec.contains("Export complete."), "{format}: {rec}");
+            assert_eq!(session_of(&w, "S")["ledger"], json!([format!("{APP}/handoffs/{stem}")]));
+            assert!(log_of(&w, "error").is_empty());
+        }
+    }
+}
+
+#[test]
+fn branch_refs_rename_leaves_a_foreign_source_alone() {
+    for &format in ref_formats() {
+        let w = branch_world("foreign", format);
+        run_git(&w, &["switch", "-qc", "feat--a"]);
+        start(&w, "D");
+        turn(&w, "D", "Fix ABC-12 in the export", "Export ready.");
+        let a = w.record("feat--a").unwrap();
+        run_git(&w, &["switch", "-q", "feat/a"]);
+        run_git(&w, &["branch", "-m", "feat/import"]);
+        turn(&w, "S", "Fix XYZ-34 in the import", "Import ready.");
+        assert_eq!(w.record("feat--a").unwrap(), a);
+        assert!(w.record("feat--import").expect(format).contains("XYZ-34"));
+    }
+}
+
+#[test]
+fn branch_refs_follow_two_renames_between_turns() {
+    for &format in ref_formats() {
+        let w = branch_world("chain", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["branch", "-m", "feat/tmp"]);
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        turn(&w, "S", "test it", "Tests passed.");
+        assert!(w.record("feat--a").is_none());
+        assert!(w.record("feat--export").expect(format).contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_ignore_signature_output_and_quoted_checkout_messages() {
+    for &format in ref_formats() {
+        let w = branch_world("signed", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        let key = w.root.join("signing-key");
+        assert!(Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key).status().unwrap().success());
+        run_git(&w, &["config", "gpg.format", "ssh"]);
+        run_git(&w, &["config", "user.signingkey", key.to_str().unwrap()]);
+        git_at(&w, &["commit", "--allow-empty", "-qS", "-m", "signed"], 0);
+        fs::remove_file(&key).unwrap();
+        run_git(&w, &["config", "log.showSignature", "true"]);
+        run_git(&w, &["branch", "-m", "feat/signed"]);
+        turn(&w, "S", "test it", "Tests passed.");
+        assert!(w.record("feat--signed").expect(format).contains("ABC-12"));
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        commit_at(&w, "quote checkout: moving from feat/signed to feat/b", 0);
+        turn(&w, "S", "finish it", "Export complete.");
+        assert!(w.record("feat--export").expect(format).contains("ABC-12"));
+    }
+}
+
+#[test]
+fn branch_refs_resume_after_moving_the_file_before_updating_its_header() {
+    for &format in ref_formats() {
+        let w = branch_world("interrupted", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["branch", "-m", "feat/export"]);
+        let dir = w.home.join(".monot/repos").join(APP).join("handoffs");
+        fs::rename(dir.join("feat--a.md"), dir.join("feat--export.md")).unwrap();
+        turn(&w, "S", "test it", "Tests passed.");
+        let rec = w.record("feat--export").unwrap();
+        assert!(rec.contains("branch: feat/export\n") && rec.contains("ABC-12") && rec.contains("Tests passed."), "{format}: {rec}");
+    }
+}
+
+#[test]
 fn branch_refs_keep_detached_turns_with_their_task() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("detach", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         run_git(&w, &["switch", "-q", "--detach"]);
@@ -726,7 +888,7 @@ fn branch_refs_keep_detached_turns_with_their_task() {
 
 #[test]
 fn branch_refs_in_a_linked_worktree_survive_pack_refs() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("linked", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         run_git(&w, &["worktree", "add", "-q", "../linked", "feat/b"]);
@@ -742,7 +904,7 @@ fn branch_refs_in_a_linked_worktree_survive_pack_refs() {
 
 #[test]
 fn branch_refs_never_overwrite_a_rename_destination() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("collision", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         run_git(&w, &["switch", "-q", "feat/b"]);
@@ -759,7 +921,7 @@ fn branch_refs_never_overwrite_a_rename_destination() {
 
 #[test]
 fn branch_refs_do_not_carry_a_failed_read_into_another_task() {
-    for format in ["files", "reftable"] {
+    for &format in ref_formats() {
         let w = branch_world("error", format);
         turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
         let a = w.record("feat--a").unwrap();
@@ -776,7 +938,7 @@ fn branch_refs_do_not_carry_a_failed_read_into_another_task() {
 
 #[test]
 fn branch_refs_leave_an_old_reftable_placeholder_alone() {
-    let w = branch_world("legacy", "reftable");
+    let w = branch_world("legacy", ref_formats().last().unwrap());
     let legacy = "---\nbranch: .invalid\naliases: ABC-12\nwriters: E\nupdated_at: 2099-01-01T00:00:00Z\n---\n## Goal\nMixed tasks\n";
     put(&w.home.join(".monot/repos").join(APP).join("handoffs/.invalid.md"), legacy);
     put(&w.home.join(".monot/sessions/S.json"), &json!({"repo": APP, "branch": ".invalid"}).to_string());

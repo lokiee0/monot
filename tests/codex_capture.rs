@@ -493,6 +493,21 @@ fn the_queue_entry_notes_the_branch_only_when_it_changed_at_the_end_of_a_turn() 
 }
 
 #[test]
+fn a_failed_git_read_ends_the_previous_branch_in_codex_history() {
+    let w = World::new("unknown-branch");
+    let mut s = Sess::new(&w, "c0000000-0000-7000-8000-000000000003", &w.folder, json!({}));
+    w.start(&s, "startup");
+    s.turn(&w, "fix the export", "Done.");
+    w.checkout(&w.folder, Some("feat/y"));
+    let mut env = w.env.clone();
+    env.push(("PATH".into(), w.root.join("bin").display().to_string()));
+    let no_git = World { env, root: w.root.clone(), folder: w.folder.clone(), home: w.home.clone() };
+    s.turn(&no_git, "check the import", "Checked.");
+    s.turn(&w, "finish the import", "Finished.");
+    assert_eq!(w.entry(&s.sid)["branches"], json!([[ms(1, 1), "feat/x"], [ms(2, 1), ""], [ms(3, 1), "feat/y"]]));
+}
+
+#[test]
 fn a_packed_and_an_archived_file_are_found_under_the_path_they_had() {
     let w = World::new("moved");
     let packed = w.recorded(DAY, "000000000800.jsonl.zst");

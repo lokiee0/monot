@@ -577,7 +577,8 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
         "fork" if !codex() => {}
         _ => {
             let branch = repo.as_ref().and_then(|r| r.branch().ok().flatten()).unwrap_or_default();
-            s = json!({"branch": branch, "repo": identity, "turns": 0, "ledger": []});
+            s = json!({"branch": branch, "repo": identity, "turns": 0, "ledger": [],
+                       "worktree": repo.as_ref().map(|r| r.folder.to_string_lossy())});
             if codex() {
                 fork_copy(input, sid, &mut s);
             }
@@ -870,8 +871,9 @@ fn recall(started: u128) -> Result<()> {
             Err(e) => log(json!({"event": "error", "cmd": "recall search", "error": e.to_string()})),
         },
     }
+    let branch = head.get().map(|b| b.as_ref().ok().and_then(|b| b.as_deref()).unwrap_or_default());
     if query != Err("empty-args")
-        && let Err(e) = pick::start(&input, &s, &toml, head.get().map(|b| b.as_deref().unwrap_or_default()))
+        && let Err(e) = pick::start(&input, &s, &toml, branch)
     {
         log(json!({"event": "error", "cmd": "recall pick", "error": e.to_string()}));
     }
@@ -1025,13 +1027,14 @@ fn route(
     checked: &mut Value,
     sid: &str,
     prompt: &str,
-    head: &std::cell::OnceCell<Option<String>>,
+    head: &std::cell::OnceCell<Result<Option<String>>>,
 ) -> Option<(String, PathBuf, Record, &'static str, String)> {
     let source = s["source"].as_str().unwrap_or("startup");
     let resumed = matches!(source, "resume" | "fork");
     let now = now_secs();
     let dir = record::dir(&home(), &repo.identity);
-    let current = || head.get_or_init(|| repo.branch().ok().flatten()).as_deref().filter(|b| git::is_task(b));
+    let checkout = || head.get_or_init(|| repo.branch()).as_ref().ok();
+    let current = || checkout()?.as_deref().filter(|b| git::is_task(b));
     let named = turn::named_tickets(prompt, || known(&repo.identity));
     // A plain prompt can only return a seen record or settle the session's task.
     // Check the worktree only when a record qualifies: another session can switch it.
@@ -1142,7 +1145,7 @@ fn route(
             let (typed, _) = docs
                 .iter()
                 .find(|(_, file)| r.names_file(body, file, &user_home()))?;
-            (identity != repo.identity || current() != Some(r.branch.as_str()))
+            (identity != repo.identity || checkout()?.as_deref() != Some(r.branch.as_str()))
                 .then(|| (identity, p, r, typed.clone()))
         })
         .max_by_key(|(_, _, r, _)| r.updated_at.clone())
@@ -1258,10 +1261,10 @@ fn capture_job() -> Result<()> {
     if let Some(repo) = &repo {
         extract::enqueue(&sid, path, repo)?;
         if codex() {
-            let noted = match &head {
-                Ok(name) if turn.at > 0 => Some((turn.at, name.as_deref().unwrap_or_default())),
-                _ => None,
-            };
+            // End the last known branch even when Git failed. Otherwise history
+            // attributes this turn to the preceding task.
+            let branch = head.as_ref().ok().and_then(|b| b.as_deref()).unwrap_or_default();
+            let noted = (turn.at > 0).then_some((turn.at, branch));
             extract::follow(&sid, path, inherited, noted)?;
         }
     }
@@ -1290,7 +1293,8 @@ fn capture_record(repo: Option<git::Repo>, head: String, sid: &str, turn: &turn:
         s["turns"] = json!(0);
     }
     if let (Some(old), Some(repo)) = (last.filter(|o| !o.is_empty() && *o != branch), &repo) {
-        let renamed = same_repo && git::is_task(&old) && git::is_task(&branch) && repo.renamed(&old, &branch)?;
+        let renamed = same_repo && s["worktree"] == repo.folder.to_string_lossy().as_ref()
+            && git::is_task(&old) && git::is_task(&branch) && repo.renamed(&old, &branch)?;
         if renamed {
             rename(repo, &old, &branch, &mut s)?;
         }
@@ -1299,6 +1303,9 @@ fn capture_record(repo: Option<git::Repo>, head: String, sid: &str, turn: &turn:
     s["branch"] = json!(branch);
     if let Some(repo) = &repo {
         s["repo"] = json!(repo.identity);
+        if branch == head {
+            s["worktree"] = json!(repo.folder.to_string_lossy());
+        }
     }
     if counts {
         let turns = s["turns"].as_u64().unwrap_or(0) + 1;
@@ -1375,18 +1382,12 @@ fn merged(repo: &git::Repo, branch: &str, checked: &mut Value) -> bool {
     checked[2] == true
 }
 
-/// Different branch names (for example feat/a and feat--a) can share a file name.
-fn read_record(path: &Path, branch: &str) -> Result<Option<Record>> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    let rec = Record::parse(&text);
-    if rec.branch != branch {
-        return Err(format!("handoff for {branch} belongs to {}", rec.branch).into());
+fn read_record(path: &Path) -> Result<Option<Record>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(Record::parse(&text))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
     }
-    Ok(Some(rec))
 }
 
 /// A context window that has not seen an existing record (neither pushed nor created it) merges partially,
@@ -1403,7 +1404,10 @@ fn write_record(
     let path = record::dir(&home(), &repo.identity).join(format!("{}.md", record::stem(branch)));
     let address = address_of(&repo.identity, &path);
     let holds = !git::is_task(branch);
-    let old = if holds { None } else { read_record(&path, branch)? };
+    let old = if holds { None } else { read_record(&path)? };
+    if let Some(rec) = &old && rec.branch != branch {
+        return Err(format!("handoff for {branch} belongs to {}", rec.branch).into());
+    }
     let fresh = old.is_none();
     let full = fresh || seen(s, &address);
     let waiting = s["waiting"].as_str().map(Record::parse).filter(|p| p.repo == repo.identity);
@@ -1441,9 +1445,12 @@ fn write_record(
     let mut found = turn.mine(&repo.folder.to_string_lossy(), &home_dir.to_string_lossy(), |p| {
         turn::resolve(p, &repo.folder, &home_dir).exists()
     });
-    // A missing hash stays when a `gh pr` command printed it: a merge commit the local repo has not fetched yet.
-    let in_repo = repo.commits(found.commits.clone());
-    found.commits.retain(|c| in_repo.contains(c) || turn.gh_printed(c));
+    // The eval scratch repo contains no objects from the recorded transcript.
+    if std::env::var("MONOT_REPLAY_TRANSCRIPT").as_deref() != Ok("1") {
+        // A `gh pr` command can print a merge commit the local repo has not fetched yet.
+        let in_repo = repo.commits(found.commits.clone());
+        found.commits.retain(|c| in_repo.contains(c) || turn.gh_printed(c));
+    }
     if turn.real {
         for t in turn::named_tickets(&turn.ask, || known(&repo.identity)) {
             if !found.aliases.contains(&t) {
@@ -1476,17 +1483,31 @@ fn rename(repo: &git::Repo, old: &str, new: &str, s: &mut Value) -> Result<()> {
         dir.join(format!("{}.md", record::stem(old))),
         dir.join(format!("{}.md", record::stem(new))),
     );
-    let Some(mut rec) = read_record(&from, old)? else {
-        return Ok(());
+    let mut rec = match read_record(&from)? {
+        // feat/a and feat--a can share a file. Only its owner can move it.
+        Some(rec) if rec.branch != old => return Ok(()),
+        Some(rec) => {
+            let same = from == to || (to.try_exists()? && from.canonicalize()? == to.canonicalize()?);
+            if !same {
+                // Reserve the destination without replacing a handoff. Move the only
+                // copy before updating its header, so a retry cannot restore stale text.
+                fs::File::create_new(&to)
+                    .map_err(|e| format!("cannot move handoff from {old} to {new}: {e}"))?;
+                if let Err(e) = fs::rename(&from, &to) {
+                    let _ = fs::remove_file(&to);
+                    return Err(e.into());
+                }
+            }
+            rec
+        }
+        // A previous writer may have stopped between the move and the header update.
+        None => match read_record(&to)? {
+            Some(rec) if rec.branch == old => rec,
+            _ => return Ok(()),
+        },
     };
     rec.branch = new.to_string();
-    // Publish only if the destination is free. On collision stop this capture before write_record.
-    let tmp = to.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, rec.render())?;
-    let moved = fs::hard_link(&tmp, &to);
-    let _ = fs::remove_file(&tmp);
-    moved.map_err(|e| format!("cannot move handoff from {old} to {new}: {e}"))?;
-    fs::remove_file(&from)?;
+    write_atomic(&to, &rec.render())?;
     let (old_address, new_address) = (
         address_of(&repo.identity, &from),
         address_of(&repo.identity, &to),

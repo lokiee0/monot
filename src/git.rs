@@ -126,38 +126,60 @@ impl Repo {
         self.common.parent().map(Path::to_path_buf)
     }
 
-    /// Only a confirmed missing local branch permits a handoff rename.
+    /// Enumerate the exact name, even on Git without show-ref --exists. Unlike
+    /// --verify, for-each-ref accepts dangling refs and warns about broken ones.
     fn has_branch(&self, name: &str) -> crate::Result<bool> {
         let reference = format!("refs/heads/{name}");
-        let mut status = self.read_ref(&["show-ref", "--exists", &reference])?.status;
-        let mut missing = 2;
-        if status.code() == Some(129) {
-            // Older Git has --verify but not --exists.
-            status = self.read_ref(&["show-ref", "--verify", "--quiet", &reference])?.status;
-            missing = 1;
+        let out = self.read_ref(&["for-each-ref", "--format=%(refname)", &reference])?;
+        if !out.status.success() || !out.stderr.is_empty() {
+            return Err("git for-each-ref failed to read local branches".into());
         }
-        match status.code() {
-            Some(0) => Ok(true),
-            Some(code) if code == missing => Ok(false),
-            _ => Err("git show-ref failed".into()),
-        }
+        Ok(std::str::from_utf8(&out.stdout)?.lines().any(|r| r == reference))
     }
 
-    /// Look for the last move away from the old name. A checkout followed by
-    /// deletion is not a rename, and later commits or visits to other branches are irrelevant.
+    /// The worktree must have left the old name by rename, not checkout. The
+    /// destination's own reflog starts over if the branch was deleted and recreated.
     pub fn renamed(&self, old: &str, new: &str) -> crate::Result<bool> {
-        if self.has_branch(old)? {
+        // A case-insensitive checkout can retain the spelling of a shared prefix
+        // in the branch list even though HEAD and both reflogs use the new name.
+        if self.has_branch(old)? && (!old.eq_ignore_ascii_case(new) || self.has_branch(new)?) {
             return Ok(false);
         }
-        let change = self.read_ref(&[
-            "reflog", "show", "-1", "--format=%gs", "--fixed-strings",
-            &format!("--grep-reflog=Branch: renamed refs/heads/{old} to "),
-            &format!("--grep-reflog=checkout: moving from {old} to "), "HEAD",
+        let reflog = |reference: &str, filters: &[&str]| -> crate::Result<String> {
+            let mut args = vec!["reflog", "show", "--no-show-signature", "--format=%gs", "--basic-regexp"];
+            args.extend_from_slice(filters);
+            args.push(reference);
+            let out = self.read_ref(&args)?;
+            if !out.status.success() {
+                return Err("git reflog show failed".into());
+            }
+            Ok(String::from_utf8(out.stdout)?)
+        };
+        // Git forbids the other basic regexp metacharacters in branch names.
+        let name = old.replace('.', r"\.");
+        let last = reflog("HEAD", &[
+            "-1", &format!("--grep-reflog=^Branch: renamed refs/heads/{name} to "),
+            &format!("--grep-reflog=^checkout: moving from {name} to "),
         ])?;
-        if !change.status.success() {
-            return Err("git reflog show failed".into());
+        const RENAME: &str = "Branch: renamed refs/heads/";
+        if !last.starts_with(RENAME) {
+            return Ok(false);
         }
-        Ok(change.stdout == format!("Branch: renamed refs/heads/{old} to refs/heads/{new}\n").as_bytes())
+        let moves = reflog(&format!("refs/heads/{new}"), &["--grep-reflog=^Branch: renamed refs/heads/"])?;
+        let mut branch = new;
+        for line in moves.lines() {
+            let Some((from, to)) = line.strip_prefix(RENAME).and_then(|s| s.split_once(" to refs/heads/")) else {
+                return Ok(false);
+            };
+            if to != branch {
+                return Ok(false);
+            }
+            if from == old {
+                return Ok(line == last.trim_end());
+            }
+            branch = from;
+        }
+        Ok(false)
     }
 
     fn read_ref(&self, args: &[&str]) -> std::io::Result<std::process::Output> {

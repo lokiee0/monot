@@ -389,20 +389,36 @@ def identity(folder):
     return root, normalize(url.group(1)) if url else "local" + os.path.dirname(gd)
 
 
-def checkout(folder, branch):
-    """A stand-in that Git can read with symbolic-ref and show-ref --exists."""
-    git = os.path.join(folder, ".git")
-    os.makedirs(os.path.join(git, "objects"), exist_ok=True)
-    task = bool(branch) and branch != "HEAD"
-    with open(os.path.join(git, "HEAD"), "w") as fh:
-        fh.write("ref: refs/heads/%s\n" % branch if task else "0" * 40 + "\n")
-    if task:
-        try:
-            os.makedirs(os.path.dirname(os.path.join(git, "refs", "heads", branch)), exist_ok=True)
-            with open(os.path.join(git, "refs", "heads", branch), "x") as fh:
-                fh.write("1" * 40 + "\n")
-        except OSError:
-            pass
+def checkout(folder, branch, rename=False):
+    """Replay branch changes in a scratch worktree. All branches share one real empty commit."""
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                              cwd=folder, env=dict(PATH="/usr/bin:/bin", GIT_CONFIG_NOSYSTEM="1",
+                                                   GIT_CONFIG_GLOBAL=os.devnull),
+                              check=True, capture_output=True, text=True).stdout
+
+    if not os.path.isdir(os.path.join(folder, ".git", "objects")):
+        git("init", "-q", "-b", "replay-base")
+        git("commit", "-q", "--allow-empty", "-m", "base")
+    if not branch or branch == "HEAD":
+        git("switch", "-q", "--detach")
+        return
+    # Transcripts record checkouts but not deletions. Drop only scratch names
+    # that cannot coexist with this branch, such as feat/a and feat/a/topic.
+    refs = git("for-each-ref", "--format=%(refname:strip=2)", "refs/heads").splitlines()
+    conflicts = [r for r in refs if branch.startswith(r + "/") or r.startswith(branch + "/")]
+    if conflicts:
+        if rename:
+            current = git("symbolic-ref", "HEAD").strip()
+            conflicts = [r for r in conflicts if "refs/heads/" + r != current]
+        else:
+            git("switch", "-q", "--detach")
+        if conflicts:
+            git("branch", "-D", "--", *conflicts)
+    if rename:
+        git("branch", "-M", "--", branch)
+    else:
+        git("switch", "-q", "-C", branch)
 
 
 def moved(text, subs):
@@ -472,10 +488,7 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
     if picks:
         pick_home(env["MONOT_HOME"], 'provider = "claude-code"\nmodel = "made-up"\n')
 
-    def git(folder, *args):
-        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
-                       cwd=folder, env=env, check=True, capture_output=True)
-
+    env["MONOT_REPLAY_TRANSCRIPT"] = "1"
     known, worlds, state = {}, {}, {}
     for s in sessions:
         known[s["repo"]] = known.get(s["repo"]) or identity(s["cwd"])[1]
@@ -488,10 +501,9 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
             folder = os.path.join(tmp, "w%d" % len(worlds))
             os.makedirs(folder)
             if real_root or not os.path.exists(s["cwd"]):
-                # A real commit lets Git record renames in the scratch worktree's reflog.
-                git(folder, "init", "-q", "-b", "replay-base")
-                git(folder, "remote", "add", "origin", url)
-                git(folder, "commit", "-q", "--allow-empty", "-m", "base")
+                os.makedirs(os.path.join(folder, ".git"))
+                with open(os.path.join(folder, ".git", "config"), "w") as fh:
+                    fh.write('[remote "origin"]\n\turl = %s\n' % url)
             worlds[root] = dict(folder=folder, first=s["sid"], subs=[(root + "/", folder + "/"), ('"%s"' % root, '"%s"' % folder),
                                                                    (HOME + "/", home + "/")],
                                 records=os.path.join(env["MONOT_HOME"], "repos", normalize(url), "handoffs"))
@@ -521,17 +533,14 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
             if os.path.isdir(os.path.join(w["folder"], ".git")):
                 branch = (s["turns"][i]["branch_start" if kind == 1 else "branch_end"] if i is not None
                           else s["turns"][0]["branch_start"] if s["turns"] else None)
-                if branch != w.get("current", "replay-base"):
-                    if not branch or branch == "HEAD":
-                        git(w["folder"], "switch", "-q", "--detach")
-                    elif (kind == 2 and w["first"] == sid and not st["renamed"]
-                          and st["branch"] and st["branch"] != "HEAD" and st["branch"] == w.get("current")):
-                        # Orca renames a fresh worktree's placeholder branch once (ticket 12).
-                        git(w["folder"], "branch", "-M", "--", branch)
-                        st["renamed"] = True
-                    else:
-                        git(w["folder"], "switch", "-q", "-C", branch)
+                if "current" not in w or branch != w["current"]:
+                    # Orca's first rename can appear at the next prompt or at Stop.
+                    rename = (kind != 0 and w["first"] == sid and not st["renamed"]
+                              and st["branch"] not in (None, "", "HEAD") and st["branch"] == w.get("current")
+                              and branch not in (None, "", "HEAD"))
+                    checkout(w["folder"], branch, rename)
                     w["current"] = branch
+                    st["renamed"] |= rename
 
             def call(*args, **payload):
                 began = time.perf_counter()
@@ -2261,6 +2270,7 @@ def replay_case(folder, runs=None, binary=BINARY, says=None, dedupe_fn=None):
                 pick_home(orhome, provider)
             env = plan_env(dict(HOME=home, MONOT_HOME=orhome, CLAUDE_CODE_ENTRYPOINT="cli", CLAUDE_PROJECT_DIR=work,
                                 PATH="/usr/bin:/bin", MONOT_POLL="0"), provider)
+            env["MONOT_REPLAY_TRANSCRIPT"] = "1"
             for step in c["steps"]:
                 if step["run"] == "extract":
                     subprocess.run([binary, "extract", "--job"], env=env, capture_output=True)
