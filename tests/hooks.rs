@@ -9241,6 +9241,27 @@ fn a_tool_typed_prompt_hands_over_only_what_it_says() {
 }
 
 #[test]
+fn a_page_rule_that_the_person_adopts_is_not_their_own() {
+    let (w, repo) = rules_world("adopted-rank");
+    stored_rule(&w, &repo, "mirror", "you");
+    let typed = read(&repo, "mirror");
+    let mut everywhere = page_rule("green", "Follow the mirror page");
+    everywhere["scope"] = json!("global");
+    let p = Provider::start(vec![
+        answer(json!({"facts": [page_rule("blue", "Follow the mirror page"), page_rule("red", "Follow the mirror page"), everywhere]})),
+        answer(json!({"decisions": [
+            {"fact": 0, "action": "replace", "address": format!("{APP}/mirror"), "description": "Always use the blue mirror", "body": "Always use the blue mirror."},
+            verdict(1, "new", ""), verdict(2, "new", "")]})),
+    ]);
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "Follow the mirror page.");
+    assert_eq!(p.requests().len(), 2);
+    let everywhere = read(&w.home.join(".monot/global"), "green");
+    let kept = ["red", "green"].map(|name| read(&repo, name).contains("\nby: brief\n"));
+    assert_eq!((read(&repo, "mirror") == typed, kept, everywhere.as_str()), (true, [true, true], ""));
+}
+
+#[test]
 fn a_paste_hands_over_nothing_that_it_does_not_say() {
     let (w, repo) = rules_world("unsaid-paste");
     let p = Provider::start(vec![answer(json!({"facts": [page_rule("red", "always use the red mirror")]}))]);

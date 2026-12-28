@@ -813,6 +813,8 @@ impl Screen {
         let name = index::name_of(&f.name);
         self.normalized += usize::from(name != f.name);
         f.name = name;
+        // Words that tell Claude to follow a rule from outside do not make it the person's own.
+        let own = if v["unchecked"] == true && v["directs"] == true { &[] } else { own };
         f.demoted = f.global && !said_in(&f.said, own);
         f.global &= !f.demoted;
         f.rank = rank_of(&f, own);
