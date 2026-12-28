@@ -504,12 +504,18 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
                 os.makedirs(os.path.join(folder, ".git"))
                 with open(os.path.join(folder, ".git", "config"), "w") as fh:
                     fh.write('[remote "origin"]\n\turl = %s\n' % url)
-            worlds[root] = dict(folder=folder, first=s["sid"], subs=[(root + "/", folder + "/"), ('"%s"' % root, '"%s"' % folder),
-                                                                   (HOME + "/", home + "/")],
+            # Orca names the initial branch after the worktree. A transcript
+            # alone gives no evidence that other branch changes are renames.
+            workspace = re.search(r"/orca/workspaces/[^/]+/([^/]+)", root)
+            initial = s["turns"][0]["branch_start"] if s["turns"] else None
+            placeholder = initial if workspace and initial and initial.split("/")[-1] == workspace[1] else None
+            worlds[root] = dict(folder=folder, first=s["sid"], placeholder=placeholder,
+                                subs=[(root + "/", folder + "/"), ('"%s"' % root, '"%s"' % folder),
+                                      (HOME + "/", home + "/")],
                                 records=os.path.join(env["MONOT_HOME"], "repos", normalize(url), "handoffs"))
         copy = rollout(env, s) if codex else os.path.join(tmp, s["sid"] + ".jsonl")
         os.makedirs(os.path.dirname(copy), exist_ok=True)
-        state[s["sid"]] = dict(w=worlds[root], pos=0, done=0, branch=None, renamed=False, prompts=0, copy=copy)
+        state[s["sid"]] = dict(w=worlds[root], pos=0, done=0, branch=None, prompts=0, copy=copy)
     events = []
     for s in sessions:
         events.append((s["first"], 0, len(events), s, None))
@@ -535,12 +541,13 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
                           else s["turns"][0]["branch_start"] if s["turns"] else None)
                 if "current" not in w or branch != w["current"]:
                     # Orca's first rename can appear at the next prompt or at Stop.
-                    rename = (kind != 0 and w["first"] == sid and not st["renamed"]
-                              and st["branch"] not in (None, "", "HEAD") and st["branch"] == w.get("current")
+                    rename = (kind != 0 and sid == w["first"] and st["branch"] not in (None, "", "HEAD")
+                              and st["branch"] == w.get("current") == w["placeholder"]
                               and branch not in (None, "", "HEAD"))
                     checkout(w["folder"], branch, rename)
+                    if "current" in w:
+                        w["placeholder"] = None
                     w["current"] = branch
-                    st["renamed"] |= rename
 
             def call(*args, **payload):
                 began = time.perf_counter()

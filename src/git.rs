@@ -131,10 +131,18 @@ impl Repo {
     fn has_branch(&self, name: &str) -> crate::Result<bool> {
         let reference = format!("refs/heads/{name}");
         let out = self.read_ref(&["for-each-ref", "--format=%(refname)", &reference])?;
-        if !out.status.success() || !out.stderr.is_empty() {
+        if !out.status.success() {
             return Err("git for-each-ref failed to read local branches".into());
         }
-        Ok(std::str::from_utf8(&out.stdout)?.lines().any(|r| r == reference))
+        if std::str::from_utf8(&out.stdout)?.lines().any(|r| r == reference) {
+            return Ok(true);
+        }
+        // Git skips a broken ref with a warning and exit code zero. Trace output
+        // on the same stream is harmless, even when the old name is absent.
+        if out.stderr.split(|&b| b == b'\n').any(|line| line.starts_with(b"warning:") || line.starts_with(b"error:")) {
+            return Err("git for-each-ref failed to read local branches".into());
+        }
+        Ok(false)
     }
 
     /// The worktree must have left the old name by rename, not checkout. The
@@ -188,6 +196,7 @@ impl Repo {
             .env("GIT_DIR", ".git")
             .env_remove("GIT_COMMON_DIR")
             .env_remove("GIT_WORK_TREE")
+            .env("LC_ALL", "C")
             .env("GIT_NO_LAZY_FETCH", "1")
             .args(args)
             .output()
