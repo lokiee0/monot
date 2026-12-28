@@ -461,7 +461,7 @@ fn a_correction_leaves_the_task_name_in_the_goal() {
 }
 
 #[test]
-fn a_turn_with_no_reply_brings_no_caution() {
+fn a_turn_with_no_reply_leaves_an_older_answer_and_brings_the_caution() {
     let w = World::new("empty-reply");
     w.branch("feat/sync");
     let goal = "Nightly sync: import new accounts at midnight.";
@@ -472,7 +472,19 @@ fn a_turn_with_no_reply_brings_no_caution() {
     let ctx = w.pushed("B", "Resume nightly sync.").unwrap();
     assert!(ctx.contains("## Last ask\nUse dawn instead.\n"), "{ctx}");
     assert!(ctx.contains("## Last answer\nScheduled for midnight."), "{ctx}");
-    assert!(!ctx.contains("later turn"), "{ctx}");
+    assert!(ctx.contains("later turn"), "{ctx}");
+}
+
+#[test]
+fn a_clause_that_opens_the_goal_is_no_task_name() {
+    let w = World::new("clause");
+    w.branch("feat/sync");
+    let goal = "In this repo, add a retry to the uploader and keep the tests green.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Added.", None)], "");
+    assert!(w.record("feat--sync").unwrap().contains(&format!("## Goal\n{goal}\n")));
+    start(&w, "B");
+    assert!(w.pushed("B", "In this repo, how are the tests run?").is_none());
 }
 
 #[test]

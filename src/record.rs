@@ -11,8 +11,7 @@ pub const RETIRE_SECS: u64 = 7 * 86400;
 const OPENERS: &[&str] = &[
     "hey", "hi", "hello", "there", "thanks", "thank", "you", "ok", "okay", "please", "good", "morning",
     "afternoon", "evening", "quick", "question", "one", "more", "thing", "next", "step", "follow", "up", "also",
-    "so", "now", "well", "sorry", "great", "yes", "no", "sure", "wait", "again", "claude", "codex", "before", "we",
-    "start",
+    "so", "now", "well", "sorry", "great", "yes", "no", "sure", "wait", "again", "claude", "codex",
 ];
 
 /// A task's handoff record (ticket 14). The file is the writer's only state.
@@ -142,25 +141,17 @@ impl Record {
         if self.answered_at.is_empty() && !self.answer.is_empty() {
             self.answered_at = self.updated_at.clone();
         }
-        // A turn with no reply, of a session that has the record, leaves `updated_at` level with `answered_at`:
-        // moving it alone would show the caution of a partial merge.
-        let level = !self.answered_at.is_empty() && self.updated_at == self.answered_at;
         for a in &found.aliases {
             if !self.aliases.contains(a) {
                 self.aliases.push(a.clone());
             }
         }
         if full {
-            // Codex Desktop's context above the request is not what was asked, and would push it past the cuts.
-            let request = match typed(ask).trim() {
-                "" => ask,
-                request => request,
-            };
             if self.sets_goal(ask) {
-                self.goal = cut(request, 300);
+                self.goal = cut(ask, 300);
             }
             if !ask.is_empty() {
-                self.ask = cut(request, 400);
+                self.ask = cut(ask, 400);
             }
             if !answer.is_empty() {
                 self.answer = cut_answer(answer, 1600);
@@ -201,9 +192,7 @@ impl Record {
         if !self.writers.iter().any(|w| w == session) {
             self.writers.push(session.to_string());
         }
-        if !(full && answer.is_empty() && level) {
-            self.updated_at = now.to_string();
-        }
+        self.updated_at = now.to_string();
         self.fit();
     }
 
@@ -236,16 +225,13 @@ impl Record {
 
     /// The Goal is the first ask that names a ticket or has 40 or more characters. A Goal that is a question and
     /// names no ticket gives way to the next such ask: a side question came before the task (build step 7). A Goal
-    /// with a task name gives way only to an ask that opens with the same name, unless a comma follows the name: such
-    /// an opening is a clause, as in "In this repo, is it on?", and not a heading.
+    /// with a task name gives way only to an ask that opens with the same name.
     fn sets_goal(&self, ask: &str) -> bool {
         let sets_a_task = ask.chars().count() >= 40 || TICKET.is_match(ask);
         let side_question = !TICKET.is_match(&self.goal) && self.goal.trim_end().ends_with('?');
-        let goal = typed(&self.goal).trim_start();
-        let clause = goal[Self::opening(goal).0.len()..].trim_start().starts_with([',', '，']);
         sets_a_task
             && (self.goal.is_empty() || side_question)
-            && (clause || self.task_name().is_none_or(|name| Self::opening(typed(ask)).0.to_lowercase() == name))
+            && self.task_name().is_none_or(|name| Self::opening(typed(ask)).0.to_lowercase() == name)
     }
 
     /// Ticket 13's cut ladder: the generous caps above hold until the body passes 800 tokens, then
@@ -393,8 +379,13 @@ impl Record {
     }
 
     fn task_name(&self) -> Option<String> {
-        let (name, details) = Self::opening(typed(&self.goal));
-        if details.is_empty() || name.split_whitespace().nth(1).is_none()
+        let goal = typed(&self.goal).trim();
+        let (name, details) = Self::opening(goal);
+        // Only a label's mark makes a heading. Before any other mark stands a clause or a sentence.
+        let mark = goal[name.len()..].trim_start_matches([' ', '\t', '\r']);
+        let label = mark.starts_with([':', '：', '。', '\n', '-', '–', '—'])
+            || mark.strip_prefix('.').is_some_and(|after| !after.starts_with(['.', '!', '?']));
+        if !label || details.is_empty() || name.split_whitespace().nth(1).is_none()
             || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
         {
             return None;
@@ -872,11 +863,16 @@ mod tests {
 
     #[test]
     fn the_same_task_heading_works_in_the_goal_and_the_next_request() {
-        let separators = [". ", ": ", ":", "\n", "\r\n", ", ", "; ", "! ", "? ", " - ", " – ", " — ",
-                          "… ", "... ", "?! ", "。", "：", "，", "；", "！", "？"];
-        for start in separators {
-            let r = Record { goal: format!("Nightly sync{start}Import new accounts."), ..Default::default() };
-            for next in separators {
+        // The marks that make a heading of the goal's opening, and those that leave it a clause or a sentence.
+        let labels = [". ", ": ", ":", "\n", "\r\n", " - ", " – ", " — ", "。", "："];
+        let others = [", ", "; ", "! ", "? ", "… ", "... ", "?! ", "，", "；", "！", "？"];
+        let goal = |start: &str| Record { goal: format!("Nightly sync{start}Import new accounts."), ..Default::default() };
+        for start in others {
+            assert_eq!(goal(start).task_name(), None, "{start:?}");
+        }
+        for start in labels {
+            let r = goal(start);
+            for next in labels.into_iter().chain(others) {
                 for title in ["NIGHTLY SYNC", "Resume nightly sync", "Correction to nightly sync"] {
                     let ask = format!("{title}{next}Use UTC: skip guests.");
                     assert!(r.names_task(&ask), "{start:?} / {ask:?}");
@@ -897,7 +893,7 @@ mod tests {
     #[test]
     fn a_greeting_or_a_filler_is_no_task_name() {
         let name = |goal: String| Record { goal, ..Default::default() }.task_name();
-        for start in ["Hey Claude,", "Quick question:", "One more thing.", "Thank you.", "Quick follow-up:"] {
+        for start in ["Hey Claude,", "Hey Claude:", "Quick question:", "One more thing.", "Thank you.", "Quick follow-up:"] {
             assert_eq!(name(format!("{start} fix the sync job.")), None, "{start}");
         }
         for (start, want) in [("Nightly sync.", "nightly sync"), ("Catalog import:", "catalog import")] {
