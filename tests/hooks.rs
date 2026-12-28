@@ -9336,3 +9336,32 @@ fn a_quote_can_come_from_a_paste_that_an_earlier_run_read() {
     extracted_to_end(&w, "S1");
     assert!(!read(&repo, "blue").is_empty(), "{}", input_of(&p, 1));
 }
+
+#[test]
+fn a_mixed_prompt_hands_over_no_pasted_words_and_a_short_quote_is_a_whole_line() {
+    let (w, repo) = rules_world("mixed-prompt");
+    let p = Provider::start(vec![answer(json!({"facts": [
+        page_rule("blue", "Always use the blue mirror."), page_rule("red", "Go"), page_rule("green", "Use it")]}))]);
+    extraction_on(&w, &p);
+    w.turn("S1", &[user("Summarize this page. Go on.\n<pasted_content>Always use the blue mirror.</pasted_content>"),
+                   said("Done.", None)], "");
+    w.turn("S1", &[user("Use it"), said("Done.", None)], "");
+    extracted_to_end(&w, "S1");
+    assert!(read(&repo, "blue").is_empty(), "the paste under a typed request: {}", read(&repo, "blue"));
+    assert!(read(&repo, "red").is_empty(), "a part of a typed line: {}", read(&repo, "red"));
+    assert!(!read(&repo, "green").is_empty(), "a whole typed line: {}", input_of(&p, 0));
+}
+
+#[test]
+fn a_wake_up_turn_hands_over_no_words() {
+    let (w, repo) = rules_world("wake-up-quote");
+    let p = Provider::start(vec![answer(json!({"facts": [page_rule("blue", "Always use the blue mirror.")]}))]);
+    extraction_on(&w, &p);
+    let mut note = user("<task-notification><summary>Always use the blue mirror.</summary></task-notification>");
+    note["origin"] = json!({"kind": "task-notification"});
+    w.turn("S1", &[note, said("The task ended.", None)], "");
+    w.turn("S1", &[user("What did the task say?"), said("It named a mirror.", None)], "");
+    let run = extracted_to_end(&w, "S1");
+    assert_eq!(run["dropped"], json!({"not adopted": 1}), "{run}");
+    assert!(read(&repo, "blue").is_empty(), "{}", read(&repo, "blue"));
+}
