@@ -484,12 +484,16 @@ fn habits() -> Result<()> {
          repo that names files or commands when the work touches them."
     };
     let text_of = |shown: usize| {
-        let gives_way = if shown > first_pasted { format!(" A line marked{PASTED_MARK} gives way to every other line.") } else { String::new() };
+        let both = global > 0 && shown > global;
+        // Else the sentence that puts repo lines first would also put a pasted one over a global line.
+        let also = if both { ", also to a global line" } else { "" };
+        let gives_way = if shown > first_pasted { format!(" A line marked{PASTED_MARK} gives way to every other line{also}.") } else { String::new() };
+        let local = if both { " When a line of this repo and a global line disagree, follow the line of this repo." } else { "" };
         let head = format!(
             "{}\n{}",
             said(&format!(
                 "Monot: the user's standing habits. global/ ones apply in every repo{here}. Follow a habit when the task touches it. \
-                 For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.{order}{gives_way}"
+                 For a line that says to read the rule, call mcp__plugin_monot_monot__recall with `query` set to its address first.{order}{local}{gives_way}"
             )),
             lines[..shown].join("\n")
         );
