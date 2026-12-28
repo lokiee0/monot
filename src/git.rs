@@ -186,7 +186,7 @@ impl Repo {
     }
 
     pub fn owns(&self, rename: &Rename) -> bool {
-        rename.common == self.common
+        rename.common == self.common.canonicalize().unwrap_or_else(|_| self.common.clone())
     }
 
     /// Follow only consecutive renames. The commit and reflog time distinguish
@@ -196,6 +196,7 @@ impl Repo {
             "--grep-reflog=^Branch: renamed refs/heads/", "--date=raw", "--format=%H %gD %gs",
         ])?;
         let mut history = vec![];
+        let common = self.common.canonicalize().unwrap_or_else(|_| self.common.clone());
         let mut branch = new;
         for line in moves.lines() {
             let Some((commit, rest)) = line.split_once(' ') else { break };
@@ -207,7 +208,7 @@ impl Repo {
             }
             history.push(Rename {
                 source: from.to_string(),
-                common: self.common.clone(),
+                common: common.clone(),
                 event: format!("{commit} {entry}"),
             });
             branch = from;

@@ -12,6 +12,8 @@ pub const RETIRE_SECS: u64 = 7 * 86400;
 pub struct Record {
     pub repo: String,
     pub branch: String,
+    /// Proof of the last move, for sessions that still know the previous address.
+    pub moved_by: Option<crate::git::Rename>,
     pub folder: String,
     pub aliases: Vec<String>,
     pub writers: Vec<String>,
@@ -54,6 +56,7 @@ impl Record {
                     match key.trim() {
                         "repo" => r.repo = value,
                         "branch" => r.branch = value,
+                        "moved_by" => r.moved_by = serde_json::from_str(&value).ok(),
                         "folder" => r.folder = value,
                         "aliases" => r.aliases = list(),
                         "writers" => r.writers = list(),
@@ -305,13 +308,16 @@ impl Record {
     }
 
     pub fn render(&self) -> String {
+        let moved = self.moved_by.as_ref().map_or_else(String::new, |event| {
+            format!("moved_by: {}\n", serde_json::json!(event))
+        });
         let by = if self.answered_by.is_empty() {
             String::new()
         } else {
             format!("answered_by: {}\n", self.answered_by)
         };
         format!(
-            "---\nrepo: {}\nbranch: {}\nfolder: {}\naliases: {}\nwriters: {}\nupdated_at: {}\nanswered_at: {}\n{by}---\n{}",
+            "---\nrepo: {}\nbranch: {}\nfolder: {}\naliases: {}\nwriters: {}\nupdated_at: {}\nanswered_at: {}\n{by}{moved}---\n{}",
             self.repo,
             self.branch,
             self.folder,

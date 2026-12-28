@@ -1420,6 +1420,8 @@ fn write_record(
 ) -> Result<()> {
     let dir = record::dir(&home(), &repo.identity);
     let holds = !git::is_task(branch);
+    let mut path = dir.join(format!("{}.md", record::stem(branch)));
+    let had_record = current && !holds && path.try_exists()?;
     let home_dir = user_home();
     let mut found = turn.mine(&repo.folder.to_string_lossy(), &home_dir.to_string_lossy(), |p| {
         turn::resolve(p, &repo.folder, &home_dir).exists()
@@ -1443,7 +1445,8 @@ fn write_record(
     let _lock;
     let mut branch = branch;
     let now;
-    let mut concurrent = None;
+    let concurrent;
+    let mut moved_from = moved_from;
     if !holds {
         create_private_dir(&dir)?;
         _lock = record::lock_file(&dir)?;
@@ -1452,29 +1455,39 @@ fn write_record(
             _lock.lock()?;
         }
         // Follow a concurrent rename, but keep the original task on a checkout.
-        if current && (check_commits || waited) {
+        if current && (check_commits || waited || (had_record && !path.try_exists()?)) {
             now = repo.branch()?;
             if let Some(new) = now.as_deref()
                 && new != branch && git::is_task(new)
                 && let Some(rename) = repo.renamed(branch, new)?
             {
-                concurrent = Some(rename);
+                let first_moved = match moved_from {
+                    Some(first) => follow_move(repo, &dir, first, branch, s)?,
+                    None => true,
+                };
+                if first_moved {
+                    concurrent = rename;
+                    moved_from = Some(&concurrent);
+                }
                 branch = new;
+                path = dir.join(format!("{}.md", record::stem(branch)));
                 s["branch"] = json!(branch);
             }
         }
-        if !prepare_handoff(repo, &dir, moved_from.or(concurrent.as_ref()), branch, s)? {
+        if !prepare_handoff(repo, &dir, moved_from, branch, s)? {
             return Ok(());
         }
     }
-    let path = dir.join(format!("{}.md", record::stem(branch)));
     let address = address_of(&repo.identity, &path);
     let old = if holds { None } else { read_record(&path)? };
     if let Some(rec) = &old && rec.branch != branch {
-        if rec.branch.is_empty() {
-            return Err(format!("handoff for {branch} has no branch header").into());
-        }
-        return Err(format!("handoff for {branch} belongs to {}", rec.branch).into());
+        let error = if rec.branch.is_empty() {
+            format!("handoff for {branch} has no branch header")
+        } else {
+            format!("handoff for {branch} belongs to {}", rec.branch)
+        };
+        log(json!({"event": "error", "cmd": "capture --job", "error": error}));
+        return Ok(());
     }
     let fresh = old.is_none();
     let full = fresh || seen(s, &address);
@@ -1550,11 +1563,14 @@ fn prepare_handoff(repo: &git::Repo, dir: &Path, previous: Option<&git::Rename>,
             // Before conflicts were shared, a session stored just the source.
             rename = history.into_iter().find(|r| r.source == old);
         } else if saved.is_object() {
-            // Another session already resolved this move. Only our ledger
-            // needs to follow it. The old filename may now hold a new task.
-            rename = None;
+            // Another session resolved the conflict. It may have moved the
+            // source to this branch or to the intermediate branch.
             if let Some(event) = history.iter().find(|r| *saved == json!(r)) {
-                move_ledger(s, &address(&event.source), &address(branch));
+                if follow_move(repo, dir, event, branch, s)? {
+                    rename = None;
+                } else if let Some(next) = previous {
+                    follow_move(repo, dir, event, &next.source, s)?;
+                }
             }
         }
         if let Some(event) = pending.get(branch) {
@@ -1575,7 +1591,7 @@ fn prepare_handoff(repo: &git::Repo, dir: &Path, previous: Option<&git::Rename>,
     }
     let mut ready = true;
     if let Some(event) = &rename {
-        ready = move_handoff(repo, dir, &event.source, branch, s)?;
+        ready = move_handoff(repo, dir, event, branch, s)?;
         if !ready {
             pending.insert(branch.to_string(), event.clone());
         }
@@ -1597,8 +1613,20 @@ fn prepare_handoff(repo: &git::Repo, dir: &Path, previous: Option<&git::Rename>,
     Ok(ready)
 }
 
+/// A matching name alone cannot distinguish a moved record from a kept destination.
+fn follow_move(repo: &git::Repo, dir: &Path, event: &git::Rename, new: &str, s: &mut Value) -> Result<bool> {
+    let to = dir.join(format!("{}.md", record::stem(new)));
+    if read_record(&to)?.is_some_and(|r| r.branch == new && r.moved_by.as_ref() == Some(event)) {
+        let from = dir.join(format!("{}.md", record::stem(&event.source)));
+        move_ledger(s, &address_of(&repo.identity, &from), &address_of(&repo.identity, &to));
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// Move only the source branch's record and ledger entry. False means both files exist.
-fn move_handoff(repo: &git::Repo, dir: &Path, old: &str, new: &str, s: &mut Value) -> Result<bool> {
+fn move_handoff(repo: &git::Repo, dir: &Path, event: &git::Rename, new: &str, s: &mut Value) -> Result<bool> {
+    let old = event.source.as_str();
     let (from, to) = (
         dir.join(format!("{}.md", record::stem(old))),
         dir.join(format!("{}.md", record::stem(new))),
@@ -1607,16 +1635,26 @@ fn move_handoff(repo: &git::Repo, dir: &Path, old: &str, new: &str, s: &mut Valu
         address_of(&repo.identity, &from),
         address_of(&repo.identity, &to),
     );
+    let dest = read_record(&to)?;
+    if let Some(rec) = &dest && rec.branch == new && let Some(moved) = &rec.moved_by {
+        if moved == event {
+            move_ledger(s, &old_address, &new_address);
+            return Ok(true);
+        }
+        // The session last saw an intermediate name. Another session already
+        // moved the original handoff here, leaving the displaced file alone.
+        if repo.renames(new)?.contains(moved) {
+            return Ok(true);
+        }
+    }
     let mut rec = match read_record(&from)? {
-        Some(rec) if rec.branch.is_empty() => return Err(format!("handoff for {old} has no branch header").into()),
+        Some(rec) if rec.branch.is_empty() => return Ok(dest.is_none()),
         // feat/a and feat--a can share a file. Only its owner can move it.
         Some(rec) if rec.branch != old => return Ok(true),
         Some(rec) => {
             let same = from == to || (to.try_exists()? && from.canonicalize()? == to.canonicalize()?);
             if !same {
-                // A zero-byte reservation left by an interrupted older writer
-                // contains no history. Never publish one ourselves.
-                if read_record(&to)?.is_some() {
+                if dest.is_some() {
                     return Ok(false);
                 }
                 fs::rename(&from, &to)?;
@@ -1624,15 +1662,14 @@ fn move_handoff(repo: &git::Repo, dir: &Path, old: &str, new: &str, s: &mut Valu
             rec
         }
         // A previous writer may have stopped between the move and the header update.
-        None => match read_record(&to)? {
-            Some(rec) if rec.branch == old || rec.branch == new => rec,
+        None => match dest {
+            Some(rec) if rec.branch == old => rec,
             _ => return Ok(true),
         },
     };
-    if rec.branch != new {
-        rec.branch = new.to_string();
-        write_atomic(&to, &rec.render())?;
-    }
+    rec.branch = new.to_string();
+    rec.moved_by = Some(event.clone());
+    write_atomic(&to, &rec.render())?;
     move_ledger(s, &old_address, &new_address);
     Ok(true)
 }
