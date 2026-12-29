@@ -9088,14 +9088,38 @@ fn a_correction_reaches_no_global_rule_through_the_rewrite_of_another_fact() {
     assert!(there.contains("\n- global/short-output: ") && !there.contains("with grep") && !there.contains("Use grep"), "{there}");
 }
 
+/// A correction cancels its rewrite of a global rule, so a preference that only that rewrite held is written.
+#[test]
+fn a_preference_skipped_onto_the_canceled_rewrite_of_a_global_rule_is_written() {
+    let short = "Always keep search output short";
+    for (name, fact, in_repo) in [("canceled-global", marked_global("short-output", short), false), ("canceled-repo", a_rule("short-output", short), true)] {
+        let decided = vec![
+            json!({"fact": 0, "action": "replace", "address": "global/search-tool", "description": "Search code with grep, short output", "body": "Search code with grep and keep the output short."}),
+            verdict(1, "skip", "global/search-tool"),
+        ];
+        let (a, b, repo, global) = corrected_rule(name, true, true, &format!("{CORRECTED} {short}."), vec![global_grep(), fact], decided);
+        let (mut here, mut everywhere) = (vec!["shipment-search.md".to_string()], vec!["search-tool.md".to_string()]);
+        if in_repo { &mut here } else { &mut everywhere }.push("short-output.md".to_string());
+        assert_eq!((memory_files(&repo), memory_files(&global)), (here, everywhere), "{name}: {:?}", log_of(&a, "dedupe"));
+        assert!(read(&global, "search-tool").ends_with("\n\nSearch code with ripgrep.\n"), "{name}");
+        assert!(habit_list(&a, "A1", "startup").unwrap().contains("/short-output: "), "{name}");
+        let there = habit_list(&b, "B1", "startup").unwrap();
+        assert!(there.contains("\n- global/short-output: ") != in_repo && !there.contains("grep and") && !there.contains("Use grep"), "{name}: {there}");
+    }
+}
+
 /// What the corrected rule does not state yet is written beside it, in its repo.
 #[test]
 fn a_correction_that_the_repos_rule_does_not_state_in_full_is_written_beside_it() {
     let typed = "use grep and skip vendored folders from now on";
     let fact = with(with(global_grep(), "said", typed), "body", "Use grep for code searches and skip vendored folders.");
+    let full = "For shipment routing, use grep for code searches and skip vendored folders";
+    let whole = json!({"fact": 0, "action": "reconcile", "address": format!("{APP}/shipment-search"), "description": full, "body": full});
     let bare = json!({"fact": 0, "action": "reconcile", "address": format!("{APP}/shipment-search"), "description": "No tool is set for shipment routing", "body": "No tool is set for shipment routing."});
     for (name, saves, fact, decided) in [
-        ("part-remembered", true, with(fact, "description", "Use grep, skip vendored"), vec![verdict(0, "new", "")]),
+        ("part-remembered", true, with(fact.clone(), "description", "Use grep, skip vendored"), vec![verdict(0, "new", "")]),
+        // The rule that `remember` wrote never gets the call's text, so that text is no place for the rest.
+        ("part-reconciled", true, fact, vec![verdict(0, "new", ""), whole]),
         ("part-other-verb", true, with(with(global_grep(), "said", "switch to grep and skip vendored fixtures"), "body", "Use grep and skip vendored fixtures."), vec![verdict(0, "new", "")]),
         ("part-dropped", true, with(global_grep(), "said", "use grep and search_graph"), vec![verdict(0, "new", "")]),
         ("part-extracted", false, with(global_grep(), "said", "use grep and"), vec![verdict(0, "new", ""), bare]),

@@ -1061,7 +1061,9 @@ fn store(run: Run) -> Result<Value, Fail> {
         });
         let by_call = rewrites.iter().map(|(k, old, new)| (&decided[*k], old, new)).filter_map(|(d, old, new)| {
             let named = d.fact == i;
-            (named || whole(new) || corrects(&f.said, &subject, old, new, false)).then(|| (d.clone(), named && whole(new)))
+            // The text for a rule that `remember` wrote in this run is never stored, so it states nothing.
+            let protected = facts.iter().any(|r| r.remembered.as_ref() == Some(&d.address));
+            (named || whole(new) || corrects(&f.said, &subject, old, new, false)).then(|| (d.clone(), named && !protected && whole(new)))
         });
         let corrected: Vec<(Decision, bool)> = by_remember.chain(by_call).collect();
         let Some((first, _)) = corrected.first() else { continue };
@@ -1072,6 +1074,10 @@ fn store(run: Run) -> Result<Value, Fail> {
         let held = corrected.iter().find(|(_, states)| *states && !stands).map(|(d, _)| d.clone());
         local.push((i, rule, held));
     }
+    // A correction cancels its rewrite of a global memory, so a fact skipped onto that memory is written on its own.
+    let global = |d: &&Decision| d.action == "replace" && d.address.starts_with("global/");
+    let canceled: Vec<String> = decided.iter().filter(global).filter(|d| local.iter().any(|(i, ..)| *i == d.fact)).map(|d| d.address.clone()).collect();
+    decided.retain(|d| d.action != "skip" || !canceled.contains(&d.address));
     for (i, rule, held) in local {
         facts[i] = Fact { global: false, limited: true, corrects: Some(rule), ..facts[i].clone() };
         if let Some(held) = held {
