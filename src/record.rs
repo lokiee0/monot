@@ -6,12 +6,18 @@ use std::path::{Path, PathBuf};
 /// 800 tokens at 2.6 characters a token, the median over 727 text-only replies in Claude 5 transcripts here.
 const BUDGET_CHARS: usize = 2080;
 pub const RETIRE_SECS: u64 = 7 * 86400;
-/// Words of a greeting or a filler, and the agents' names. A heading made only of these is no task name.
-// ken: a word list; an opener with a word that is not here still becomes a name.
+/// Common words of a greeting, a filler or a generic heading, and the agents' names. A heading made only of these
+/// and of numbers is no task name.
+// ken: a word list, a known limit: a heading with a common word that is not here still becomes a name.
 const OPENERS: &[&str] = &[
     "hey", "hi", "hello", "there", "thanks", "thank", "you", "ok", "okay", "please", "good", "morning",
     "afternoon", "evening", "quick", "question", "one", "more", "thing", "next", "step", "follow", "up", "also",
     "so", "now", "well", "sorry", "great", "yes", "no", "sure", "wait", "again", "claude", "codex",
+    "steps", "team", "side", "before", "bug", "bugs", "fix", "fixes", "bugfix", "note", "notes", "update",
+    "updates", "status", "todo", "task", "tasks", "part", "phase", "summary", "context", "background", "plan",
+    "goal", "review", "request", "issue", "problem", "questions", "things", "start", "started", "new", "first",
+    "second", "last", "final", "another", "other", "small", "we", "the", "a", "an", "to", "for", "of", "and", "my",
+    "our", "your", "this", "is",
 ];
 
 /// A task's handoff record (ticket 14). The file is the writer's only state.
@@ -396,7 +402,8 @@ impl Record {
             return None;
         }
         let name = name.to_lowercase();
-        let opener = name.split([' ', '-', '_']).all(|w| w.is_empty() || OPENERS.contains(&w));
+        // An empty part of the split is also a number: it has no character that is not.
+        let opener = name.split([' ', '-', '_']).all(|w| w.chars().all(char::is_numeric) || OPENERS.contains(&w));
         (!opener).then_some(name)
     }
 
@@ -484,13 +491,15 @@ pub fn reserved(pending: &Conflicts, file: &str) -> bool {
     pending.iter().any(|(to, r)| file == stem(to) || file == stem(&r.source))
 }
 
+/// A file is a record only under the name of its branch, so a copy that a person keeps beside it is not. Letter case
+/// does not count: a rename that changes only the case keeps the old file name on a disk that ignores case.
 /// Neither side of a conflict is safe for automatic recall or retirement.
 pub fn candidates(dir: &Path, paths: impl Iterator<Item = PathBuf>) -> Vec<(PathBuf, Record)> {
     let Ok(pending) = conflicts(dir) else { return vec![] };
     paths.filter_map(|path| {
         let rec = Record::parse(&fs::read_to_string(&path).ok()?);
         let file = path.file_stem()?.to_str()?;
-        if rec.branch.is_empty() || reserved(&pending, file) {
+        if rec.branch.is_empty() || file.to_lowercase() != stem(&rec.branch).to_lowercase() || reserved(&pending, file) {
             return None;
         }
         Some((path, rec))
@@ -914,6 +923,17 @@ mod tests {
         // A record that holds Codex Desktop's context in its Goal.
         let wrapped = "<pasted_content># Context from my IDE setup:</pasted_content>\nNightly sync. Fix the job.";
         assert_eq!(name(wrapped.into()).as_deref(), Some("nightly sync"));
+    }
+
+    #[test]
+    fn a_heading_of_common_words_is_no_task_name() {
+        let name = |start: &str| Record { goal: format!("{start} fix the job."), ..Default::default() }.task_name();
+        for start in ["Next steps:", "Bug fix:", "Phase 2:", "Step 3:", "Status update:", "Follow-up 2:"] {
+            assert_eq!(name(start), None, "{start}");
+        }
+        for (start, want) in [("Nightly sync:", "nightly sync"), ("Fix login:", "fix login"), ("Import accounts:", "import accounts")] {
+            assert_eq!(name(start).as_deref(), Some(want));
+        }
     }
 
     #[test]
