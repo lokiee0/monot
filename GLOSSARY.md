@@ -55,7 +55,7 @@ Claude Code's own per-project memory files and their MEMORY.md index. Monot inde
 _Avoid_: native memory, Claude memory
 
 **Global memory**:
-A memory in no repo's scope. Every session may recall it. The `remember` tool writes one on request, and extraction writes a preference global when the fact holds in other repos too and the person's own words state it. It stays in its repo when the quote that states it names "this task", "this repo", "this repository", "this project" or "this codebase", and names no wider scope such as "everywhere" or "every repo". After "this task", its description says that the person gave it for one task only. Words about duration, such as "from now on", say nothing about scope.
+A memory in no repo's scope. Every session may recall it. The `remember` tool writes one on request, and extraction writes a preference global when the fact holds in other repos too and the person's own words state it. It stays in its repo when the quote that states it names "this task", "this repo", "this repository", "this project" or "this codebase", and names no wider scope such as "everywhere" or "every repo". A wider scope that the limit bounds does not count: only "in", "of", "across", "inside" or "within" stands between it and the limit after it, as in "Use tabs everywhere in this repo". Only the quote is read. After "this task", its description says that the person gave it for one task only. Words about duration, such as "from now on", say nothing about scope.
 _Avoid_: shared memory, user memory (that is level 3)
 
 **Home**:

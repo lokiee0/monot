@@ -49,6 +49,8 @@ const SAID_WORDS: usize = 3;
 // ken: two phrase lists; a limit or a wider scope said in other words is missed, and the model's scope stands
 const LIMIT_PHRASES: [&str; 5] = ["this task", "this repo", "this repository", "this project", "this codebase"];
 const WIDE_PHRASES: [&str; 7] = ["everywhere", "every repo", "all repos", "every repository", "all repositories", "every project", "all projects"];
+/// One of these between a wider phrase and a limit phrase bounds the wider one, as in "everywhere in this repo".
+const BOUNDS: [&str; 5] = ["in", "of", "across", "inside", "within"];
 /// The most lines that one call takes from the `claude-md-suggestions.md` of an earlier version.
 const WAITING_LINES: usize = 25;
 const WAITING_TRIES: u32 = 3;
@@ -1503,15 +1505,17 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The limit phrase of the quote that states a preference. None when the quote also names a wider scope.
-// ken: only the quote is read; a limit that the model leaves out of it is missed, and the model's scope stands
+/// The limit phrase of the quote that states a preference. None when the quote also names a wider scope that the limit
+/// does not bound.
+// ken: only the quote is read; a limit or a wider scope that the model leaves out of it is missed
 fn limit_of(said: &str) -> Option<&'static str> {
-    let said = [words(said)];
-    let named = |phrase: &&str| found_in(&words(phrase), &said);
-    if WIDE_PHRASES.iter().any(named) {
+    let said = words(said);
+    let at = |i: usize, phrases: &[&'static str]| phrases.iter().copied().find(|p| said[i..].starts_with(&words(p)));
+    let bounded = |end: usize| said.get(end).is_some_and(|w| BOUNDS.contains(&w.as_str())) && at(end + 1, &LIMIT_PHRASES).is_some();
+    if (0..said.len()).any(|i| at(i, &WIDE_PHRASES).is_some_and(|wide| !bounded(i + words(wide).len()))) {
         return None;
     }
-    LIMIT_PHRASES.into_iter().find(named)
+    LIMIT_PHRASES.into_iter().find(|phrase| found_in(&words(phrase), std::slice::from_ref(&said)))
 }
 
 /// A global fact stays global only when its `said` words, at least `SAID_WORDS` of them, run unbroken in one part of
@@ -2469,6 +2473,27 @@ mod tests {
                            "scope": "global", "said": "from now on use search_graph"});
             let f = Screen::default().fact(&v, &own_words(&turns), &scanner).unwrap();
             assert!(f.global && !f.limited, "{prompt}");
+        }
+    }
+
+    #[test]
+    fn a_wider_phrase_cancels_a_limit_unless_the_limit_bounds_it() {
+        for (said, limit) in [
+            ("Use tabs everywhere in this repo", "this repo"),
+            ("Run the tests of every project in this repository", "this repository"),
+            ("Use tabs everywhere across this codebase", "this codebase"),
+        ] {
+            assert_eq!(limit_of(said), Some(limit), "{said}");
+        }
+        for said in [
+            "Use tabs in every repo except this repo",
+            "Use tabs everywhere, even in this repo",
+            "Use tabs in every repo and in this repo",
+            "Use tabs in this repo and everywhere else from now on",
+            "Not only in this repo, use tabs everywhere",
+            "Use tabs everywhere in this repo and in every repo",
+        ] {
+            assert_eq!(limit_of(said), None, "{said}");
         }
     }
 
