@@ -538,6 +538,7 @@ mod tests {
                 } else {
                     ("404 Not Found".into(), &[][..])
                 };
+                kept.lock().unwrap().push(path);
                 write!(
                     stream,
                     "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -545,7 +546,6 @@ mod tests {
                 )
                 .unwrap();
                 stream.write_all(body).unwrap();
-                kept.lock().unwrap().push(path);
             }
         });
         (format!("{origin}/releases"), seen)
