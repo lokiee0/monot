@@ -8687,6 +8687,17 @@ fn a_task_preference_stays_in_its_repo_and_is_corrected_there() {
 }
 
 #[test]
+fn a_wider_phrase_beside_a_limit_leaves_the_preference_in_its_repo() {
+    let (w, repo) = rules_world("everywhere-in-repo");
+    let typed = "Use tabs everywhere in this repo";
+    let p = Provider::start(vec![answer(json!({"facts": [marked_global("use-tabs", typed)]}))]);
+    extraction_on(&w, &p);
+    let run = one_session(&w, "S1", &format!("{typed}."));
+    let global = memory_files(&w.home.join(".monot/global"));
+    assert_eq!((memory_files(&repo), global), (vec!["use-tabs.md".to_string()], vec![]), "{run}");
+}
+
+#[test]
 fn a_project_exception_stays_in_its_repo_and_its_line_goes_first() {
     let (a, b, repo, global) = scoped_repos("project-exception");
     let general = "Use search_graph to find a function";
