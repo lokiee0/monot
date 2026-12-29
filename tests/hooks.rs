@@ -8847,6 +8847,291 @@ fn a_one_time_request_leaves_the_preferences_as_they_were() {
     assert_eq!(lists(), before);
 }
 
+const CORRECTED: &str = "Actually, use grep from now on.";
+const GREP_RULE: &str = "For shipment routing, use grep";
+
+/// The correction as extraction proposes it: for every repository, in general words.
+fn global_grep() -> Value {
+    json!({"type": "preference", "name": "grep-for-code-search", "description": "Use grep for code searches from now on instead of the search_graph tool",
+           "body": "Use grep for code searches from now on instead of the search_graph tool.", "scope": "global", "said": "use grep from now on", "turn": 0})
+}
+
+fn grep_rule(fact: usize, action: &str) -> Value {
+    json!({"fact": fact, "action": action, "address": format!("{APP}/shipment-search"), "description": GREP_RULE, "body": format!("{GREP_RULE}.")})
+}
+
+/// The worlds of `scoped_repos`, where repo A holds a search_graph rule for one task and, with `general`, every repo has a
+/// search rule too. Session M then says `prompt`. With `saves`, `remember` first replaces A's rule with grep. The replies
+/// of extraction and of the dedupe call are fixed.
+fn corrected_rule(name: &str, general: bool, saves: bool, prompt: &str, facts: Vec<Value>, decided: Vec<Value>) -> (World, World, PathBuf, PathBuf) {
+    let (a, b, repo, global) = scoped_repos(name);
+    let old = "For shipment routing, prefer search_graph";
+    a.memory(&repo, "shipment-search", "preference", OLD, old, &format!("{old}."));
+    if general {
+        a.memory(&global, "search-tool", "preference", OLD, "Search code with ripgrep", "Search code with ripgrep.");
+    }
+    let mut call = None;
+    if saves {
+        let mut m = Mcp::start(&a);
+        let input = with(with(memo("repo", "shipment-search", GREP_RULE), "type", "preference"), "replaces", &format!("{APP}/shipment-search"));
+        let (reply, err) = m.tool("remember", input.clone());
+        assert!(!err, "{reply}");
+        m.close();
+        // Turn times hold whole seconds here, so the turn ends in a later one than the write.
+        std::thread::sleep(Duration::from_millis(1100));
+        call = Some(json!({"type": "tool_use", "id": "r1", "name": "mcp__plugin_monot_monot__remember", "input": input}));
+    }
+    let p = Provider::start(vec![answer(json!({"facts": facts})), answer(json!({"decisions": decided}))]);
+    extraction_on(&a, &p);
+    a.turn("M", &[ago(1, user(prompt)), ago(0, said("Done.", call))], "");
+    extracted_to_end(&a, "M");
+    (a, b, repo, global)
+}
+
+/// Only repo A has the corrected rule, in one file and one line. The global rules in `kept` are as they were.
+fn stays_in_its_repo((a, b, repo, global): &(World, World, PathBuf, PathBuf), kept: &[&str]) {
+    let log = log_of(a, "dedupe");
+    assert_eq!((memory_files(repo), memory_files(global)), (vec!["shipment-search.md".to_string()], kept.iter().map(|n| format!("{n}.md")).collect()), "{log:?}");
+    let rule = read(repo, "shipment-search");
+    assert!(rule.contains(&format!("\ndescription: {GREP_RULE}\n")) && !rule.contains("search_graph"), "{rule}");
+    let here = habit_list(a, "A1", "startup").unwrap();
+    assert!(here.contains(&format!("\n- {APP}/shipment-search: {GREP_RULE}")) && here.matches("\n- ").count() == 1 + kept.len(), "{here}");
+    let there = habit_list(b, "B1", "startup").unwrap_or_default();
+    assert!(!there.contains("grep-for") && !there.contains("use grep") && !there.contains("Use grep"), "{there}");
+    assert_eq!(there.matches("\n- ").count(), kept.len(), "{there}");
+}
+
+#[test]
+fn a_correction_that_remember_wrote_is_not_written_again_as_a_global_rule() {
+    let worlds = corrected_rule("correct-remembered", false, true, CORRECTED, vec![global_grep()], vec![verdict(0, "new", ""), verdict(1, "new", "")]);
+    stays_in_its_repo(&worlds, &[]);
+    let skipped = dedupe_lines(&worlds.0, "skip");
+    assert!(skipped.len() == 1 && skipped[0]["why"] == "remembered" && skipped[0]["address"] == format!("{APP}/shipment-search"), "{skipped:?}");
+    assert!(read(&worlds.2, "shipment-search").contains("\nby: you\n"), "the person typed it");
+}
+
+#[test]
+fn a_correction_that_extraction_alone_finds_changes_only_the_rule_of_its_repo() {
+    let decided = vec![verdict(0, "new", ""), grep_rule(0, "reconcile")];
+    stays_in_its_repo(&corrected_rule("correct-extracted", false, false, CORRECTED, vec![global_grep()], decided), &[]);
+}
+
+/// The old rule and the new one name both tools, so the change adds no word.
+#[test]
+fn a_correction_of_a_rule_that_names_both_tools_stays_in_its_repo() {
+    let (old, new) = ("Shipment routing: use search_graph (mcp__sample__search_graph), not grep", "Shipment routing: use grep (mcp__sample__grep), not search_graph");
+    let search = "Search code with grep rather than search_graph";
+    for (name, saves, said) in [("both-remembered", true, "use grep from now on"), ("both-extracted", false, "use grep from now on"), ("both-other-verb", true, "switch to grep from now on")] {
+        let (a, b, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", OLD, old, old);
+        let mut call = None;
+        if saves {
+            let input = with(with(memo("repo", "shipment-search", new), "type", "preference"), "replaces", &format!("{APP}/shipment-search"));
+            let mut m = Mcp::start(&a);
+            assert!(!m.tool("remember", input.clone()).1);
+            m.close();
+            call = Some(json!({"type": "tool_use", "id": "r1", "name": "mcp__plugin_monot_monot__remember", "input": input}));
+        }
+        let reconcile = json!({"fact": 0, "action": "reconcile", "address": format!("{APP}/shipment-search"), "description": new, "body": new});
+        let decided = if saves { vec![verdict(0, "new", "")] } else { vec![verdict(0, "new", ""), reconcile] };
+        let fact = with(with(with(global_grep(), "description", search), "body", search), "said", said);
+        let p = Provider::start(vec![answer(json!({"facts": [fact]})), answer(json!({"decisions": decided}))]);
+        extraction_on(&a, &p);
+        a.turn("M", &[ago(1, user(&format!("Actually, {said}."))), ago(0, self::said("Done.", call))], "");
+        extracted_to_end(&a, "M");
+        assert_eq!(memory_files(&global), Vec::<String>::new(), "{name}: {:?}", log_of(&a, "dedupe"));
+        // No pair of the quote's words shows that the rule states "switch to grep", so that one is also written beside it.
+        let beside = name == "both-other-verb";
+        assert_eq!(memory_files(&repo).len(), 1 + usize::from(beside), "{name}: {:?}", log_of(&a, "dedupe"));
+        let here = habit_list(&a, "A1", "startup").unwrap();
+        assert!(here.contains(&format!("\n- {APP}/shipment-search: {new}")), "{name}: {here}");
+        let there = habit_list(&b, "B1", "startup").unwrap_or_default();
+        assert!(!there.contains("grep") && !there.contains("\n- "), "{name}: {there}");
+    }
+}
+
+#[test]
+fn a_correction_that_only_remember_wrote_stays_in_its_repo() {
+    stays_in_its_repo(&corrected_rule("correct-remember-only", false, true, CORRECTED, vec![], vec![verdict(0, "new", "")]), &[]);
+}
+
+#[test]
+fn a_correction_of_a_repos_exception_leaves_the_global_rule_as_it_was() {
+    let at_global = || json!({"fact": 0, "action": "replace", "address": "global/search-tool", "description": "Search code with grep", "body": "Search code with grep."});
+    for (name, saves, decided) in [
+        ("exception-new", true, vec![verdict(0, "new", "")]),
+        ("exception-replace", true, vec![at_global()]),
+        ("exception-reconcile", false, vec![at_global(), grep_rule(0, "reconcile")]),
+        ("exception-at-the-rule", false, vec![grep_rule(0, "replace")]),
+    ] {
+        let worlds = corrected_rule(name, true, saves, CORRECTED, vec![global_grep()], decided);
+        stays_in_its_repo(&worlds, &["search-tool"]);
+        let general = read(&worlds.3, "search-tool");
+        assert!(general.ends_with("\n\nSearch code with ripgrep.\n") && !general.contains("\nupdated: "), "{name}: {general}");
+        assert!(habit_list(&worlds.1, "B2", "startup").unwrap().contains("\n- global/search-tool: Search code with ripgrep"), "{name}");
+    }
+}
+
+#[test]
+fn a_correction_for_every_repository_reaches_the_second_repo() {
+    let typed = "From now on use grep in every repository";
+    for (name, typed, saves, decided) in [
+        ("widened-remembered", typed, true, vec![verdict(0, "new", "")]),
+        ("widened-extracted", typed, false, vec![verdict(0, "new", ""), grep_rule(0, "reconcile")]),
+        ("widened-plural", "From now on use grep in all my repos", true, vec![verdict(0, "new", "")]),
+    ] {
+        let (a, b, repo, global) = corrected_rule(name, false, saves, &format!("{typed}."), vec![with(global_grep(), "said", typed)], decided);
+        assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["shipment-search.md".to_string()], vec!["grep-for-code-search.md".to_string()]));
+        assert!(read(&repo, "shipment-search").contains(GREP_RULE));
+        for (world, sid) in [(&a, "A1"), (&b, "B1")] {
+            let list = habit_list(world, sid, "startup").unwrap();
+            assert!(list.contains("\n- global/grep-for-code-search: Use grep for code searches"), "{name}: {list}");
+        }
+    }
+}
+
+#[test]
+fn a_quote_that_names_projects_leaves_the_scope_to_the_dedupe_call() {
+    let (a, b, repo, global) = scoped_repos("plural-correction");
+    a.memory(&repo, "shipment-search", "preference", OLD, "Search archived projects with search_graph", "Search archived projects with search_graph.");
+    let typed = "Use grep for archived projects from now on";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [with(with(global_grep(), "body", typed), "said", typed)]})),
+        answer(json!({"decisions": [grep_rule(0, "replace")]})),
+    ]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("{typed}."));
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["shipment-search.md".to_string()], vec![]));
+    assert!(system_of(&p, 1).contains("\n\nA fact marked global reaches every repository"), "{}", system_of(&p, 1));
+    let input = input_of(&p, 1);
+    assert!(input.contains(&format!("{APP}/shipment-search [preference]")) && input.contains(&format!("\nQuote: {typed}\n")), "{input}");
+    assert!(!habit_list(&b, "B1", "startup").unwrap_or_default().contains("grep"));
+}
+
+#[test]
+fn a_one_time_request_leaves_a_repos_exception_and_the_global_rule_as_they_were() {
+    let (a, b, repo, global) = corrected_rule("one-time-exception", true, false, "Use grep for this check only.", vec![], vec![]);
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["shipment-search.md".to_string()], vec!["search-tool.md".to_string()]));
+    let here = habit_list(&a, "A1", "startup").unwrap();
+    assert!(here.contains("/shipment-search: For shipment routing, prefer search_graph") && here.contains("/search-tool: Search code with ripgrep"), "{here}");
+    let there = habit_list(&b, "B1", "startup").unwrap();
+    assert!(there.contains("/search-tool: Search code with ripgrep") && !there.contains("shipment"), "{there}");
+}
+
+#[test]
+fn an_unrelated_global_preference_beside_a_correction_is_still_global() {
+    let english = "Also always write commit messages in English";
+    for (name, saves, first) in [("unrelated-remembered", true, vec![verdict(0, "new", "")]), ("unrelated-extracted", false, vec![verdict(0, "new", ""), grep_rule(0, "reconcile")])] {
+        let facts = vec![global_grep(), with(marked_global("english-commits", english), "description", "Write commit messages in English")];
+        let decided = [first, vec![verdict(1, "new", "")]].concat();
+        let (a, b, repo, global) = corrected_rule(name, false, saves, &format!("Use grep from now on. {english}."), facts, decided);
+        assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["shipment-search.md".to_string()], vec!["english-commits.md".to_string()]));
+        assert!(read(&repo, "shipment-search").contains(GREP_RULE));
+        for (world, sid) in [(&a, "A1"), (&b, "B1")] {
+            let list = habit_list(world, sid, "startup").unwrap();
+            assert!(list.contains("\n- global/english-commits: Write commit messages in English") && !list.contains("Use grep for code"), "{name}: {list}");
+        }
+    }
+}
+
+#[test]
+fn a_global_preference_with_no_repo_rule_on_its_subject_is_global() {
+    let (a, b, repo, global) = scoped_repos("no-rule-on-subject");
+    a.memory(&repo, "browser", "preference", OLD, "Read pages with ego-browser", "Read pages with ego-browser.");
+    let p = Provider::start(vec![answer(json!({"facts": [global_grep()]})), answer(json!({"decisions": [verdict(0, "new", "")]}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", "Use grep from now on.");
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["browser.md".to_string()], vec!["grep-for-code-search.md".to_string()]));
+    for (world, sid) in [(&a, "A1"), (&b, "B1")] {
+        let list = habit_list(world, sid, "startup").unwrap();
+        assert!(list.contains("\n- global/grep-for-code-search: "), "{list}");
+    }
+    // The call sees the rule, the quote and what to do with a correction.
+    let (system, input) = (system_of(&p, 1), input_of(&p, 1));
+    assert!(system.contains(RULE_RULE) && system.contains("\n\nA fact marked global reaches every repository, and its Quote line"), "{system}");
+    assert!(input.contains(&format!("{APP}/browser [preference]")) && input.contains("\nQuote: use grep from now on\nLooks like: "), "{input}");
+}
+
+#[test]
+fn a_rule_that_one_session_changes_and_changes_back_stays_in_its_repo() {
+    let (a, b, repo, global) = scoped_repos("changed-back");
+    a.memory(&repo, "shipment-search", "preference", OLD, GREP_RULE, &format!("{GREP_RULE}."));
+    let mut calls = vec![];
+    let mut m = Mcp::start(&a);
+    for text in ["For shipment routing, prefer search_graph", GREP_RULE] {
+        let input = with(with(memo("repo", "shipment-search", text), "type", "preference"), "replaces", &format!("{APP}/shipment-search"));
+        assert!(!m.tool("remember", input.clone()).1);
+        calls.push(json!({"type": "tool_use", "id": text, "name": "mcp__plugin_monot_monot__remember", "input": input}));
+    }
+    m.close();
+    let p = Provider::start(vec![answer(json!({"facts": [global_grep()]})), answer(json!({"decisions": [verdict(0, "new", "")]}))]);
+    extraction_on(&a, &p);
+    a.turn("M", &[ago(1, user(CORRECTED)), ago(0, said("Done.", calls.pop()))], "");
+    extracted_to_end(&a, "M");
+    stays_in_its_repo(&(a, b, repo, global), &[]);
+}
+
+#[test]
+fn a_correction_reaches_no_global_rule_through_the_rewrite_of_another_fact() {
+    let short = "Always keep search output short";
+    let facts = vec![marked_global("short-output", short), global_grep()];
+    let decided = vec![
+        json!({"fact": 0, "action": "replace", "address": "global/search-tool", "description": "Search code with grep, short output", "body": "Search code with grep and keep the output short."}),
+        verdict(1, "skip", "global/search-tool"),
+    ];
+    let (a, b, repo, global) = corrected_rule("correct-folded", true, true, &format!("{CORRECTED} {short}."), facts, decided);
+    assert_eq!((memory_files(&repo), memory_files(&global)), (
+        vec!["grep-for-code-search.md".to_string(), "shipment-search.md".to_string()],
+        vec!["search-tool.md".to_string(), "short-output.md".to_string()]), "{:?}", log_of(&a, "dedupe"));
+    assert!(read(&global, "search-tool").ends_with("\n\nSearch code with ripgrep.\n"));
+    let there = habit_list(&b, "B1", "startup").unwrap();
+    assert!(there.contains("\n- global/short-output: ") && !there.contains("with grep") && !there.contains("Use grep"), "{there}");
+}
+
+/// A correction cancels its rewrite of a global rule, so a preference that only that rewrite held is written.
+#[test]
+fn a_preference_skipped_onto_the_canceled_rewrite_of_a_global_rule_is_written() {
+    let short = "Always keep search output short";
+    for (name, fact, in_repo) in [("canceled-global", marked_global("short-output", short), false), ("canceled-repo", a_rule("short-output", short), true)] {
+        let decided = vec![
+            json!({"fact": 0, "action": "replace", "address": "global/search-tool", "description": "Search code with grep, short output", "body": "Search code with grep and keep the output short."}),
+            verdict(1, "skip", "global/search-tool"),
+        ];
+        let (a, b, repo, global) = corrected_rule(name, true, true, &format!("{CORRECTED} {short}."), vec![global_grep(), fact], decided);
+        let (mut here, mut everywhere) = (vec!["shipment-search.md".to_string()], vec!["search-tool.md".to_string()]);
+        if in_repo { &mut here } else { &mut everywhere }.push("short-output.md".to_string());
+        assert_eq!((memory_files(&repo), memory_files(&global)), (here, everywhere), "{name}: {:?}", log_of(&a, "dedupe"));
+        assert!(read(&global, "search-tool").ends_with("\n\nSearch code with ripgrep.\n"), "{name}");
+        assert!(habit_list(&a, "A1", "startup").unwrap().contains("/short-output: "), "{name}");
+        let there = habit_list(&b, "B1", "startup").unwrap();
+        assert!(there.contains("\n- global/short-output: ") != in_repo && !there.contains("grep and") && !there.contains("Use grep"), "{name}: {there}");
+    }
+}
+
+/// What the corrected rule does not state yet is written beside it, in its repo.
+#[test]
+fn a_correction_that_the_repos_rule_does_not_state_in_full_is_written_beside_it() {
+    let typed = "use grep and skip vendored folders from now on";
+    let fact = with(with(global_grep(), "said", typed), "body", "Use grep for code searches and skip vendored folders.");
+    let full = "For shipment routing, use grep for code searches and skip vendored folders";
+    let whole = json!({"fact": 0, "action": "reconcile", "address": format!("{APP}/shipment-search"), "description": full, "body": full});
+    let bare = json!({"fact": 0, "action": "reconcile", "address": format!("{APP}/shipment-search"), "description": "No tool is set for shipment routing", "body": "No tool is set for shipment routing."});
+    for (name, saves, fact, decided) in [
+        ("part-remembered", true, with(fact.clone(), "description", "Use grep, skip vendored"), vec![verdict(0, "new", "")]),
+        // The rule that `remember` wrote never gets the call's text, so that text is no place for the rest.
+        ("part-reconciled", true, fact, vec![verdict(0, "new", ""), whole]),
+        ("part-other-verb", true, with(with(global_grep(), "said", "switch to grep and skip vendored fixtures"), "body", "Use grep and skip vendored fixtures."), vec![verdict(0, "new", "")]),
+        ("part-dropped", true, with(global_grep(), "said", "use grep and search_graph"), vec![verdict(0, "new", "")]),
+        ("part-extracted", false, with(global_grep(), "said", "use grep and"), vec![verdict(0, "new", ""), bare]),
+    ] {
+        let (a, b, repo, global) = corrected_rule(name, false, saves, &format!("Actually, {typed}. Or use grep and search_graph, or switch to grep and skip vendored fixtures."), vec![fact], decided);
+        assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["grep-for-code-search.md".to_string(), "shipment-search.md".to_string()], vec![]), "{name}: {:?}", log_of(&a, "dedupe"));
+        let here = habit_list(&a, "A1", "startup").unwrap();
+        assert!(here.contains("/grep-for-code-search: ") && here.contains(" (the user gave this as a correction of the rule shipment-search)"), "{name}: {here}");
+        assert!(!habit_list(&b, "B1", "startup").unwrap_or_default().contains("grep"), "{name}");
+    }
+}
+
 #[test]
 fn only_a_run_with_a_new_rule_shows_the_merge_call_every_rule() {
     let (w, repo) = rules_world("rule-prompt");
