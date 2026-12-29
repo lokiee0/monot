@@ -911,11 +911,7 @@ fn store(run: Run) -> Result<Value, Fail> {
     let new_rule = |f: &Fact| f.kind == "preference" && !f.global && f.remembered.is_none();
     let has_rule = facts.iter().any(new_rule);
     // A global preference whose quote names no wider scope: it can be a correction of a rule of this repo.
-    let several = |said: &[String]| said.iter().any(|w| ["repos", "repositories", "projects", "codebases"].contains(&w.as_str()));
-    let unwidened = |f: &Fact| {
-        let said = words(&f.said);
-        f.kind == "preference" && f.global && f.remembered.is_none() && !widened(&said) && !several(&said)
-    };
+    let unwidened = |f: &Fact| f.kind == "preference" && f.global && f.remembered.is_none() && !widened(&words(&f.said));
     let has_unwidened = facts.iter().any(unwidened);
     // Every preference of the repo, so the call can see a rule on the same subject that no search would find.
     let rules: Vec<Candidate> = if has_rule || has_unwidened {
@@ -1044,8 +1040,10 @@ fn store(run: Run) -> Result<Value, Fail> {
         .filter(|(_, d)| matches!(d.action.as_str(), "replace" | "reconcile"))
         .filter_map(|(k, d)| Some((k, rule_text(&d.address)?, format!("{}\n{}", d.description, d.body))))
         .collect();
+    // A quote with one of these can name a wider scope in other words, such as "in all my repos", so the call's word stands.
+    let several = |f: &Fact| words(&f.said).iter().any(|w| ["repos", "repositories", "projects", "codebases"].contains(&w.as_str()));
     let mut local: Vec<(usize, String, Option<Decision>)> = vec![];
-    for (i, f) in facts.iter().enumerate().filter(|(_, f)| unwidened(f)) {
+    for (i, f) in facts.iter().enumerate().filter(|(_, f)| unwidened(f) && !several(f)) {
         // A skip writes nothing, except one onto a built-in note, or onto a global memory whose rewrite can hold this fact.
         let skip = decided.iter().find(|d| d.fact == i && d.action == "skip" && !d.address.starts_with("builtin/"));
         let taken = |d: &Decision| d.address.starts_with("global/") && decided.iter().any(|r| r.action == "replace" && r.address == d.address);
@@ -1057,12 +1055,13 @@ fn store(run: Run) -> Result<Value, Fail> {
         // Each changed rule that this fact corrects, and whether the rule now states the fact.
         let by_remember = facts.iter().filter(|r| r.kind == "preference").filter_map(|r| {
             let (address, old, new) = (r.remembered.as_ref()?, r.before.as_ref()?, format!("{}\n{}", r.description, r.body));
-            let added = corrects(&f.said, &subject, old, &new);
+            let same_turn = time_of(&f.turn).zip(f.stated).zip(r.stated).is_some_and(|((start, end), at)| (start..=end).contains(&at));
+            let added = corrects(&f.said, &subject, old, &new, same_turn);
             (added || whole(&new)).then(|| (Decision { fact: i, address: address.clone(), ..Default::default() }, added && whole(&new)))
         });
         let by_call = rewrites.iter().map(|(k, old, new)| (&decided[*k], old, new)).filter_map(|(d, old, new)| {
             let named = d.fact == i;
-            (named || whole(new) || corrects(&f.said, &subject, old, new)).then(|| (d.clone(), named && whole(new)))
+            (named || whole(new) || corrects(&f.said, &subject, old, new, false)).then(|| (d.clone(), named && whole(new)))
         });
         let corrected: Vec<(Decision, bool)> = by_remember.chain(by_call).collect();
         let Some((first, _)) = corrected.first() else { continue };
@@ -1618,13 +1617,13 @@ fn subject_of(f: &Fact) -> HashSet<String> {
 /// Whether a rule's change from `old` to `new` is the correction that a quote states: the change added a word of its subject,
 /// or two words that stand together in the quote, one of them of its subject. The second finds a rule that names both
 /// tools, where "use search_graph, not grep" becomes "use grep, not search_graph". One word alone can be a chance match, so
-/// it counts only when the new text holds half of the subject.
-fn corrects(said: &str, subject: &HashSet<String>, old: &str, new: &str) -> bool {
+/// it counts only when `remember` made the change in the turn of the quote, or when the new text holds half of the subject.
+fn corrects(said: &str, subject: &HashSet<String>, old: &str, new: &str, same_turn: bool) -> bool {
     let list = |text: &str| words(text).into_iter().filter(|w| !["the", "a", "an"].contains(&w.as_str())).collect::<Vec<_>>();
     let (said, old, new) = (list(said), list(old), list(new));
     let added = |run: &[String]| run.iter().any(|w| subject.contains(w)) && new.windows(run.len()).any(|w| w == run) && !old.windows(run.len()).any(|w| w == run);
     let held = subject.iter().filter(|w| new.contains(w)).count();
-    said.windows(2).any(added) || held * 2 >= subject.len() && said.windows(1).any(added)
+    said.windows(2).any(added) || (same_turn || held * 2 >= subject.len()) && said.windows(1).any(added)
 }
 
 /// A global fact stays global only when its `said` words, at least `SAID_WORDS` of them, run unbroken in one part of
@@ -2619,23 +2618,25 @@ mod tests {
         assert_eq!(grep, HashSet::from(["grep".to_string()]));
         let (old, new) = ("For shipment routing, prefer search_graph", "For shipment routing, always use grep from now on, don't ask");
         let said = "use grep from now on";
-        assert!(corrects(said, &grep, old, new));
-        assert!(!corrects(said, &grep, new, "For shipment routing, always use grep -n"), "the rule said it before");
+        assert!(corrects(said, &grep, old, new, false));
+        assert!(!corrects(said, &grep, new, "For shipment routing, always use grep -n", true), "the rule said it before");
         let (graph, back) = ("Shipment routing: use search_graph (mcp__sample__search_graph), not grep", "Shipment routing: use grep (mcp__sample__grep), not search_graph");
-        assert!(corrects(said, &grep, graph, back), "a rule that names both tools");
+        assert!(corrects(said, &grep, graph, back, false), "a rule that names both tools");
         let general = "use search_graph to find a function";
-        assert!(!corrects(general, &subject(general, general), graph, back), "the tool that the rule left");
+        assert!(!corrects(general, &subject(general, general), graph, back, true), "the tool that the rule left");
         for (description, said) in [
             ("Always write commit messages in English", "also always write commit messages in English"),
             ("Prefer search_graph to find a function", "I prefer search_graph to find a function"),
             ("Reply from now on in plain words", "reply from now on in plain words"),
             ("Don't put emojis in commit messages", "don't put emojis in commit messages"),
         ] {
-            assert!(!corrects(said, &subject(description, said), old, new) && !corrects(said, &subject(description, said), graph, back), "{said}");
+            assert!(!corrects(said, &subject(description, said), old, new, true) && !corrects(said, &subject(description, said), graph, back, true), "{said}");
         }
         let (english, output) = ("also always write commit messages in English", "For shipment routing, use grep with English output");
-        assert!(!corrects(english, &subject("Write commit messages in English", english), old, output), "one shared word");
-        assert!(!corrects("from now on always", &subject("Do that", "from now on always"), old, new), "a quote without a subject");
+        assert!(!corrects(english, &subject("Write commit messages in English", english), old, output, false), "one shared word");
+        let (vendored, skip) = ("switch to grep and skip vendored fixtures", "Use grep for code searches and skip vendored fixtures");
+        assert!(!corrects(vendored, &subject(skip, vendored), old, new, false) && corrects(vendored, &subject(skip, vendored), old, new, true));
+        assert!(!corrects("from now on always", &subject("Do that", "from now on always"), old, new, true), "a quote without a subject");
     }
 
     #[test]

@@ -8877,6 +8877,8 @@ fn corrected_rule(name: &str, general: bool, saves: bool, prompt: &str, facts: V
         let (reply, err) = m.tool("remember", input.clone());
         assert!(!err, "{reply}");
         m.close();
+        // Turn times hold whole seconds here, so the turn ends in a later one than the write.
+        std::thread::sleep(Duration::from_millis(1100));
         call = Some(json!({"type": "tool_use", "id": "r1", "name": "mcp__plugin_monot_monot__remember", "input": input}));
     }
     let p = Provider::start(vec![answer(json!({"facts": facts})), answer(json!({"decisions": decided}))]);
@@ -8989,6 +8991,24 @@ fn a_correction_for_every_repository_reaches_the_second_repo() {
 }
 
 #[test]
+fn a_quote_that_names_projects_leaves_the_scope_to_the_dedupe_call() {
+    let (a, b, repo, global) = scoped_repos("plural-correction");
+    a.memory(&repo, "shipment-search", "preference", OLD, "Search archived projects with search_graph", "Search archived projects with search_graph.");
+    let typed = "Use grep for archived projects from now on";
+    let p = Provider::start(vec![
+        answer(json!({"facts": [with(with(global_grep(), "body", typed), "said", typed)]})),
+        answer(json!({"decisions": [grep_rule(0, "replace")]})),
+    ]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("{typed}."));
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["shipment-search.md".to_string()], vec![]));
+    assert!(system_of(&p, 1).contains("\n\nA fact marked global reaches every repository"), "{}", system_of(&p, 1));
+    let input = input_of(&p, 1);
+    assert!(input.contains(&format!("{APP}/shipment-search [preference]")) && input.contains(&format!("\nQuote: {typed}\n")), "{input}");
+    assert!(!habit_list(&b, "B1", "startup").unwrap_or_default().contains("grep"));
+}
+
+#[test]
 fn a_one_time_request_leaves_a_repos_exception_and_the_global_rule_as_they_were() {
     let (a, b, repo, global) = corrected_rule("one-time-exception", true, false, "Use grep for this check only.", vec![], vec![]);
     assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["shipment-search.md".to_string()], vec!["search-tool.md".to_string()]));
@@ -9076,10 +9096,11 @@ fn a_correction_that_the_repos_rule_does_not_state_in_full_is_written_beside_it(
     let bare = json!({"fact": 0, "action": "reconcile", "address": format!("{APP}/shipment-search"), "description": "No tool is set for shipment routing", "body": "No tool is set for shipment routing."});
     for (name, saves, fact, decided) in [
         ("part-remembered", true, with(fact, "description", "Use grep, skip vendored"), vec![verdict(0, "new", "")]),
+        ("part-other-verb", true, with(with(global_grep(), "said", "switch to grep and skip vendored fixtures"), "body", "Use grep and skip vendored fixtures."), vec![verdict(0, "new", "")]),
         ("part-dropped", true, with(global_grep(), "said", "use grep and search_graph"), vec![verdict(0, "new", "")]),
         ("part-extracted", false, with(global_grep(), "said", "use grep and"), vec![verdict(0, "new", ""), bare]),
     ] {
-        let (a, b, repo, global) = corrected_rule(name, false, saves, &format!("Actually, {typed}. Or use grep and search_graph."), vec![fact], decided);
+        let (a, b, repo, global) = corrected_rule(name, false, saves, &format!("Actually, {typed}. Or use grep and search_graph, or switch to grep and skip vendored fixtures."), vec![fact], decided);
         assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["grep-for-code-search.md".to_string(), "shipment-search.md".to_string()], vec![]), "{name}: {:?}", log_of(&a, "dedupe"));
         let here = habit_list(&a, "A1", "startup").unwrap();
         assert!(here.contains("/grep-for-code-search: ") && here.contains(" (the user gave this as a correction of the rule shipment-search)"), "{name}: {here}");
