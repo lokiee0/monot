@@ -445,7 +445,9 @@ fn a_greeting_at_the_start_of_the_goal_is_no_task_name() {
 
 /// A session that starts on main, then a switch to the branch of a named record before its first prompt.
 fn switched_after_the_start(case: &str) -> World {
-    let w = World::new(case);
+    let mut w = World::new(case);
+    // A background job of this setup can outlive it, so it must not find a `git` that a test adds later.
+    w.path = Some(PathBuf::from("/usr/bin:/bin"));
     w.branch("feat/sync");
     let goal = "Nightly sync: import new accounts at midnight.";
     start(&w, "A");
