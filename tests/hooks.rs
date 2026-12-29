@@ -9,8 +9,27 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 // macOS sets close-on-exec on a new pipe in a second step, so a parallel test's spawn can inherit it.
 static SPAWN: Mutex<()> = Mutex::new(());
 
+/// Removes a world's folder when its last copy goes. A failed test keeps it.
+struct Home(PathBuf);
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            // A hook's background job can outlive its test and write here, so remove until the folder stays gone.
+            for _ in 0..20 {
+                let _ = fs::remove_dir_all(&self.0);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if !self.0.exists() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 struct World {
+    _home: Arc<Home>,
     root: PathBuf,
     home: PathBuf,
     folder: PathBuf,
@@ -38,6 +57,7 @@ impl World {
         .unwrap();
         let path = Some(PathBuf::from(format!("{}:/usr/bin:/bin", root.join("bin").display())));
         World {
+            _home: Arc::new(Home(root.clone())),
             home: root.join("home"),
             root,
             folder,
@@ -3102,7 +3122,7 @@ fn a_held_memory_lock_stops_each_tool_and_restore_with_a_clear_error() {
 
 /// Lists the one rule, starts `suggestions --drop 1` while another process holds the memory lock, lets `meanwhile` run,
 /// then releases the lock. Returns the repo's memory folder, whether the drop succeeded and its stderr.
-fn drop_that_waits(test: &str, meanwhile: impl Fn(&World, &Path)) -> (PathBuf, bool, String) {
+fn drop_that_waits(test: &str, meanwhile: impl Fn(&World, &Path)) -> (World, PathBuf, bool, String) {
     let mut w = World::new(test);
     w.cwd = Some(w.folder.clone());
     let repo = w.home.join(".monot/repos").join(APP);
@@ -3124,12 +3144,12 @@ fn drop_that_waits(test: &str, meanwhile: impl Fn(&World, &Path)) -> (PathBuf, b
     meanwhile(&w, &repo);
     drop(held);
     let out = child.wait_with_output().unwrap();
-    (repo, out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    (w, repo, out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 #[test]
 fn a_drop_that_waits_for_the_lock_keeps_a_rule_that_changed_meanwhile() {
-    let (repo, dropped, said) = drop_that_waits("drop-race", |w, repo| {
+    let (_w, repo, dropped, said) = drop_that_waits("drop-race", |w, repo| {
         w.memory(repo, "pnpm", "preference", OLD, "Use pnpm 9", "Use pnpm 9");
     });
     assert!(!dropped && said.contains("gone or changed"), "{said}");
@@ -3138,7 +3158,7 @@ fn a_drop_that_waits_for_the_lock_keeps_a_rule_that_changed_meanwhile() {
 
 #[test]
 fn a_drop_that_waits_for_the_lock_keeps_the_number_it_was_started_with() {
-    let (repo, dropped, said) = drop_that_waits("drop-relist", |w, repo| {
+    let (_w, repo, dropped, said) = drop_that_waits("drop-relist", |w, repo| {
         let newer = "source: E0 2026-02-01T00:00:00.000Z\n";
         w.memory(repo, "tabs", "preference", newer, "Use tabs", "Use tabs");
         assert_eq!(w.run(&["suggestions"], "").0, "1. Use tabs\n2. Use pnpm\n");
@@ -8598,7 +8618,7 @@ fn a_turn_after_the_remember_write_is_written_beside_the_remembered_rule() {
 
 #[test]
 fn a_remembered_rule_that_changed_during_the_merge_call_takes_no_skip() {
-    let (_, _, store, _) = remembered_exception("remember-changed", false, true);
+    let (_a, _, store, _) = remembered_exception("remember-changed", false, true);
     assert!(read(&store, "grep-for-names").contains("Use ripgrep"));
     assert!(!read(&store, "grep-function-lookup").is_empty());
 }
