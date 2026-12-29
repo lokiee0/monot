@@ -1539,8 +1539,6 @@ fn widens(said: &[String]) -> bool {
         !wides.is_empty() && (added || openers.iter().any(|opener| between(opener, limit).is_some()))
             || wides.iter().any(|wide| {
                 between(limit, wide).is_some_and(|gap| gap.iter().any(|w| matches!(w.as_str(), "and" | "or" | "also")))
-                    // "everywhere else use spaces" is an exception to the limit, not a second place.
-                    && !(said.get(wide.end).is_some_and(|w| w == "else") && said.len() > wide.end + 1)
             })
     })
 }
@@ -2516,12 +2514,15 @@ mod tests {
             "in this repo and in every repo",
             "in this repo, but also across all repositories",
             "in this repo and everywhere else",
+            "Use tabs in this repo and everywhere else from now on",
+            "Use tabs in this repo and everywhere else too",
             "Use tabs for this task or for all projects",
             "Use tabs in this codebase and at all repos",
             "Use tabs in this repo also to every repository",
             "Use tabs in this repo and also everywhere",
-            // A known limit: the wider phrase is about another rule.
+            // Known limits: the wider phrase is about another rule.
             "Use tabs in this repo, and in every repo use the linter",
+            "Use tabs in this repo, and everywhere else use spaces",
         ] {
             assert_eq!(limit_of(said), None, "{said}");
         }
@@ -2529,7 +2530,6 @@ mod tests {
             ("Use tabs everywhere in this repo", "this repo"),
             ("In this repository, run tests for every project before pushing", "this repository"),
             ("Use tabs in this repo, but everywhere else use spaces", "this repo"),
-            ("Use tabs in this repo, and everywhere else use spaces", "this repo"),
             ("In this repo use tabs, and everywhere else use spaces", "this repo"),
             ("Use tabs in every repo and in this repo", "this repo"),
             ("Use tabs everywhere, and also in this repository", "this repository"),
