@@ -18,6 +18,14 @@ struct Home {
     root: PathBuf,
 }
 
+impl Drop for Home {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}
+
 impl Home {
     fn new(name: &str) -> Home {
         let root =

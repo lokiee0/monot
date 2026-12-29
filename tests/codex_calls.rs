@@ -77,6 +77,14 @@ struct World {
     env: Vec<(String, String)>,
 }
 
+impl Drop for World {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}
+
 impl World {
     fn new(name: &str) -> World {
         let tmp = std::env::temp_dir();

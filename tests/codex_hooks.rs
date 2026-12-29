@@ -180,7 +180,14 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         if !std::thread::panicking() {
-            let _ = fs::remove_dir_all(&self.root);
+            // A hook's background job can outlive its test and write here, so remove until the folder stays gone.
+            for _ in 0..20 {
+                let _ = fs::remove_dir_all(&self.root);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if !self.root.exists() {
+                    break;
+                }
+            }
         }
     }
 }
