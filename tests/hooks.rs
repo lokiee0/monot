@@ -487,6 +487,63 @@ fn a_detached_head_after_the_start_brings_no_record_by_name() {
 }
 
 #[test]
+fn a_copy_of_a_record_is_not_delivered_by_task_name() {
+    let w = switched_after_the_start("copy-name");
+    let dir = w.home.join(".monot/repos/github.com/someone/app/handoffs");
+    let old = w.record("feat--sync").unwrap();
+    fs::write(dir.join("feat--sync.backup.md"), &old).unwrap();
+    let new = old.replace("Nightly sync: import new accounts at midnight.", "Import the accounts of the second source.");
+    fs::write(dir.join("feat--sync.md"), new).unwrap();
+    let ctx = w.pushed("B", "Resume nightly sync.");
+    assert!(ctx.is_none(), "{ctx:?}");
+}
+
+#[test]
+fn a_copy_of_a_record_is_not_delivered_by_ticket() {
+    let w = World::new("copy-ticket");
+    w.branch("feat/sync");
+    let goal = "Fix ABC-12 in the export and keep the tests green.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Real answer.", None)], "");
+    let dir = w.home.join(".monot/repos/github.com/someone/app/handoffs");
+    let real = w.record("feat--sync").unwrap();
+    // The newer copy would win the alias route, and only the copy holds XYZ-34.
+    let copy = real.replace("Real answer.", "Copied answer.").replace("aliases: ABC-12", "aliases: ABC-12, XYZ-34")
+        .replace("updated_at: 20", "updated_at: 21");
+    fs::write(dir.join("feat--sync.backup.md"), copy).unwrap();
+    start(&w, "B");
+    assert!(w.pushed("B", "Continue XYZ-34").is_none());
+    let ctx = w.pushed("B", "Continue ABC-12").unwrap_or_default();
+    assert!(ctx.contains("Real answer.") && !ctx.contains("Copied answer."), "{ctx}");
+}
+
+#[test]
+fn a_record_is_delivered_after_a_rename_that_changes_only_letter_case() {
+    for &format in ref_formats() {
+        let w = branch_world("case-only", format);
+        turn(&w, "S", "Fix ABC-12 in the export", "Export ready.");
+        run_git(&w, &["branch", "-M", "Feat/a"]);
+        turn(&w, "S", "try again", "Export tested.");
+        start(&w, "T");
+        let ctx = w.pushed("T", "Continue ABC-12").unwrap_or_default();
+        assert!(ctx.contains("Export tested."), "{format}: {ctx}");
+    }
+}
+
+#[test]
+fn a_heading_of_common_words_brings_no_record_by_name() {
+    let w = World::new("generic-heading");
+    w.branch("feat/sync");
+    // 40 characters or more, so that the ask sets the Goal.
+    let goal = "Next steps: update the import script for the accounts.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Updated.", None)], "");
+    assert!(w.record("feat--sync").unwrap().contains(&format!("## Goal\n{goal}\n")));
+    start(&w, "B");
+    assert!(w.pushed("B", "Next steps: write the release notes").is_none());
+}
+
+#[test]
 fn a_correction_leaves_the_task_name_in_the_goal() {
     let w = World::new("goal-name");
     w.branch("feat/sync");

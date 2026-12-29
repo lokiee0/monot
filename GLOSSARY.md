@@ -81,7 +81,7 @@ The moment a new session takes over a task from an earlier session, usually in t
 _Avoid_: resume, continuation, context switch
 
 **Handoff record**:
-The level-1 memory that holds a task's current state: its goal, its identifiers, the last ask and the last answer (which carries now and next). Anyone may add a section by hand; it is kept.
+The level-1 memory that holds a task's current state: its goal, its identifiers, the last ask and the last answer (which carries now and next). Anyone may add a section by hand; it is kept. Monot reads a record only from the file that has the name of its branch, letter case aside, so a copy in `handoffs/` under another name is not delivered.
 _Avoid_: session summary, working memory, snapshot
 
 **Task**:
@@ -101,7 +101,7 @@ The state of a session's branch after one completed turn on it, counted from the
 _Avoid_: stable, confirmed
 
 **Route**:
-The way a handoff record reaches a session. Alias: the prompt names one of the aliases of a record of any branch of the session's repo. Sibling: the prompt names an alias that no usable record of the session's repo has, and a record of a sibling repo has it. Identifier: before the branch is settled, the prompt names the task or one of the paths, PR numbers or commits of the branch's record. A task name is a heading of two or more words that opens the goal, with a colon, a period, a line break or a dash after it, and not all of its words are greeting words, filler words or names of the coding agent. For example, `Resume nightly sync.` matches `Nightly sync. Explain how this project imports new accounts.` Settle: the branch is settled, so its record comes with the next prompt. Compact: the context was just compacted. Return: the session had the branch's record before, or was resumed, and the other coding agent has answered on the branch since. File: no other route pushes a record, and the prompt names a document that a record of another task, in the session's repo or a sibling repo, also names.
+The way a handoff record reaches a session. Alias: the prompt names one of the aliases of a record of any branch of the session's repo. Sibling: the prompt names an alias that no usable record of the session's repo has, and a record of a sibling repo has it. Identifier: before the branch is settled, the prompt names the task or one of the paths, PR numbers or commits of the branch's record. A task name is a heading of two or more words that opens the goal, with a colon, a period, a line break or a dash after it, and not all of its words are numbers or common words of a fixed list: greeting words, filler words, generic heading words and names of the coding agent. For example, `Resume nightly sync.` matches `Nightly sync. Explain how this project imports new accounts.` Settle: the branch is settled, so its record comes with the next prompt. Compact: the context was just compacted. Return: the session had the branch's record before, or was resumed, and the other coding agent has answered on the branch since. File: no other route pushes a record, and the prompt names a document that a record of another task, in the session's repo or a sibling repo, also names.
 _Avoid_: trigger, source, path route (the identifier route also matches paths), writer route
 
 **Task hop**:
