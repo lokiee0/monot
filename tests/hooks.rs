@@ -3,18 +3,31 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // macOS sets close-on-exec on a new pipe in a second step, so a parallel test's spawn can inherit it.
 static SPAWN: Mutex<()> = Mutex::new(());
 
-/// Removes a world's folder when its last copy goes. A failed test keeps it.
-struct Home(PathBuf);
+/// A world's folder and whether a test failed on it. It is removed when the last copy goes, and kept after a failure.
+struct Folder(PathBuf, AtomicBool);
+
+/// One copy's hold on the folder. A thread can drop the last copy after the test failed, so each copy marks a failure.
+#[derive(Clone)]
+struct Home(Arc<Folder>);
 
 impl Drop for Home {
     fn drop(&mut self) {
-        if !std::thread::panicking() {
+        if std::thread::panicking() {
+            self.0.1.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if !std::thread::panicking() && !self.1.load(Ordering::SeqCst) {
             // A hook's background job can outlive its test and write here, so remove until the folder stays gone.
             for _ in 0..20 {
                 let _ = fs::remove_dir_all(&self.0);
@@ -29,7 +42,7 @@ impl Drop for Home {
 
 #[derive(Clone)]
 struct World {
-    _home: Arc<Home>,
+    _home: Home,
     root: PathBuf,
     home: PathBuf,
     folder: PathBuf,
@@ -57,7 +70,7 @@ impl World {
         .unwrap();
         let path = Some(PathBuf::from(format!("{}:/usr/bin:/bin", root.join("bin").display())));
         World {
-            _home: Arc::new(Home(root.clone())),
+            _home: Home(Arc::new(Folder(root.clone(), AtomicBool::new(false)))),
             home: root.join("home"),
             root,
             folder,
