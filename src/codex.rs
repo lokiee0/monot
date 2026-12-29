@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 /// The desktop app puts its own context above this heading, so only the text after the last one was typed.
-const REQUEST: &str = "## My request for Codex:";
+pub const REQUEST: &str = "## My request for Codex:";
 /// The Codex CLI marks no paste, so a prompt this long counts as pasted whole.
 const PASTED_CHARS: usize = 1000;
 
