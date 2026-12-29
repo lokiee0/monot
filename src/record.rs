@@ -450,10 +450,15 @@ fn typed(text: &str) -> &str {
 }
 
 /// What the person typed below the IDE context of Codex Desktop, in the form of `codex::marked`. None for every
-/// other prompt, also for one that is marked as pasted whole.
+/// other prompt: one that is marked as pasted whole, and one that quotes the heading above the request, where the
+/// mark can stand inside the typed text.
 fn request(ask: &str) -> Option<&str> {
-    let typed = ask[crate::codex::request_at(ask)..].strip_prefix("</pasted_content>")?.trim();
-    (!typed.is_empty()).then_some(typed)
+    let (context, typed) = ask.strip_prefix("<pasted_content>")?.split_once("</pasted_content>")?;
+    // A saved Goal has one more `#` before each `## ` line.
+    let above = context.strip_suffix(crate::codex::REQUEST)?.trim_end_matches('#');
+    let own_line = above.starts_with('#') && above.ends_with('\n');
+    let typed = typed.trim();
+    (own_line && !above.contains(crate::codex::REQUEST) && !typed.is_empty()).then_some(typed)
 }
 
 /// The session's coding agent, as `answered_by` names it.
@@ -919,6 +924,23 @@ mod tests {
         let mut r = Record::default();
         asked(&mut r, &ask);
         assert_eq!((r.goal, r.ask), (cut(&ask, 300), cut(&ask, 400)));
+    }
+
+    #[test]
+    fn a_prompt_that_quotes_the_heading_of_the_request_stays_whole() {
+        let heading = crate::codex::REQUEST;
+        let quote = format!("Explain how {heading} is parsed.");
+        for ask in [
+            format!("Explain {heading}</pasted_content> Nightly sync. Skip guests."),
+            "</pasted_content>\nNightly sync. Skip guests.".to_string(),
+            crate::codex::marked(&quote),
+            desktop("- a.py: src/a.py", &quote),
+            desktop("- a.py: src/a.py", &format!("Remove this line from the notes:\n{heading}\nHi")),
+        ] {
+            let mut r = Record::default();
+            asked(&mut r, &ask);
+            assert_eq!((&r.goal, &r.ask), (&ask, &ask));
+        }
     }
 
     #[test]
