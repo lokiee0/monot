@@ -24,6 +24,14 @@ struct Home {
     root: PathBuf,
 }
 
+impl Drop for Home {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}
+
 impl Home {
     fn new(name: &str) -> Home {
         let root = std::env::temp_dir().join(format!("monot-stats-{name}-{}", std::process::id()));
@@ -944,6 +952,7 @@ fn the_shared_made_up_home_gives_the_expected_rows_and_a_line_without_the_new_fi
     assert!(status.success());
     let got = fs::read_to_string(home.join(".monot/stats/daily.jsonl")).unwrap();
     assert_eq!(lines_without_written_at(&got), fs::read_to_string(root.join("expected.jsonl")).unwrap());
+    fs::remove_dir_all(&root).unwrap();
 }
 
 /// Each row's `"written_at":<ms>,`, the one field `expected.jsonl` leaves out, taken out.

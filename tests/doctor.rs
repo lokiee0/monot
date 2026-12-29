@@ -22,6 +22,14 @@ struct Install {
     folder: PathBuf,
 }
 
+impl Drop for Install {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}
+
 impl Install {
     fn new(name: &str) -> Install {
         let root = scratch().join(format!("monot-doctor-{name}-{}", std::process::id()));
