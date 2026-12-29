@@ -8698,6 +8698,16 @@ fn a_wider_phrase_beside_a_limit_leaves_the_preference_in_its_repo() {
 }
 
 #[test]
+fn a_quote_that_stops_before_an_exception_leaves_the_preference_in_its_repo() {
+    let (w, repo) = rules_world("exception-after-quote");
+    let p = Provider::start(vec![answer(json!({"facts": [marked_global("use-tabs", "Use tabs in this repo")]}))]);
+    extraction_on(&w, &p);
+    let run = one_session(&w, "S1", "Use tabs in this repo, and everywhere else use spaces.");
+    let global = memory_files(&w.home.join(".monot/global"));
+    assert_eq!((memory_files(&repo), global), (vec!["use-tabs.md".to_string()], vec![]), "{run}");
+}
+
+#[test]
 fn a_project_exception_stays_in_its_repo_and_its_line_goes_first() {
     let (a, b, repo, global) = scoped_repos("project-exception");
     let general = "Use search_graph to find a function";
