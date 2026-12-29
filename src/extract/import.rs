@@ -526,7 +526,9 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
             let named = || lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?));
             let row = named().max_by_key(|r| r.at).unwrap_or(oldest);
             let handed: Vec<_> = named().flat_map(|r| r.handed.iter().cloned()).collect();
-            let Some(mut f) = screen.fact(v, &own, &scanner).filter(|_| screen.adopted(v, &own, &handed)) else { continue };
+            let cited: Vec<&str> = named().flat_map(|r| &r.asked).filter_map(|part| part.strip_prefix("[user] ")).collect();
+            let fact = screen.fact(v, &own, &cited, &scanner);
+            let Some(mut f) = fact.filter(|_| screen.adopted(v, &own, &handed)) else { continue };
             if f.kind == "state" && index::expires_from((row.at / 1000) as u64).as_str() <= today {
                 *screen.dropped.entry("expired").or_default() += 1;
                 continue;
