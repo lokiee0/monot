@@ -443,6 +443,47 @@ fn a_greeting_at_the_start_of_the_goal_is_no_task_name() {
     assert!(w.pushed("B", "Hey Claude, what does lint say?").is_none());
 }
 
+/// A session that starts on main, then a switch to the branch of a named record before its first prompt.
+fn switched_after_the_start(case: &str) -> World {
+    let w = World::new(case);
+    w.branch("feat/sync");
+    let goal = "Nightly sync: import new accounts at midnight.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+    w.branch("main");
+    start(&w, "B");
+    w.branch("feat/sync");
+    w
+}
+
+#[test]
+fn a_branch_switch_before_the_first_prompt_brings_the_named_record() {
+    let w = switched_after_the_start("switch-name");
+    let prompt = "Resume nightly sync.";
+    let ctx = w.pushed("B", prompt).unwrap_or_default();
+    assert!(ctx.contains("## Goal\nNightly sync: import new accounts at midnight.\n"), "{ctx}");
+    assert_eq!(w.routes("B"), ["identifier"]);
+    w.turn("B", &[user(prompt), said("Resumed.", None)], "");
+    let after = w.record("feat--sync").unwrap();
+    assert!(after.contains(&format!("## Last ask\n{prompt}\n")), "{after}");
+}
+
+#[test]
+fn a_branch_switch_before_an_unrelated_prompt_brings_no_record_and_runs_no_git() {
+    let w = switched_after_the_start("switch-other");
+    let (counted, calls) = counted_git(&w);
+    assert!(counted.pushed("B", "What does the lint job say about unused imports?").is_none());
+    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+}
+
+#[test]
+fn a_detached_head_after_the_start_brings_no_record_by_name() {
+    let w = switched_after_the_start("switch-detached");
+    detach_head(&w);
+    assert!(w.pushed("B", "Resume nightly sync.").is_none());
+    assert!(log_of(&w, "error").is_empty());
+}
+
 #[test]
 fn a_correction_leaves_the_task_name_in_the_goal() {
     let w = World::new("goal-name");
