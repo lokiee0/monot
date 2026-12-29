@@ -9,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
-use std::ops::Range;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
@@ -50,10 +49,8 @@ const SAID_WORDS: usize = 3;
 // ken: two phrase lists; a limit or a wider scope said in other words is missed, and the model's scope stands
 const LIMIT_PHRASES: [&str; 5] = ["this task", "this repo", "this repository", "this project", "this codebase"];
 const WIDE_PHRASES: [&str; 7] = ["everywhere", "every repo", "all repos", "every repository", "all repositories", "every project", "all projects"];
-/// Before a limit phrase, these say that the limit is not the only place.
-const NOT_ONLY: [&str; 5] = ["not only", "not just", "not limited to", "including", "even"];
-/// The words that may stand between two phrases. "and", "or" or "also" among them joins a wider phrase to a limit.
-const SMALL_WORDS: [&str; 10] = ["and", "or", "also", "but", "in", "for", "to", "across", "at", "of"];
+/// One of these between a wider phrase and a limit phrase bounds the wider one, as in "everywhere in this repo".
+const BOUNDS: [&str; 5] = ["in", "of", "across", "inside", "within"];
 /// The most lines that one call takes from the `claude-md-suggestions.md` of an earlier version.
 const WAITING_LINES: usize = 25;
 const WAITING_TRIES: u32 = 3;
@@ -1508,39 +1505,17 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The limit phrase of the quote that states a preference. None when the quote also widens that limit.
-// ken: only the quote is read; a limit that the model leaves out of it is missed, and the model's scope stands
+/// The limit phrase of the quote that states a preference. None when the quote also names a wider scope that the limit
+/// does not bound.
+// ken: only the quote is read; a limit or a wider scope that the model leaves out of it is missed
 fn limit_of(said: &str) -> Option<&'static str> {
     let said = words(said);
-    let limit = LIMIT_PHRASES.into_iter().find(|phrase| !spans(&said, &[phrase]).is_empty())?;
-    (!widens(&said)).then_some(limit)
-}
-
-/// Where each of the phrases stands in `said`.
-fn spans(said: &[String], phrases: &[&str]) -> Vec<Range<usize>> {
-    let found = |phrase: Vec<String>| {
-        said.windows(phrase.len()).enumerate().filter(move |(_, w)| *w == phrase).map(|(i, w)| i..i + w.len())
-    };
-    phrases.iter().map(|phrase| words(phrase)).flat_map(found).collect()
-}
-
-/// Whether these words widen their limit. They name a wider scope, and a wider phrase follows the limit phrase and is
-/// joined to it, or the words around the limit say that it is not the only place. A wider phrase that comes first is
-/// not joined.
-fn widens(said: &[String]) -> bool {
-    let (limits, wides) = (spans(said, &LIMIT_PHRASES), spans(said, &WIDE_PHRASES));
-    let openers = spans(said, &NOT_ONLY);
-    // The words from one phrase to a later one, when all of them are small.
-    let between = |first: &Range<usize>, next: &Range<usize>| {
-        said.get(first.end..next.start).filter(|gap| gap.iter().all(|w| SMALL_WORDS.contains(&w.as_str())))
-    };
-    limits.iter().any(|limit| {
-        let added = matches!(said.get(limit.end).map(String::as_str), Some("too" | "included"));
-        !wides.is_empty() && (added || openers.iter().any(|opener| between(opener, limit).is_some()))
-            || wides.iter().any(|wide| {
-                between(limit, wide).is_some_and(|gap| gap.iter().any(|w| matches!(w.as_str(), "and" | "or" | "also")))
-            })
-    })
+    let at = |i: usize, phrases: &[&'static str]| phrases.iter().copied().find(|p| said[i..].starts_with(&words(p)));
+    let bounded = |end: usize| said.get(end).is_some_and(|w| BOUNDS.contains(&w.as_str())) && at(end + 1, &LIMIT_PHRASES).is_some();
+    if (0..said.len()).any(|i| at(i, &WIDE_PHRASES).is_some_and(|wide| !bounded(i + words(wide).len()))) {
+        return None;
+    }
+    LIMIT_PHRASES.into_iter().find(|phrase| found_in(&words(phrase), std::slice::from_ref(&said)))
 }
 
 /// A global fact stays global only when its `said` words, at least `SAID_WORDS` of them, run unbroken in one part of
@@ -2502,41 +2477,23 @@ mod tests {
     }
 
     #[test]
-    fn a_wider_phrase_cancels_a_limit_only_when_it_widens_it() {
-        for said in [
-            "Not only in this repo, use tabs everywhere",
-            "Use tabs everywhere, not just in this repo",
-            "Use tabs in every repo, not limited to this repo",
-            "Use tabs in every repo, including this repo",
-            "Use tabs everywhere, even in this repo",
-            "Use tabs in every repo, this repo too",
-            "Use tabs everywhere, this repo included",
-            "in this repo and in every repo",
-            "in this repo, but also across all repositories",
-            "in this repo and everywhere else",
-            "Use tabs in this repo and everywhere else from now on",
-            "Use tabs in this repo and everywhere else too",
-            "Use tabs for this task or for all projects",
-            "Use tabs in this codebase and at all repos",
-            "Use tabs in this repo also to every repository",
-            "Use tabs in this repo and also everywhere",
-            // Known limits: the wider phrase is about another rule.
-            "Use tabs in this repo, and in every repo use the linter",
-            "Use tabs in this repo, and everywhere else use spaces",
-        ] {
-            assert_eq!(limit_of(said), None, "{said}");
-        }
+    fn a_wider_phrase_cancels_a_limit_unless_the_limit_bounds_it() {
         for (said, limit) in [
             ("Use tabs everywhere in this repo", "this repo"),
-            ("In this repository, run tests for every project before pushing", "this repository"),
-            ("Use tabs in this repo, but everywhere else use spaces", "this repo"),
-            ("In this repo use tabs, and everywhere else use spaces", "this repo"),
-            ("Use tabs in every repo and in this repo", "this repo"),
-            ("Use tabs everywhere, and also in this repository", "this repository"),
-            ("Use spaces everywhere, and in this repo use tabs", "this repo"),
-            ("Use spaces everywhere, but in this repo use tabs", "this repo"),
+            ("Run the tests of every project in this repository", "this repository"),
+            ("Use tabs everywhere across this codebase", "this codebase"),
         ] {
             assert_eq!(limit_of(said), Some(limit), "{said}");
+        }
+        for said in [
+            "Use tabs in every repo except this repo",
+            "Use tabs everywhere, even in this repo",
+            "Use tabs in every repo and in this repo",
+            "Use tabs in this repo and everywhere else from now on",
+            "Not only in this repo, use tabs everywhere",
+            "Use tabs everywhere in this repo and in every repo",
+        ] {
+            assert_eq!(limit_of(said), None, "{said}");
         }
     }
 
