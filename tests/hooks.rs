@@ -8697,49 +8697,6 @@ fn a_wider_phrase_beside_a_limit_leaves_the_preference_in_its_repo() {
     assert_eq!((memory_files(&repo), global), (vec!["use-tabs.md".to_string()], vec![]), "{run}");
 }
 
-/// The extraction of one session with these prompts, for a fact that quotes "Use tabs in this repo" from turn `turn`.
-/// Returns the memories of the repo and of `global/`.
-fn tabs_in_this_repo(name: &str, prompts: &[&str], turn: u64) -> (Vec<String>, Vec<String>) {
-    let (w, repo) = rules_world(name);
-    let fact = with_turn(marked_global("use-tabs", "Use tabs in this repo"), json!(turn));
-    let p = Provider::start(vec![answer(json!({"facts": [fact]}))]);
-    extraction_on(&w, &p);
-    let time = "2026-01-02T09:00:00Z";
-    let lines: Vec<Value> = prompts.iter().flat_map(|t| [at(user(t), time), at(said("Done.", None), time)]).collect();
-    w.turn("S1", &lines, "");
-    extracted_to_end(&w, "S1");
-    (memory_files(&repo), memory_files(&w.home.join(".monot/global")))
-}
-
-#[test]
-fn a_wider_phrase_after_the_quote_makes_the_preference_global() {
-    let got = tabs_in_this_repo("wider-after", &["Use tabs in this repo and in every repo from now on."], 0);
-    assert_eq!(got, (vec![], vec!["use-tabs.md".to_string()]));
-}
-
-#[test]
-fn a_wider_phrase_in_a_prompt_that_the_fact_does_not_cite_changes_nothing() {
-    let prompts = ["Use tabs in this repo and in every repo from now on.", "Use tabs in this repo."];
-    let got = tabs_in_this_repo("wider-earlier", &prompts, 1);
-    assert_eq!(got, (vec!["use-tabs.md".to_string()], vec![]));
-}
-
-#[test]
-fn an_import_reads_a_wider_phrase_after_the_quote() {
-    let w = World::new("import-wider");
-    w.branch("main");
-    old_session(&w, "OLD", &w.folder, "cli", &[
-        ("2026-01-03T09:00:00Z", user("Use tabs in this repo and in every repo from now on.")),
-        ("2026-01-03T09:05:00Z", said("Done.", None)),
-    ]);
-    let mut fact = with(marked_global("use-tabs", "Use tabs in this repo"), "type", "preference");
-    fact["lines"] = json!([1]);
-    let p = Provider::start(vec![answer(json!({"facts": [fact]}))]);
-    p.install(&w);
-    import(&w, "NOW");
-    assert_eq!(memory_files(&w.home.join(".monot/global")), ["use-tabs.md"]);
-}
-
 #[test]
 fn a_project_exception_stays_in_its_repo_and_its_line_goes_first() {
     let (a, b, repo, global) = scoped_repos("project-exception");

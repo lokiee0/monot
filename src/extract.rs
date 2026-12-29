@@ -721,6 +721,10 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     let mut facts: Vec<Fact> = proposed
         .iter()
         .filter_map(|v| {
+            let f = screen.fact(v, &own, scanner)?;
+            if !screen.adopted(v, &own, &handed) {
+                return None;
+            }
             let turn_of = |key: &str| {
                 v[key]
                     .as_u64()
@@ -729,11 +733,6 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
                     .and_then(|n| turns.get(n))
                     .filter(|(t, _)| read(t) && t.at > 0)
             };
-            let cited: Vec<&str> = turn_of("turn").into_iter().flat_map(|(t, _)| typed_parts(t)).collect();
-            let f = screen.fact(v, &own, &cited, scanner)?;
-            if !screen.adopted(v, &own, &handed) {
-                return None;
-            }
             let seen = turn_of("seen").filter(|_| f.kind == "state").and_then(|(_, end)| last_time(&data[..*end]));
             Some(Fact {
                 turn: turn_of("turn").map_or_else(String::new, |(t, _)| format!("{sid} {}", record::iso_ms(t.at as u128))),
@@ -806,9 +805,8 @@ struct Screen {
 }
 
 impl Screen {
-    /// A proposed fact with a usable name and scope, or None when it is malformed or holds a secret. `cited` is the
-    /// person's words of the prompts that the fact names.
-    fn fact(&mut self, v: &Value, own: &[Vec<String>], cited: &[&str], scanner: &scan::Scanner) -> Option<Fact> {
+    /// A proposed fact with a usable name and scope, or None when it is malformed or holds a secret.
+    fn fact(&mut self, v: &Value, own: &[Vec<String>], scanner: &scan::Scanner) -> Option<Fact> {
         let mut f = match fact_of(v) {
             Ok(f) => f,
             Err(why) => {
@@ -829,7 +827,7 @@ impl Screen {
         let own = if v["unchecked"] == true && v["directs"] == true { &[] } else { own };
         f.demoted = f.global && !said_in(&f.said, own);
         f.global &= !f.demoted;
-        let limit = f.global.then(|| limit_of(&f.said)).flatten().filter(|_| !widened_around(&f.said, cited));
+        let limit = f.global.then(|| limit_of(&f.said)).flatten();
         f.limited = limit.is_some();
         f.global &= !f.limited;
         f.rank = rank_of(&f, own);
@@ -1493,13 +1491,13 @@ fn ask_lines(t: &Turn) -> Vec<String> {
 /// The person's own words in a transcript, as one word list per part and one per line of it: the real prompts that no
 /// tool typed, with what was pasted into them left out.
 fn own_words(turns: &[(Turn, usize)]) -> Vec<Vec<String>> {
-    turns.iter().flat_map(|(t, _)| typed_parts(t)).flat_map(word_lists).collect()
-}
-
-/// The parts of a prompt that the person typed; none for a wake-up or a prompt that a tool typed.
-fn typed_parts(t: &Turn) -> impl Iterator<Item = &str> {
-    let parts = (t.real && !t.relayed).then(|| turn::pasted(&t.ask));
-    parts.into_iter().flatten().filter(|(pasted, _)| !pasted).map(|(_, text)| text)
+    turns
+        .iter()
+        .filter(|(t, _)| t.real && !t.relayed)
+        .flat_map(|(t, _)| turn::pasted(&t.ask))
+        .filter(|(pasted, _)| !pasted)
+        .flat_map(|(_, text)| word_lists(text))
+        .collect()
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -1516,23 +1514,6 @@ fn limit_of(said: &str) -> Option<&'static str> {
     let said = words(said);
     let limit = LIMIT_PHRASES.into_iter().find(|phrase| !spans(&said, &[phrase]).is_empty())?;
     (!widens(&said)).then_some(limit)
-}
-
-/// Whether the cited prompt widens a limit where the quote stops too early: there are sentences that hold the quote,
-/// and each widens it. A quote that names a wider scope itself is judged alone. A sentence ends at a line break, and
-/// at `.`, `!` or `?` before a space.
-fn widened_around(said: &str, cited: &[&str]) -> bool {
-    let said = words(said);
-    let held: Vec<Vec<String>> = cited
-        .iter()
-        .flat_map(|text| text.lines())
-        .flat_map(|line| line.split(". "))
-        .flat_map(|part| part.split("! "))
-        .flat_map(|part| part.split("? "))
-        .map(words)
-        .filter(|sentence| found_in(&said, std::slice::from_ref(sentence)))
-        .collect();
-    spans(&said, &WIDE_PHRASES).is_empty() && !held.is_empty() && held.iter().all(|sentence| widens(sentence))
 }
 
 /// Where each of the phrases stands in `said`.
@@ -1837,7 +1818,7 @@ fn store_waiting(e: &Entry, s: &Settings, scanner: &scan::Scanner) -> crate::Res
         .iter()
         .filter_map(|&(line, (rule, sid, ms))| {
             let proposed = json!({"type": "preference", "name": rule, "description": rule, "body": rule});
-            let f = screen.fact(&proposed, &[], &[], scanner)?;
+            let f = screen.fact(&proposed, &[], scanner)?;
             Some((line.to_string(), Fact { rank: Rank::Unknown, from: Some((sid.into(), ms)), ..f }))
         })
         .unzip();
@@ -2511,7 +2492,7 @@ mod tests {
             let turns = [(Turn { real: true, ask: prompt.into(), ..Default::default() }, 0)];
             let v = json!({"type": "preference", "name": "search", "description": "Use search_graph", "body": "Use search_graph.",
                            "scope": "global", "said": "from now on use search_graph"});
-            let f = Screen::default().fact(&v, &own_words(&turns), &[], &scanner).unwrap();
+            let f = Screen::default().fact(&v, &own_words(&turns), &scanner).unwrap();
             assert!(f.global && !f.limited, "{prompt}");
         }
     }
