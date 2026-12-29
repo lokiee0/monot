@@ -70,7 +70,7 @@
       <h2 id="switching-branches">Switching branches and using worktrees</h2>
       <ul>
         <li><strong>Multiple worktrees:</strong> Monot derives a repository's identity from its Git <code>origin</code> remote (normalizing SSH and HTTPS URLs to the same key, e.g. <code>github.com/acme/exporter</code>). All worktrees share repo facts while each worktree's checked-out branch gets its own handoff record.</li>
-        <li><strong>Switching inside one checkout:</strong> Check out a new branch and send a prompt; at the end of that turn, Monot starts writing the new branch's handoff file. Switch back later and the original branch's record returns automatically once you mention one of its identifiers (ticket, PR, path, commit) or finish one turn on it.</li>
+        <li><strong>Switching inside one checkout:</strong> Check out a new branch and send a prompt; at the end of that turn, Monot starts writing the new branch's handoff file. When you return to a feature branch, your first prompt can name the <a href="handoff-records.html#when-monot-injects-a-record">exact task name</a> (for example, <code>Resume nightly sync.</code>), a ticket, a PR, a path or a commit. If a new session misses the earlier record, its first turn preserves the previous answer. The next prompt on that branch can receive the record.</li>
         <li><strong>Renaming a branch:</strong> If you run <code>git branch -m old new</code>, Monot detects that the old branch ref is gone after the next turn and moves the handoff record to the new name. Delete an old branch only after finishing a turn on a new one if you want to keep them separate.</li>
       </ul>
 
@@ -80,7 +80,7 @@
       <h2 id="fresh-context">Preserving context across /clear and /compact</h2>
       <p>Long sessions slow down and lose focus once tool outputs fill the context window (all the text the assistant sees at one time). With Monot, you can reset it without reconstructing the task. Claude Code and Codex both have <code>/clear</code> and <code>/compact</code>:</p>
       <ul>
-        <li><strong><code>/clear</code> or a new terminal:</strong> Monot resets its per-window session ledger. On your first prompt mentioning the ticket, PR, or file path (or after one settled turn), Monot injects the branch's handoff record plus up to 3 relevant memories. Your standing habits also reload at session start.</li>
+        <li><strong><code>/clear</code> or a new terminal:</strong> Monot resets its per-window session ledger. The same rules for the first prompt apply to the branch’s handoff record. Monot can also supply up to 3 relevant memories. Your standing habits also reload at session start.</li>
         <li><strong><code>/compact</code>:</strong> Your coding agent replaces older text with a summary (compaction). Monot clears its session ledger and pick counter, re-injects your standing habits, and sends the branch handoff record on the next prompt so exact identifiers (tickets, PRs, commands) do not get lost in compaction summaries.</li>
       </ul>
 

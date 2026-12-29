@@ -352,6 +352,225 @@ fn a_new_session_gets_the_earlier_sessions_state() {
 }
 
 #[test]
+fn a_task_name_brings_the_record_to_the_correction_and_the_next_session() {
+    let w = World::new("task-name");
+    w.branch("feat/sync");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Nightly sync. Import new accounts only. Leave the schedule for later.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+
+    let other = "Weekly sync update. Skip guest accounts.";
+    assert!(start("B", other).is_none());
+    w.turn("B", &[user(other), said("Unrelated.", None)], "");
+    assert!(start("C", "Nightly sync: XYZ-99 next step.").is_none());
+    let correction = "Correction for nightly sync. Start at dawn instead.";
+    let before = start("D", correction).unwrap_or_default();
+    assert!(before.contains("Scheduled for midnight."), "{before}");
+    assert!(!before.contains("Unrelated."));
+    w.turn("D", &[user(correction), said("Start at dawn.", None)], "");
+
+    let after = start("E", "Resume Nightly sync. Finish the schedule.").unwrap_or_default();
+    assert!(after.contains(goal) && after.contains(correction), "{after}");
+    assert!(after.contains("Start at dawn.") && !after.contains("midnight"));
+    assert_eq!(w.routes("E"), ["identifier"]);
+    assert!(w.pushed("E", "Resume Nightly sync.").is_none());
+}
+
+#[test]
+fn a_session_without_the_record_leaves_the_answer_and_the_next_one_is_warned() {
+    let w = World::new("unseen-correction");
+    w.branch("feat/sync");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Nightly sync: import new accounts at midnight.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+
+    let change = "Change nightly sync to dawn.";
+    let prior = start("B", change).unwrap_or_default();
+    assert!(prior.contains(goal), "{prior}");
+    w.turn("B", &[user(change), said("Scheduled for dawn.", None)], "");
+
+    let amend = "Actually, use noon.";
+    assert!(start("C", amend).is_none());
+    // A prompt later than the saved answer: the time does not protect it.
+    let prompt = at(user(amend), "2099-01-01T00:00:00.000Z");
+    w.turn("C", &[prompt, said("The nightly_sync() job now runs at noon.", None)], "");
+    let latest = start("D", "Continue nightly sync.").unwrap();
+    assert!(latest.contains(&format!("## Last ask\n{change}\n")), "{latest}");
+    assert!(latest.contains("## Last answer\nScheduled for dawn."), "{latest}");
+    assert!(latest.contains(goal) && latest.contains("later turn"), "{latest}");
+}
+
+#[test]
+fn an_unconfirmed_turn_preserves_the_answer_and_warns_on_return() {
+    let w = World::new("uncertain-correction");
+    w.branch("feat/import");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Import jobs: run the jobs every ten minutes.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Every ten minutes.", None)], "");
+    assert!(start("B", "Actually, use two.").is_none());
+    let prompt = at(user("Actually, use two."), "2099-01-01T00:00:00.000Z");
+    w.turn("B", &[prompt, said("Import jobs now take two.", None)], "");
+    let ctx = start("C", "Resume import jobs.").unwrap();
+    assert!(ctx.contains("## Last answer\nEvery ten minutes."), "{ctx}");
+    assert!(ctx.contains("later turn") && ctx.contains("history"), "{ctx}");
+    w.turn("C", &[user("Keep ten."), said("Confirmed.", None)], "");
+    let next = start("D", "Resume import jobs.").unwrap();
+    assert!(!next.contains("later turn") && next.contains("Confirmed."), "{next}");
+}
+
+#[test]
+fn a_greeting_at_the_start_of_the_goal_is_no_task_name() {
+    let w = World::new("greeting");
+    w.branch("feat/sync");
+    // 40 characters or more, so that the ask sets the Goal.
+    let goal = "Hey Claude, fix the sync job before the nightly run.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Fixed.", None)], "");
+    assert!(w.record("feat--sync").unwrap().contains(&format!("## Goal\n{goal}\n")));
+    start(&w, "B");
+    assert!(w.pushed("B", "Hey Claude, what does lint say?").is_none());
+}
+
+/// A session that starts on main, then a switch to the branch of a named record before its first prompt.
+fn switched_after_the_start(case: &str) -> World {
+    let mut w = World::new(case);
+    // A background job of this setup can outlive it, so it must not find a `git` that a test adds later.
+    w.path = Some(PathBuf::from("/usr/bin:/bin"));
+    w.branch("feat/sync");
+    let goal = "Nightly sync: import new accounts at midnight.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+    w.branch("main");
+    start(&w, "B");
+    w.branch("feat/sync");
+    w
+}
+
+#[test]
+fn a_branch_switch_before_the_first_prompt_brings_the_named_record() {
+    let w = switched_after_the_start("switch-name");
+    let prompt = "Resume nightly sync.";
+    let ctx = w.pushed("B", prompt).unwrap_or_default();
+    assert!(ctx.contains("## Goal\nNightly sync: import new accounts at midnight.\n"), "{ctx}");
+    assert_eq!(w.routes("B"), ["identifier"]);
+    w.turn("B", &[user(prompt), said("Resumed.", None)], "");
+    let after = w.record("feat--sync").unwrap();
+    assert!(after.contains(&format!("## Last ask\n{prompt}\n")), "{after}");
+}
+
+#[test]
+fn a_branch_switch_before_an_unrelated_prompt_brings_no_record_and_runs_no_git() {
+    let w = switched_after_the_start("switch-other");
+    let (counted, calls) = counted_git(&w);
+    assert!(counted.pushed("B", "What does the lint job say about unused imports?").is_none());
+    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+}
+
+#[test]
+fn a_detached_head_after_the_start_brings_no_record_by_name() {
+    let w = switched_after_the_start("switch-detached");
+    detach_head(&w);
+    assert!(w.pushed("B", "Resume nightly sync.").is_none());
+    assert!(log_of(&w, "error").is_empty());
+}
+
+#[test]
+fn a_correction_leaves_the_task_name_in_the_goal() {
+    let w = World::new("goal-name");
+    w.branch("feat/sync");
+    let goal = "Nightly sync: when should we run the account import?";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("At midnight.", None)], "");
+    start(&w, "B");
+    assert!(w.pushed("B", "Resume nightly sync.").is_some());
+    let change = "Actually, use quarter past six in the morning.";
+    w.turn("B", &[user(change), said("At 06:15.", None)], "");
+    start(&w, "C");
+    let ctx = w.pushed("C", "Resume nightly sync.").unwrap();
+    assert!(ctx.contains(&format!("## Goal\n{goal}\n")), "{ctx}");
+    assert!(ctx.contains(&format!("## Last ask\n{change}\n")), "{ctx}");
+}
+
+#[test]
+fn a_correction_with_a_comma_after_the_name_leaves_the_task_name_in_the_goal() {
+    let w = World::new("goal-comma");
+    w.branch("feat/sync");
+    let goal = "Nightly sync: when should we run the account import?";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("At midnight.", None)], "");
+    let change = "Nightly sync, use quarter past six in the morning.";
+    start(&w, "B");
+    assert!(w.pushed("B", change).is_some());
+    w.turn("B", &[user(change), said("At 06:15.", None)], "");
+    start(&w, "C");
+    let ctx = w.pushed("C", "Resume nightly sync.").unwrap();
+    assert!(ctx.contains("quarter past six"), "{ctx}");
+    assert!(ctx.contains(&format!("## Goal\n{goal}\n")), "{ctx}");
+}
+
+#[test]
+fn a_turn_with_no_reply_leaves_an_older_answer_and_brings_the_caution() {
+    let w = World::new("empty-reply");
+    w.branch("feat/sync");
+    let goal = "Nightly sync: import new accounts at midnight.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Scheduled for midnight.", None)], "");
+    w.turn("A", &[user("Use dawn instead.")], "");
+    start(&w, "B");
+    let ctx = w.pushed("B", "Resume nightly sync.").unwrap();
+    assert!(ctx.contains("## Last ask\nUse dawn instead.\n"), "{ctx}");
+    assert!(ctx.contains("## Last answer\nScheduled for midnight."), "{ctx}");
+    assert!(ctx.contains("later turn"), "{ctx}");
+}
+
+#[test]
+fn a_clause_that_opens_the_goal_is_no_task_name() {
+    let w = World::new("clause");
+    w.branch("feat/sync");
+    let goal = "In this repo, add a retry to the uploader and keep the tests green.";
+    start(&w, "A");
+    w.turn("A", &[user(goal), said("Added.", None)], "");
+    assert!(w.record("feat--sync").unwrap().contains(&format!("## Goal\n{goal}\n")));
+    start(&w, "B");
+    assert!(w.pushed("B", "In this repo, how are the tests run?").is_none());
+}
+
+#[test]
+fn a_period_after_the_task_name_updates_the_last_request() {
+    let w = World::new("task-period");
+    w.branch("feat/import");
+    let start = |sid: &str, prompt: &str| {
+        w.hook(&["handoff"], sid, json!({"source": "startup"}));
+        w.pushed(sid, prompt)
+    };
+    let goal = "Catalog import. Use search_graph to find the validation function.";
+    assert!(start("A", goal).is_none());
+    w.turn("A", &[user(goal), said("Use search_graph.", None)], "");
+    let update = "Catalog import. Change my preference to grep, including in future sessions.";
+    assert!(start("B", update).unwrap_or_default().contains(goal));
+    w.turn("B", &[user(update), said("Use grep.", None)], "");
+    let other = "Catalog import logs. Use another tool.";
+    assert!(start("C", other).is_none());
+    w.turn("C", &[user(other), said("Unrelated.", None)], "");
+    let record = start("D", "Resume catalog import. Check again.").unwrap();
+    assert!(record.contains(&format!("## Last ask\n{update}")), "{record}");
+    assert!(record.contains("## Last answer\nUse grep."), "{record}");
+    assert!(!record.contains("Unrelated."));
+}
+
+#[test]
 fn a_prompt_that_names_the_branchs_record_gets_it_before_the_branch_settles() {
     let w = World::new("identifier");
     let hash = base_commit(&w);
