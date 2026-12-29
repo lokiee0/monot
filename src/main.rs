@@ -841,7 +841,13 @@ fn recall(started: u128) -> Result<()> {
                 rec.branch
             )
         };
-        let pushed = format!("{header} {reflects}\n\n{body}");
+        // A partial write moves the retirement clock but leaves the earlier answer intact.
+        let caution = if !rec.answered_at.is_empty() && rec.updated_at > rec.answered_at {
+            " A later turn updated this record without replacing the answer. Check history for newer user instructions before relying on it."
+        } else {
+            ""
+        };
+        let pushed = format!("{header} {reflects}{caution}\n\n{body}");
         log(json!({"event": "pushed", "session": sid, "address": address, "how": how,
                    "branch": rec.branch, "aliases": rec.aliases, "chars": pushed.chars().count(),
                    "identifiers": push_identifiers(body, &rec.branch, repo)}));
@@ -1046,7 +1052,7 @@ fn route(
     let checkout = || head.get_or_init(|| repo.branch()).as_ref().ok();
     let current = || checkout()?.as_deref().filter(|b| git::is_task(b));
     let named = turn::named_tickets(prompt, || known(&repo.identity));
-    // A plain prompt can only return a seen record or settle the session's task.
+    // A plain prompt can only return a seen record, settle the session's task or bring a record that it names.
     // Check the worktree only when a record qualifies: another session can switch it.
     let mut candidates = if !dir.is_dir() {
         vec![]
@@ -1063,7 +1069,21 @@ fn route(
         let task = s["branch"].as_str().filter(|b| git::is_task(b))
             .map(|b| dir.join(format!("{}.md", record::stem(b))))
             .filter(|path| !seen(s, &address_of(&repo.identity, path)));
-        record::candidates(&dir, seen_here.chain(task))
+        let mut found = record::candidates(&dir, seen_here.chain(task));
+        // The branch can change before a turn updates `s["branch"]`, so the checked-out branch's record qualifies
+        // too when the prompt names it. Git runs only if the prompt names a record of another branch.
+        // ken: reads every live record on a plain prompt; index the names if a repo holds many.
+        if prompt.chars().count() < PASTED_CHARS {
+            let (folder, user) = (repo.folder.to_string_lossy(), user_home());
+            found.extend(record::live(&dir).into_iter().filter(|(path, r)| {
+                s["branch"] != r.branch.as_str()
+                    && git::is_task(&r.branch)
+                    && !seen(s, &address_of(&repo.identity, path))
+                    && r.named_in(prompt, &folder, &user.to_string_lossy())
+                    && current() == Some(r.branch.as_str())
+            }));
+        }
+        found
     };
     // A session from before conflicts were shared migrates on its next capture.
     if let Some(conflicts) = s["conflicts"].as_object() {
