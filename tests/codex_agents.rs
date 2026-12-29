@@ -280,6 +280,7 @@ const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const B: &str = "aaaaaaaa-0000-4000-8000-000000000002";
 const C: &str = "01a1c000-0000-7000-8000-000000000001";
 const D: &str = "01a1c000-0000-7000-8000-000000000002";
+const E: &str = "01a1c000-0000-7000-8000-000000000003";
 
 /// A record of another branch that the ticket ABC-99 names.
 fn other_ticket(w: &World) {
@@ -859,10 +860,41 @@ fn a_branch_goes_from_claude_code_to_codex_and_back_to_the_same_open_session() {
 #[test]
 fn a_task_name_is_read_below_the_context_of_codex_desktop() {
     let w = World::new("wrapped-name");
-    let wrapped = |ask: &str| format!("# Context from my IDE setup:\n\n## My request for Codex:\n{ask}");
-    w.session(C, true).turn(&w, &wrapped("Nightly sync. Skip guests."), "Skipped.");
-    // The record holds the prompt as the turn had it, context included.
-    assert!(w.record().contains("## Goal\n<pasted_content># Context from my IDE setup:"), "{}", w.record());
-    let ctx = w.session(D, true).prompt(&w, &wrapped("Resume nightly sync."));
+    w.session(C, true).turn(&w, &desktop("src/accounts.py", "Nightly sync. Skip guests."), "Skipped.");
+    assert!(w.record().contains("## Goal\nNightly sync. Skip guests.\n"), "{}", w.record());
+    let ctx = w.session(D, true).prompt(&w, &desktop("src/accounts.py", "Resume nightly sync."));
     assert!(ctx.contains("## Last answer\nSkipped."), "{ctx}");
+}
+
+/// A Codex Desktop prompt: the IDE context with one open tab for each word of `tabs`, then what the person typed.
+fn desktop(tabs: &str, typed: &str) -> String {
+    let tabs: String = tabs.split(' ').map(|t| format!("- {t}: {t}\n")).collect();
+    format!("# Context from my IDE setup:\n\n## Open tabs:\n{tabs}\n## My request for Codex:\n{typed}\n")
+}
+
+#[test]
+fn a_long_context_of_codex_desktop_hides_neither_the_task_name_nor_a_correction() {
+    let w = World::new("wrapped-long");
+    // Longer than the 400 characters that Last ask keeps.
+    let tabs = ["src/accounts.py"; 20].join(" ");
+    let goal = "Nightly sync: import the new accounts at midnight.";
+    w.session(C, true).turn(&w, &desktop(&tabs, goal), "Scheduled.");
+    let mut d = w.session(D, true);
+    let ctx = d.prompt(&w, &desktop(&tabs, "Resume nightly sync."));
+    assert!(ctx.contains(&format!("## Goal\n{goal}\n")) && ctx.contains("## Last answer\nScheduled."), "{ctx}");
+    let change = "Change nightly sync to noon.";
+    d.turn(&w, &desktop(&tabs, change), "Done.");
+    let ctx = w.session(E, true).prompt(&w, &desktop(&tabs, "Resume nightly sync."));
+    assert!(ctx.contains(&format!("## Last ask\n{change}\n## Last answer\nDone.")), "{ctx}");
+}
+
+#[test]
+fn an_open_tab_with_a_name_like_a_ticket_does_not_keep_a_side_question_as_the_goal() {
+    let w = World::new("wrapped-ticket");
+    let mut c = w.session(C, true);
+    c.turn(&w, &desktop("docs/DOC-42.md", "Is the cleanup setting still on in the settings file?"), "Yes.");
+    let goal = "Nightly sync. Import the new accounts at midnight.";
+    c.turn(&w, &desktop("docs/DOC-42.md", goal), "Scheduled.");
+    let ctx = w.session(D, true).prompt(&w, "Resume nightly sync.");
+    assert!(ctx.contains(&format!("## Goal\n{goal}\n")) && ctx.contains("## Last answer\nScheduled."), "{ctx}");
 }

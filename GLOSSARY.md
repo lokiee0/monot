@@ -81,7 +81,7 @@ The moment a new session takes over a task from an earlier session, usually in t
 _Avoid_: resume, continuation, context switch
 
 **Handoff record**:
-The level-1 memory that holds a task's current state: its goal, its identifiers, the last ask and the last answer (which carries now and next). Anyone may add a section by hand; it is kept.
+The level-1 memory that holds a task's current state: its goal, its identifiers, the last ask and the last answer (which carries now and next). For a Codex Desktop prompt, the goal and the last ask hold what the person typed, not the IDE context above it; a prompt marked as pasted whole keeps both. Anyone may add a section by hand; it is kept.
 _Avoid_: session summary, working memory, snapshot
 
 **Task**:

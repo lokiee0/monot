@@ -147,7 +147,10 @@ impl Record {
             }
         }
         if full {
-            if self.sets_goal(ask) {
+            // The IDE context is not what was asked, and a long one would push the request past the cuts.
+            let below = request(ask);
+            let ask = below.unwrap_or(ask);
+            if self.sets_goal(ask, below.is_some()) {
                 self.goal = cut(ask, 300);
             }
             if !ask.is_empty() {
@@ -225,10 +228,15 @@ impl Record {
 
     /// The Goal is the first ask that names a ticket or has 40 or more characters. A Goal that is a question and
     /// names no ticket gives way to the next such ask: a side question came before the task (build step 7). A Goal
-    /// with a task name gives way only to an ask that would give the Goal the same name.
-    fn sets_goal(&self, ask: &str) -> bool {
-        let sets_a_task = ask.chars().count() >= 40 || TICKET.is_match(ask);
-        let side_question = !TICKET.is_match(&self.goal) && self.goal.trim_end().ends_with('?');
+    /// with a task name gives way only to an ask that would give the Goal the same name. Below an IDE context, a
+    /// shorter ask that opens with a task name sets the Goal too.
+    fn sets_goal(&self, ask: &str, below_context: bool) -> bool {
+        let sets_a_task = ask.chars().count() >= 40
+            || TICKET.is_match(ask)
+            || below_context && Self::name_of(ask).is_some();
+        // A record of an older version can hold the IDE context in its Goal.
+        let goal = request(&self.goal).unwrap_or(&self.goal);
+        let side_question = !TICKET.is_match(goal) && goal.trim_end().ends_with('?');
         sets_a_task
             && (self.goal.is_empty() || side_question)
             && self.task_name().is_none_or(|name| Self::name_of(&cut(ask, 300)) == Some(name))
@@ -439,6 +447,13 @@ fn typed(text: &str) -> &str {
     text.strip_prefix("<pasted_content>")
         .and_then(|t| t.split_once("</pasted_content>"))
         .map_or(text, |(_, typed)| typed)
+}
+
+/// What the person typed below the IDE context of Codex Desktop, in the form of `codex::marked`. None for every
+/// other prompt, also for one that is marked as pasted whole.
+fn request(ask: &str) -> Option<&str> {
+    let typed = ask[crate::codex::request_at(ask)..].strip_prefix("</pasted_content>")?.trim();
+    (!typed.is_empty()).then_some(typed)
 }
 
 /// The session's coding agent, as `answered_by` names it.
@@ -848,6 +863,94 @@ mod tests {
         let context = "- src/accounts.py\n".repeat(20);
         ask(&mut r, &format!("<pasted_content>{context}</pasted_content>\nNightly sync: run it at dawn."));
         assert_eq!(r.goal, named);
+    }
+
+    /// A Codex Desktop prompt as a turn holds it, with `tabs` as the IDE context.
+    fn desktop(tabs: &str, typed: &str) -> String {
+        crate::codex::marked(&format!(
+            "# Context from my IDE setup:\n\n## Open tabs:\n{tabs}\n## My request for Codex:\n{typed}\n"
+        ))
+    }
+
+    fn asked(r: &mut Record, text: &str) {
+        r.merge(&Found::default(), text, "Done.", true, "s", "2026-09-30T10:00:00Z");
+    }
+
+    #[test]
+    fn a_short_request_below_an_ide_context_sets_the_goal_only_with_a_task_name_or_a_ticket() {
+        for sets in ["Nightly sync. Skip guests.", "Fix ABC-12"] {
+            let mut r = Record::default();
+            asked(&mut r, &desktop("- a.py: src/a.py", sets));
+            assert_eq!((r.goal.as_str(), r.ask.as_str()), (sets, sets));
+        }
+        let work = "Catalog import: read the new price files and skip the empty rows.";
+        for short in ["Hi", "Thanks, looks good", "Is it on?"] {
+            let mut r = Record::default();
+            asked(&mut r, &desktop("- DOC-42.md: docs/DOC-42.md", short));
+            assert_eq!((r.goal.as_str(), r.ask.as_str()), ("", short));
+            asked(&mut r, &desktop("- DOC-42.md: docs/DOC-42.md", work));
+            assert_eq!(r.goal, work, "{short}");
+        }
+        // Claude Code and the Codex CLI put no IDE context above a prompt.
+        for plain in ["Fix typo. Thanks.", "Nightly sync. Skip guests.", "<pasted_content>a log</pasted_content>\nFix the typo."] {
+            let mut r = Record::default();
+            asked(&mut r, plain);
+            assert_eq!(r.ask, plain);
+            assert_eq!(r.goal.is_empty(), plain.chars().count() < 40, "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_named_goal_below_an_ide_context_gives_way_only_to_the_same_name() {
+        let named = "Nightly sync: when should we run the account import?";
+        let mut r = Record::default();
+        asked(&mut r, &desktop("- a.py: src/a.py", named));
+        asked(&mut r, &desktop("- a.py: src/a.py", "Catalog import: read the new price files at noon."));
+        assert_eq!(r.goal, named);
+        let same = "Nightly sync: run it at dawn.";
+        asked(&mut r, &desktop(&"- a.py: src/a.py\n".repeat(30), same));
+        assert_eq!(r.goal, same);
+    }
+
+    #[test]
+    fn a_prompt_that_is_marked_as_pasted_whole_keeps_its_start() {
+        let ask = desktop("- a.py: src/a.py", &"Nightly sync. Skip guests. ".repeat(40));
+        assert!(ask.ends_with("</pasted_content>"));
+        let mut r = Record::default();
+        asked(&mut r, &ask);
+        assert_eq!((r.goal, r.ask), (cut(&ask, 300), cut(&ask, 400)));
+    }
+
+    #[test]
+    fn a_goal_of_an_older_record_is_read_below_its_ide_context() {
+        let old = |typed: &str| {
+            let goal = desktop("- DOC-42.md: docs/DOC-42.md", typed);
+            let text = Record { goal: goal.clone(), ask: goal, ..Default::default() }.render();
+            Record::parse(&text)
+        };
+        let mut r = old("Nightly sync. Skip guests.");
+        assert!(r.names_task("Resume nightly sync."));
+        let work = "Catalog import: read the new price files and skip the empty rows.";
+        asked(&mut r, work);
+        assert!(r.names_task("Resume nightly sync.") && r.ask == work);
+
+        let mut r = old("Is the cleanup setting on?");
+        asked(&mut r, work);
+        assert_eq!(r.goal, work, "the ticket of an open tab does not keep a side question");
+        let mut r = old("Why does ABC-12 fail?");
+        asked(&mut r, work);
+        assert!(r.goal.contains("Why does ABC-12 fail?"), "the ticket of the request does");
+    }
+
+    #[test]
+    fn the_size_ladder_cuts_the_request_and_not_the_ide_context() {
+        let mut r = Record { paths: (0..20).map(|i| format!("src/{i}/{}.rs", "p".repeat(120))).collect(), ..Default::default() };
+        let typed = format!("Nightly sync. {}", "Skip the guest accounts. ".repeat(12));
+        let ask = desktop(&"- a.py: src/a.py\n".repeat(30), &typed);
+        r.merge(&Found::default(), &ask, &"word ".repeat(400), true, "s", "2026-09-30T10:00:00Z");
+        assert!(r.goal.chars().count() <= 150 && r.goal.starts_with("Nightly sync. Skip"), "{}", r.goal);
+        assert!(r.ask.chars().count() <= 400 && r.ask.starts_with("Nightly sync. Skip"), "{}", r.ask);
+        assert!(r.names_task("Resume nightly sync."));
     }
 
     #[test]
