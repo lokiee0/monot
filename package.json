@@ -20,7 +20,10 @@
   },
   "private": true,
   "type": "module",
-  "exports": "./opencode-plugin/index.js",
+  "exports": {
+    ".": "./opencode-plugin/index.js",
+    "./tui": "./opencode-plugin/tui.jsx"
+  },
   "files": [
     "opencode-plugin/"
   ]

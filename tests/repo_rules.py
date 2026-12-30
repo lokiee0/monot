@@ -8,6 +8,7 @@ import glob
 import hashlib
 import html
 import importlib.util
+import json
 import math
 import os
 import re
@@ -143,6 +144,12 @@ class Code(unittest.TestCase):
         self.assertEqual(calls, {"recall", "handoff", "deliver", "capture", "extract", "off", "mcp"})
         for call in calls:
             self.assertIn('&["%s"],' % call, lines, "a plugin that is installed calls this line")
+
+    def test_the_parts_of_the_opencode_plugin_exist(self):
+        parts = json.loads(read("package.json"))["exports"]
+        self.assertEqual(sorted(parts), [".", "./tui"])
+        for path in parts.values():
+            self.assertIn(os.path.normpath(path), TRACKED)
 
     def test_each_database_is_opened_in_one_place(self):
         opens = [p for p in TRACKED if p.startswith("src/") and p.endswith(".rs")

@@ -1,7 +1,11 @@
 use crate::{codex, extract, git, github, history, index, opencode, record, scan, stats, turn};
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, MetaObject, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, ResourceContents, ServerCapabilities, ServerConfig,
+};
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
@@ -33,6 +37,9 @@ const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot i
 const INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`: stored decisions, preferences, pointers. \
     `history`: search earlier conversations. `remember`: the user says to remember something. `flag`, `forget`: a \
     memory is wrong. `stats`: how Monot did.";
+
+/// The status line that the user can choose in Codex.
+const FOOTER: &str = "ui://monot/footer";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RecallParams {
@@ -689,6 +696,38 @@ impl Server {
         out
     }
 
+    /// `stats` also carries the status line of Codex, because a tool of its own would cost tokens in each session.
+    fn tools() -> ToolRouter<Self> {
+        let mut tools = Self::tool_router();
+        if let Some(stats) = tools.map.get_mut("stats").filter(|_| crate::codex()) {
+            let line = json!({"entrypoints": [{"type": "statusline", "resourceUri": FOOTER}]});
+            stats.attr.title = Some("Monot".into());
+            stats.attr.meta = Some(MetaObject([("openai/ui".to_string(), line)].into_iter().collect()));
+        }
+        tools
+    }
+
+    /// Codex shows either its own status line or this one, so this one starts with what Codex shows by default.
+    fn footer(&self, thread: &Value) -> Value {
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let (model, cwd, sid) = (&thread["model"], text(&thread["workspace"]["cwd"]), text(&thread["id"]));
+        let folder = match Path::new(&cwd).strip_prefix(&self.user_home) {
+            Ok(below) => Path::new("~").join(below).display().to_string(),
+            Err(_) => cwd,
+        };
+        let monot = crate::plain(&sid).then(|| fs::read_to_string(self.home.join("status").join(&sid)).ok()).flatten();
+        let parts = [
+            ("status-model", format!("{} {}", text(&model["display_name"]), text(&model["reasoning_level"]))),
+            ("status-path", folder),
+            ("status-usage", monot.map(|line| format!("Monot {line}")).unwrap_or_default()),
+            ("status-thread", text(&thread["name"])),
+        ];
+        let shown = parts.iter().filter(|(_, part)| !part.trim().is_empty()).map(|(color, part)| {
+            json!({"type": "text", "props": {"color": color, "maxLines": 1}, "children": [part.trim()]})
+        });
+        json!({"type": "row", "props": {"gap": 2, "rowGap": 0, "wrap": "wrap"}, "children": shown.collect::<Vec<_>>()})
+    }
+
     fn log(&self, tool: &str, detail: Value) {
         let mut event = json!({"event": "mcp", "tool": tool, "session": self.session});
         if let (Some(e), Some(d)) = (event.as_object_mut(), detail.as_object()) {
@@ -703,15 +742,26 @@ impl Server {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = Self::tools())]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        let info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let mut can = ServerCapabilities::builder().enable_tools().build();
+        can.resources = crate::codex().then(Default::default);
+        let info = ServerConfig::new(can)
             .with_server_info(Implementation::new("monot", env!("CARGO_PKG_VERSION")));
         match !crate::claude_code() {
             true => info.with_instructions(INSTRUCTIONS),
             false => info,
         }
+    }
+
+    async fn read_resource(&self, request: ReadResourceRequestParams, context: RequestContext<RoleServer>) -> Result<ReadResourceResponse, ErrorData> {
+        if !crate::codex() || request.uri != FOOTER {
+            return Err(ErrorData::resource_not_found("Monot has no such resource", None));
+        }
+        let state = context.meta.get("com.openai/codex-statusline-state").cloned().unwrap_or_default();
+        let line = ResourceContents::text(self.footer(&state["thread"]).to_string(), FOOTER).with_mime_type("application/json");
+        Ok(ReadResourceResult::new(vec![line]).into())
     }
 
     /// Codex and OpenCode name the session in each call, Claude Code once, in the server's environment.
