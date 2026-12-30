@@ -407,10 +407,10 @@ pub fn transcript_of(sid: &str) -> PathBuf {
 }
 
 /// The session that a subagent works for, also when another subagent started it.
-fn main_of(sub: &Meta) -> Option<String> {
-    let mut main = sub.parent.clone()?;
-    while let Some(parent) = head(&transcript_of(&main)).ok()??.parent {
-        main = parent;
+fn main_of(sub: &Meta) -> Option<Meta> {
+    let mut main = head(&transcript_of(sub.parent.as_ref()?)).ok()??;
+    while let Some(parent) = &main.parent {
+        main = head(&transcript_of(parent)).ok()??;
     }
     Some(main)
 }
@@ -442,9 +442,10 @@ pub fn input() -> crate::Result<Value> {
     let typed = input["prompt"].is_string() && !(input["files"] == 0 && input["agents"].is_null());
     // A tool call of a subagent brings the rules of the session that it works for.
     let main = input["tool"].is_string().then(|| main_of(&head)).flatten();
+    let whose = main.as_ref().unwrap_or(&head);
     let skip = if off(&transcript).unwrap_or(true) {
         Some("off")
-    } else if main.is_none() && (head.inner() || !head.typed && !typed) {
+    } else if whose.inner() || !whose.typed && !typed {
         Some("session")
     } else {
         too_old(input["version"].as_str().unwrap_or("")).then_some("too_old")
@@ -455,7 +456,7 @@ pub fn input() -> crate::Result<Value> {
     input["compacted"] = json!(head.compacted);
     input["source"] = json!(source(&sid, &head));
     if let Some(main) = main {
-        input["session_id"] = json!(main);
+        input["session_id"] = json!(main.id);
         input["agent_id"] = json!(sid);
     }
     if input["prompt_id"].is_null() {

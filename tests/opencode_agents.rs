@@ -242,8 +242,13 @@ fn opencode_gets_the_typed_rules_of_a_repo_first_and_a_left_out_rule_from_the_wo
         assert!(has(&out, "read") && !has(&out, "shell"), "{out}");
         assert_eq!(read(sid), "", "each rule comes once to each subagent");
     }
+    let last = "ses_00000000000000000000000004";
+    w.session(last);
+    w.change(last, "parent_id", S1);
+    let side = |on: bool| w.change(S1, "metadata", json!({"$opencode_experimental_side": on}).to_string());
+    side(true);
+    assert_eq!(read(last), "", "a subagent of a side question");
+    side(false);
     w.hook("off", S1, json!({}));
-    w.session("ses_00000000000000000000000004");
-    w.change("ses_00000000000000000000000004", "parent_id", S1);
-    assert_eq!(read("ses_00000000000000000000000004"), "", "Monot is off in the session");
+    assert_eq!(read(last), "", "Monot is off in the session");
 }
