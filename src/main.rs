@@ -277,15 +277,11 @@ fn leave_out() {
     let keep = || {
         let input = read_input()?;
         let sid = session_id(&input)?;
-        extract::import::leave_out(&sid).and(hide(&input, &sid, true))
+        extract::import::leave_out(&sid).and(extract::hide(&sid, &input, true))
     };
     if let Err(e) = keep() {
         log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
     }
-}
-
-fn hide(input: &Value, sid: &str, on: bool) -> Result<()> {
-    extract::hide(sid, input["transcript_path"].as_str().unwrap_or(""), on)
 }
 
 /// A Codex hook does nothing in a session that the first line of its transcript skips, except that the session start
@@ -415,7 +411,7 @@ fn opencode_hook(args: &[&str], started: u128) -> Result<()> {
                 }
             }
             if args == ["recall"] {
-                hide(&input, &sid, false)?;
+                extract::hide(&sid, &input, false)?;
                 recall(started)?;
             }
         }
@@ -744,8 +740,7 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
     save_session(sid, &s)?;
     sweep();
     if source == "resume" {
-        extract::mark_ended(sid, false)?;
-        hide(input, sid, false)?;
+        extract::mark_ended(sid, false).and(extract::hide(sid, input, false))?;
     }
     Ok(text)
 }

@@ -442,6 +442,7 @@ pub fn input() -> crate::Result<Value> {
     input["cwd"] = json!(head.directory);
     input["forked_from"] = json!(head.fork);
     input["compacted"] = json!(head.compacted);
+    input["last"] = json!(head.last);
     input["source"] = json!(source(&sid, &head));
     if input["prompt_id"].is_null() {
         input["prompt_id"] = json!(head.asked);

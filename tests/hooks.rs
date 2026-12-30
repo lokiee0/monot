@@ -9516,6 +9516,26 @@ fn what_was_asked_after_a_resume_with_monot_0_is_never_extracted() {
 }
 
 #[test]
+fn a_time_with_monot_0_that_cannot_be_read_hides_more_and_not_less() {
+    let (mut w, _) = rules_world("hidden-unread");
+    let p = Provider::start(vec![]);
+    extraction_on(&w, &p);
+    let file = w.home.join(".monot/hidden/S1.json");
+    let path = w.root.join("S1.jsonl");
+    let resume = |w: &mut World, off| {
+        w.off = off;
+        w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": path}));
+        fs::read_to_string(&file).unwrap()
+    };
+    let all = format!("[[1,{}]]", i64::MAX);
+    assert_eq!((resume(&mut w, true), resume(&mut w, false)), (all.clone(), all), "no transcript, so the end of the time is not known");
+    fs::write(&file, "[[").unwrap();
+    queue(&w, "S1", &[ago(6, user("first about the walrus")), ago(5, said("One.", None))], json!({"ended": true}));
+    assert_eq!(w.run(&["extract", "--job"], "").1, 0);
+    assert_eq!(p.requests().len(), 0, "a damaged file hides every turn");
+}
+
+#[test]
 fn a_worker_that_waits_reads_no_turn_made_with_monot_0_during_the_wait() {
     let (mut w, _) = rules_world("hidden-wait");
     let p = Provider::start(vec![answer(json!({"facts": []}))]);
