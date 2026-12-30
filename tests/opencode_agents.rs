@@ -187,7 +187,8 @@ fn a_suggested_line_for_codex_hides_no_claude_md_from_opencode() {
     std::fs::write(w.folder.join("CLAUDE.md"), "# made up\n").unwrap();
     w.write(&format!("repos/{APP}/claude-md-suggestions.md"), "- Run the walrus linter before a push.\n");
     w.run(&["suggestions"], "");
-    w.run(&["suggestions", "--apply", "1"], "");
+    let out = w.run(&["suggestions", "--apply", "1"], "");
+    assert!(out.contains("Codex does not read CLAUDE.md yet.") && out.contains("project_doc_fallback_filenames"), "{out}");
     assert!(std::fs::read_to_string(w.folder.join("CLAUDE.md")).unwrap().contains("walrus linter"));
     assert!(!w.folder.join("AGENTS.md").exists(), "OpenCode reads CLAUDE.md only where no AGENTS.md is");
 }

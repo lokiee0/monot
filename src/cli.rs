@@ -330,6 +330,9 @@ pub fn suggestions_in(
             crate::write_atomic(&target, &doc).map_err(|e| e.to_string())?;
             added += &format!("Added to {}: {line}\n", target.display());
         }
+        if in_codex == Some(false) && !repo.folder.join("AGENTS.md").exists() {
+            added += "Codex does not read CLAUDE.md yet. To let it, add this line to its config.toml: project_doc_fallback_filenames = [\"CLAUDE.md\"]\n";
+        }
         added
     } else {
         if waiting.is_none() {
