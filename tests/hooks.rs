@@ -9846,6 +9846,23 @@ fn no_waiting_line_is_sent_once_extraction_is_off() {
 }
 
 #[test]
+fn the_waiting_lines_go_to_the_model_that_the_settings_name_by_then() {
+    let (w, repo) = rules_world("waiting-model");
+    waiting_file(&repo, "- Use tabs (A, 2026-02-02)\n");
+    let settings = w.home.join(".monot/extract.toml");
+    let replies = vec![answer(json!({"facts": []})), answer(json!({"decisions": []}))];
+    let p = Provider::start_with(replies, move |i| {
+        if i == 0 {
+            fs::write(&settings, "model = \"claude-made-up\"\n").unwrap();
+        }
+    });
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "carry on");
+    assert_eq!(batch_lines(&w, 1)[0]["model"], "claude-made-up");
+    worker_done(&w);
+}
+
+#[test]
 fn a_provider_that_is_down_uses_up_none_of_the_three_tries() {
     let (w, repo) = rules_world("waiting-down");
     waiting_file(&repo, "- Use tabs (A, 2026-02-02)\n");

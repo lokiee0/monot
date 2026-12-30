@@ -500,8 +500,14 @@ pub fn work() -> crate::Result<()> {
         if stored {
             one_run.lock()?;
             // Read after the wait for the lock: the person may have turned extraction off in the meantime.
-            if Settings::load(&crate::home()).is_ok_and(|now| now.extract)
-                && let Err(err) = store_waiting(&e, &settings, scanner.get_or_init(scan::Scanner::new))
+            if let Ok(mut now) = Settings::load(&crate::home())
+                && now.extract
+                && let Err(err) = {
+                    if let Some(own) = &own_model {
+                        now.model = opencode::model_for(&now.model, own);
+                    }
+                    store_waiting(&e, &now, scanner.get_or_init(scan::Scanner::new))
+                }
             {
                 crate::log(json!({"event": "waiting_rules", "repo": e.identity, "error": err.to_string()}));
             }
