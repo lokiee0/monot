@@ -115,14 +115,21 @@ pub fn installed(user_home: &Path) -> bool {
     static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/"#).expect("a fixed pattern"));
     static COMMA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)("(?:[^"\\]|\\.)*")|,(\s*[\]}])"#).expect("a fixed pattern"));
     let config = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map_or_else(|| user_home.join(".config"), PathBuf::from);
-    ["opencode.json", "opencode.jsonc"].iter().any(|name| {
+    let mut on = false;
+    for name in ["opencode.json", "opencode.jsonc"] {
         let text = fs::read_to_string(config.join("opencode").join(name)).unwrap_or_default();
         let text = COMMENT.replace_all(&text, "$1");
         let settings: Value = serde_json::from_str(&COMMA.replace_all(&text, "$1$2")).unwrap_or_default();
-        let listed = |p: &Value| p.as_str().or(p["package"].as_str()).or(p[0].as_str()).is_some_and(|p| !p.starts_with('-') && p.contains("rajnandan1/monot"));
-        // OpenCode also reads the names and the shape of its version 1: `plugin`, and `[package, options]`.
-        ["plugins", "plugin"].iter().any(|key| settings[key].as_array().is_some_and(|all| all.iter().any(listed)))
-    })
+        // OpenCode also reads the names and the shape of its version 1: `plugin`, and `[package, options]`. The last
+        // entry counts, and one with a `-` takes a plugin out by its id.
+        for p in ["plugin", "plugins"].iter().filter_map(|key| settings[key].as_array()).flatten() {
+            match p.as_str().or(p["package"].as_str()).or(p[0].as_str()).unwrap_or("") {
+                "-monot" | "-*" => on = false,
+                p => on |= !p.starts_with('-') && p.contains("rajnandan1/monot"),
+            }
+        }
+    }
+    on
 }
 
 fn open(db: &Path) -> rusqlite::Result<Connection> {

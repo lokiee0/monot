@@ -466,6 +466,10 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
                 continue;
             }
         };
+        // The user can turn Monot off in a session while this reads.
+        if o.session.opencode.is_some() && opencode::off(&o.session.path).unwrap_or(true) {
+            continue;
+        }
         out.own.extend(own_words(&turns));
         out.rows.extend(rows(sid, &turns, &o.folder, read.get(sid).copied().unwrap_or(i64::MAX), scanner));
     }

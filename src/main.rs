@@ -394,6 +394,8 @@ fn opencode_hook(args: &[&str], started: u128) -> Result<()> {
         (["recall"], Some("unread")) => opencode_unread(&sid, &input)?,
         (_, Some("too_old")) if first => tell(opencode::TOO_OLD),
         (_, Some(_)) => {}
+        // The plugin asks again before the next step.
+        (["handoff"], None) if input["source"].is_null() => opencode::send(&json!({"later": true})),
         // The plugin runs `handoff` between two steps after a compaction, and `recall` for each prompt.
         (["recall" | "handoff"], None) => {
             if input["source"].is_string() {

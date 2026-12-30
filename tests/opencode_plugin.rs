@@ -83,6 +83,41 @@ fn each_prompt_of_a_request_gets_its_pick_and_the_end_of_a_turn_can_tell_the_use
     assert_eq!((told("second"), told("third"), told("fourth")), (false, true, false), "{did}");
 }
 
+/// The real program behind a script that runs `before` first.
+fn wrapped(w: &World, before: &str) {
+    let path = program(w);
+    fs::write(&path, format!("#!/bin/sh\n{before}\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_monot"))).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_pick_that_starts_after_its_request_still_gets_the_model_of_that_request() {
+    let w = World::new("plugin-late");
+    // The plugin waits 5 s for a hook.
+    wrapped(&w, "[ \"$1\" = recall ] && sleep 5.3");
+    w.memory(&format!("repos/{APP}"), "walrus-dump", "gotcha", "The walrus dump waits for a flush", "Flush it.");
+    w.session(S1);
+    let did = drive(&w, "late recall");
+    assert_eq!(did["calls"][0]["model"], json!({"providerID": "acme", "id": "made-up-model"}), "{did}");
+}
+
+#[test]
+fn after_a_compaction_the_program_runs_before_each_step_only_until_the_summary_is_in_use() {
+    let w = World::new("plugin-compacted");
+    wrapped(&w, "echo \"$1\" >> \"$HOME/ran\"");
+    w.session(S1);
+    w.turn(S1, 0, "an older turn about the walrus", &[text("Done.")]);
+    let handoffs = || {
+        drive(&w, "compacted");
+        let ran = fs::read_to_string(w.home.join("ran")).unwrap();
+        fs::remove_file(w.home.join("ran")).unwrap();
+        ran.lines().filter(|l| *l == "handoff").count()
+    };
+    assert_eq!(handoffs(), 2, "no summary is in the database");
+    w.write(&format!("off/{S1}"), "");
+    assert_eq!(handoffs(), 1, "nothing will ever come");
+}
+
 #[test]
 fn a_missing_or_old_program_is_told_once_and_stops_nothing() {
     for old in [false, true] {

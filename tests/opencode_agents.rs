@@ -35,6 +35,9 @@ fn without_monot_in_opencode_the_copy_of_claude_code_is_the_one_that_history_sho
     w.claude_transcript("cccccccc-0000-4000-8000-000000000002", "cli", "2026-01-06T10:00:00.000Z", "the running session", "Yes.");
     let list = Mcp::start(&w, &["mcp"]).tool("", "history", json!({}));
     assert_eq!(list, format!("cccccccc-0000-4000-8000-000000000001 2026-01-05T10:00:00Z feat/x: {ASK}"));
+    // `/monot off` still counts after the user removed the plugin.
+    w.write(&format!("off/{S1}"), "");
+    assert_eq!(Mcp::start(&w, &["mcp"]).tool("", "history", json!({})), "No session has a transcript.");
 }
 
 #[test]
@@ -59,6 +62,8 @@ fn only_a_plugin_entry_of_opencodes_settings_says_that_monot_is_in_it() {
         ("{\"plugins\": [\"a\" /* , \"github:rajnandan1/monot\" */]} // github:rajnandan1/monot was here", false),
         (r#"{"plugins": ["-github:rajnandan1/monot"]}"#, false),
         (r#"{"plugin": ["a", ["github:rajnandan1/monot", {}]]}"#, true),
+        (r#"{"plugins": ["-monot"], "plugin": ["github:rajnandan1/monot#main"]}"#, false),
+        (r#"{"plugins": ["-*", "github:rajnandan1/monot#main"]}"#, true),
         (r#"{"plugins": [], "instructions": ["https://github.com/rajnandan1/monot"]}"#, false),
     ];
     for (n, (settings, installed)) in cases.into_iter().enumerate() {

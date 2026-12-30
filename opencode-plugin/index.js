@@ -28,8 +28,8 @@ export default {
     const captured = new Map()
     const compacted = new Set()
     let toldOff = false
-    // The picks that wait for the first request with their prompt, which names the model. A prompt that OpenCode
-    // rejects is in no request, so its pick never runs.
+    // The prompts that were in no request yet. The first request with a prompt names the model for its pick. A prompt
+    // that OpenCode rejects is in no request, so its pick never runs.
     const waiting = new Map()
 
     // The user's own login makes the call, and monot gets the text or the reason.
@@ -44,7 +44,7 @@ export default {
 
     // Gives the texts for the session, or null from a program that is missing or older than OpenCode support: each hook
     // of a newer one prints a line. After `limit` it gives the texts so far.
-    const monot = (args, input, limit) =>
+    const monot = (args, input, limit, model) =>
       new Promise((resolve) => {
         const texts = []
         let answered = false
@@ -59,9 +59,9 @@ export default {
         const read = safe(async (text) => {
           const line = JSON.parse(text)
           answered = true
-          if (line.job) await job(line.job, line.input)
+          if (line.job) await job(line.job, line.input, model)
           else if (line.prompt) send(await generate(line))
-          else if (line.text) texts.push(line)
+          else if (line.text || line.later) texts.push(line)
         })
         running.add(child)
         child.on("error", end)
@@ -70,13 +70,13 @@ export default {
         send(input)
       })
 
-    const job = async (args, input) => {
-      if (args[0] === "pick") input.model = await new Promise((resolve) => waiting.set(input.prompt_id, resolve))
+    const job = async (args, input, model) => {
+      if (args[0] === "pick") input.model = await model
       await monot(args, input)
     }
 
-    const hook = (name, sessionID, input) =>
-      monot([name], { session_id: sessionID, version: ctx.app.version, ...input }, HOOK_MS)
+    const hook = (name, sessionID, input, model) =>
+      monot([name], { session_id: sessionID, version: ctx.app.version, ...input }, HOOK_MS, model)
 
     const say = async (sessionID, texts) => {
       for (const { text, description } of texts ?? []) {
@@ -85,13 +85,13 @@ export default {
       }
     }
 
-    const recall = async (sessionID, input) => {
+    const recall = async (sessionID, input, model) => {
       ours.add(sessionID)
       compacted.delete(sessionID)
       // The end of the last turn drops the memories that wait for its tool calls. What it told the user shows now.
       const left = await captured.get(sessionID)
       captured.delete(sessionID)
-      const texts = await hook("recall", sessionID, input)
+      const texts = await hook("recall", sessionID, input, model)
       if (texts) return say(sessionID, [...(left ?? []), ...texts])
       if (!toldOff) await say(sessionID, [{ text: OFF, description: OFF }])
       toldOff = true
@@ -102,7 +102,9 @@ export default {
       safe(async ({ sessionID, messageID, prompt }) => {
         const count = (list) => list?.length ?? null
         const { text, files, agents } = prompt
-        await recall(sessionID, { prompt: text, prompt_id: messageID, files: count(files), agents: count(agents) })
+        const model = new Promise((resolve) => waiting.set(messageID, resolve))
+        const input = { prompt: text, prompt_id: messageID, files: count(files), agents: count(agents) }
+        await recall(sessionID, input, model)
       }),
     )
     await ctx.session.hook("context", ({ model, messages }) => {
@@ -126,8 +128,9 @@ export default {
       safe(async ({ sessionID, messages }) => {
         if (!compacted.has(sessionID)) return
         const texts = (await hook("handoff", sessionID)) ?? []
-        // OpenCode can write the summary some steps before it uses it.
-        if (texts.length) compacted.delete(sessionID)
+        // The summary is not in use yet: OpenCode can write it some steps before.
+        if (texts[0]?.later) return
+        compacted.delete(sessionID)
         for (const text of texts) messages.push({ ...text, metadata: { source: "monot" } })
       }),
     )

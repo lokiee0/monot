@@ -237,12 +237,12 @@ fn a_resumed_a_forked_and_a_compacted_session_each_start_once_as_what_they_are()
     assert!(texts(&resumed).contains("Claude Code retries the export twice"), "{resumed:?}");
 
     w.row(S1, "compaction", "msg_c", START + 100_000, json!({"status": "failed", "reason": "auto"}));
-    assert_eq!(w.hook("handoff", S1, json!({})), Vec::<Value>::new());
+    assert_eq!(w.hook("handoff", S1, json!({})), [json!({"later": true})]);
     w.row(S1, "compaction", "msg_d", START + 100_001, json!({"status": "completed", "reason": "auto", "summary": "Made up."}));
     let after = w.hook("handoff", S1, json!({}));
     assert_eq!(source(S1), "compact");
     assert!(texts(&after).contains("- global/lint-first"), "the habits come back: {after:?}");
-    assert_eq!(w.hook("handoff", S1, json!({})), Vec::<Value>::new(), "once");
+    assert_eq!(w.hook("handoff", S1, json!({})), [json!({"later": true})], "once");
     let again = w.live(S1, 2, ASK, "As I said.");
     assert!(texts(&again).contains("Claude Code retries the export twice"), "the ledger is empty again: {again:?}");
 

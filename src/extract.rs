@@ -551,21 +551,16 @@ fn next_due(
             if transcript.parent() != Some(&opencode::database()) {
                 continue;
             }
-            head = opencode::head(transcript).ok().flatten();
-            match &head {
-                Some(head) => match opencode::off(transcript) {
-                    Ok(false) => head.size,
-                    // A fork can be in the queue when the user turns Monot off in the session that it comes from.
-                    Ok(true) => {
-                        let _ = fs::remove_file(&path);
-                        continue;
-                    }
-                    Err(_) => continue,
-                },
-                None => {
-                    if opencode::gone(transcript) {
-                        let _ = fs::remove_file(&path);
-                    }
+            match opencode::head(transcript).and_then(|h| Ok((h, opencode::off(transcript)?))) {
+                Ok((Some(h), false)) => head.insert(h).size,
+                Err(e) if !opencode::gone(transcript) => {
+                    // The database can be back at the next look.
+                    waiting |= !opencode::unknown(&e);
+                    continue;
+                }
+                // The user deleted the session, or turned Monot off in the one that this fork comes from.
+                _ => {
+                    let _ = fs::remove_file(&path);
                     continue;
                 }
             }

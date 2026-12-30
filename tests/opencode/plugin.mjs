@@ -66,6 +66,18 @@ if (story === "archived after a restart") {
   await until(() => calls.length)
   await finish()
 }
+if (story === "late recall") {
+  await step("prompt", () => hooks.prompt({ sessionID, messageID: "msg_p", prompt }))
+  await context("msg_p")
+  await until(() => calls.length)
+  await finish()
+}
+if (story === "compacted") {
+  await step("prompt", () => hooks.prompt({ sessionID, messageID: "msg_p", prompt }))
+  hooks.compaction({ sessionID })
+  for (let i = 0; i < 2; i++) await hooks["experimental.step"]({ sessionID, messages: [] })
+  await finish()
+}
 if (story === "three prompts") {
   await step("rejected", () => hooks.prompt({ sessionID, messageID: "msg_x", prompt: { text: `${text}, REJECTED` } }))
   await step("first", () => hooks.prompt({ sessionID, messageID: "msg_p", prompt }))

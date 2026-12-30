@@ -268,16 +268,49 @@ fn a_session_that_is_turned_off_while_its_worker_or_its_pick_waits_goes_to_no_mo
 #[test]
 fn a_database_that_cannot_be_reached_now_keeps_its_place_in_the_queue() {
     use std::os::unix::fs::PermissionsExt;
-    let w = world("unreachable");
+    let mut w = world("unreachable");
     w.live(S1, 0, ASK, ANSWER);
     // Monot is off in another session.
     w.write(&format!("off/{S2}"), "");
-    let dir = w.db.parent().unwrap();
-    let mode = |mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+    let dir = w.db.parent().unwrap().to_path_buf();
+    let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
     mode(0o000);
     let calls = work(&w, &[]).len();
+    w.set("MONOT_POLL", "1");
+    let mut worker = w.spawn(&["extract", "--job", "--opencode"]);
+    std::thread::sleep(Duration::from_secs(1));
+    let ended = worker.try_wait().unwrap();
     mode(0o755);
-    assert_eq!((calls, &w.entry(S1)["cursor"]), (0, &json!(0)));
+    drop(worker.stdin.take());
+    worker.wait().unwrap();
+    assert_eq!((calls, &w.entry(S1)["cursor"], ended), (0, &json!(0), None), "the worker looks again later");
+}
+
+#[test]
+fn an_import_sends_no_session_that_is_turned_off_while_it_looks_for_the_old_ones() {
+    let w = world("import-off");
+    let [off, kept] = [(10, "PLANTED-OFF"), (11, "make the walrus dump flush twice")].map(|(n, ask)| {
+        let sid = format!("ses_000000000000000000000001{n}");
+        w.session(&sid);
+        w.turn(&sid, 0, ask, &[text(ANSWER)]);
+        sid
+    });
+    w.live(S1, 0, "which file is that", ANSWER);
+    let lines = w.hook("recall", S1, json!({"prompt": "monot import"}));
+    let input = lines.iter().find(|l| l["job"] == json!(["import", "--job"])).unwrap()["input"].clone();
+    // The import has listed the sessions when it looks for this one in the queue, and there it waits.
+    let queue = w.monot().join(format!("extract/{kept}.json"));
+    assert!(std::process::Command::new("mkfifo").arg(&queue).status().unwrap().success());
+    let calls = std::thread::scope(|s| {
+        let import = s.spawn(|| w.plugin(&["import", "--job", "--opencode"], &input, |_| facts(&[])));
+        let held = fs::File::create(&queue).unwrap();
+        fs::remove_file(&queue).unwrap();
+        w.hook("off", &off, json!({}));
+        drop(held);
+        import.join().unwrap()
+    });
+    let sent = prompt_of(&calls[0]);
+    assert!(sent.contains("make the walrus dump flush twice") && !sent.contains("PLANTED"), "{sent}");
 }
 
 #[test]
