@@ -8990,6 +8990,51 @@ fn a_correction_for_every_repository_reaches_the_second_repo() {
     }
 }
 
+/// Repo A holds a grep rule. The person types `typed`, which is also the quote, and the dedupe reply is `decided`. The new
+/// rule is global, and A's rule no longer names grep.
+fn replaced_for_every_repository(name: &str, typed: &str, decided: Vec<Value>) -> Provider {
+    let (a, b, repo, global) = scoped_repos(name);
+    let old = "For this task use grep to search code";
+    a.memory(&repo, "shipment-search", "preference", OLD, old, &format!("{old}."));
+    let rule = "Use search_graph to search code";
+    let fact = with(with(with(global_grep(), "name", "search-with-graph"), "description", rule), "body", rule);
+    let p = Provider::start(vec![answer(json!({"facts": [with(fact, "said", typed)]})), answer(json!({"decisions": decided}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("Actually, {typed}."));
+    let files = (memory_files(&repo), memory_files(&global));
+    assert_eq!(files, (vec!["shipment-search.md".to_string()], vec!["search-with-graph.md".to_string()]), "{name}: {:?}", log_of(&a, "dedupe"));
+    assert!(!read(&repo, "shipment-search").contains("grep"), "{name}");
+    for (world, sid) in [(&a, "A1"), (&b, "B1")] {
+        let list = habit_list(world, sid, "startup").unwrap();
+        assert!(list.contains(&format!("\n- global/search-with-graph: {rule}")) && !list.contains("grep"), "{name}: {list}");
+    }
+    p
+}
+
+fn graph_rule(action: &str) -> Value {
+    with(rewrite_of(0, action, "shipment-search"), "description", "Use search_graph in this repo")
+}
+
+#[test]
+fn a_replace_of_a_repos_rule_keeps_no_rule_for_every_repository_in_that_repo() {
+    for (name, typed) in [
+        ("every-project", "use search_graph from now on. I want this in every project, not only this one"),
+        ("all-my-repositories", "use search_graph from now on in all my repositories"),
+    ] {
+        replaced_for_every_repository(name, typed, vec![graph_rule("replace")]);
+    }
+    let decided = vec![verdict(0, "new", ""), graph_rule("reconcile")];
+    replaced_for_every_repository("new-and-reconcile", "use search_graph from now on in all my repositories", decided);
+}
+
+#[test]
+fn the_dedupe_call_is_told_what_to_do_with_a_wider_scope_in_other_words() {
+    let decided = vec![verdict(0, "new", ""), graph_rule("reconcile")];
+    let p = replaced_for_every_repository("all-of-my", "use search_graph from now on in all of my repositories", decided);
+    let system = system_of(&p, 1);
+    assert!(system.contains("such as \"in all of my repositories\". For such a fact, do not replace that rule: decide the fact as new"), "{system}");
+}
+
 #[test]
 fn a_quote_that_names_projects_leaves_the_scope_to_the_dedupe_call() {
     let (a, b, repo, global) = scoped_repos("plural-correction");

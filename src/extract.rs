@@ -48,7 +48,7 @@ const MARK: &str = "=== NEW TURNS ===";
 const SAID_WORDS: usize = 3;
 // ken: two phrase lists; a limit or a wider scope said in other words is missed, and the model's scope stands
 const LIMIT_PHRASES: [&str; 5] = ["this task", "this repo", "this repository", "this project", "this codebase"];
-const WIDE_PHRASES: [&str; 7] = ["everywhere", "every repo", "all repos", "every repository", "all repositories", "every project", "all projects"];
+const WIDE_PHRASES: [&str; 10] = ["everywhere", "every repo", "all repos", "every repository", "all repositories", "every project", "all projects", "all my repos", "all my repositories", "all my projects"];
 /// One of these between a wider phrase and a limit phrase bounds the wider one, as in "everywhere in this repo".
 const BOUNDS: [&str; 5] = ["in", "of", "across", "inside", "within"];
 /// Words that say how or for how long to follow a rule, not what it is about.
@@ -136,7 +136,7 @@ const FLAG_RULE: &str = "Flags come after the new facts and are numbered after t
 const RULE_RULE: &str = "A preference of this repository is a standing rule, and one subject has one rule. When a new rule is about the same subject as a stored one, replace the stored one, also when they disagree, and do not write a second one. A replacement keeps the task or repository limit of the stored rule when the new rule changes only what to use or for how long.";
 
 /// Follows `RULE_RULE` when a new global preference names no wider scope and the repo has rules.
-const CORRECTION_RULE: &str = "A fact marked global reaches every repository, and its Quote line holds the person's words. When such a fact only corrects or repeats a rule of this repository, and its quote names no wider scope, it belongs to that rule: replace that rule, or skip the fact when the rule already states it, and change no memory whose address starts with global/ for it. Words about duration, such as \"from now on\", name no wider scope. A fact marked global on another subject is decided as any other.";
+const CORRECTION_RULE: &str = "A fact marked global reaches every repository, and its Quote line holds the person's words. When such a fact only corrects or repeats a rule of this repository, and its quote names no wider scope, it belongs to that rule: replace that rule, or skip the fact when the rule already states it, and change no memory whose address starts with global/ for it. Words about duration, such as \"from now on\", name no wider scope. A quote can name a wider scope in other words, such as \"in all of my repositories\". For such a fact, do not replace that rule: decide the fact as new, and add a reconcile decision for that rule. A fact marked global on another subject is decided as any other.";
 
 /// Follows `RULE_RULE` in the call for the lines of an earlier version's suggestions file.
 const WAITING_RULE: &str = "A rule that holds only for one ticket, release or date is a skip with an empty address. The new facts are listed newest first: when two or more of them are about the same subject, decide the first one as new or replace, and give each later one a skip with an empty address.";
@@ -1083,6 +1083,14 @@ fn store(run: Run) -> Result<Value, Fail> {
         if let Some(held) = held {
             decided.retain(|d| d.fact != i || d.action == "reconcile" && d.address != held.address);
             decided.push(Decision { action: "replace".into(), ..held });
+        }
+    }
+    // A quote that names a wider scope makes a rule for every repo, which a replace of a rule of this repo would keep here.
+    // So the call's text only rewrites that rule, and the fact is written as new in global/.
+    let wide = |f: &Fact| f.kind == "preference" && f.global && widened(&words(&f.said));
+    for d in decided.iter_mut().filter(|d| d.action == "replace" && rule_text(&d.address).is_some()) {
+        if facts.get(d.fact).is_some_and(wide) {
+            d.action = "reconcile".into();
         }
     }
     // A rule that `remember` wrote in this run is protected. A preference that the model gave as its replacement is
@@ -2590,6 +2598,14 @@ mod tests {
                            "scope": "global", "said": "from now on use search_graph"});
             let f = Screen::default().fact(&v, &own_words(&turns), &scanner).unwrap();
             assert!(f.global && !f.limited, "{prompt}");
+        }
+    }
+
+    #[test]
+    fn a_wider_scope_can_say_my_unless_a_limit_bounds_it() {
+        for wide in ["all my repos", "all my repositories", "all my projects"] {
+            assert!(widened(&words(&format!("Use tabs in {wide}"))), "{wide}");
+            assert!(!widened(&words(&format!("Use tabs in {wide} in this repo"))), "{wide}");
         }
     }
 
