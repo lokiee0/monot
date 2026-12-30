@@ -134,10 +134,20 @@ class Code(unittest.TestCase):
                          "codex-plugin/ changed. Codex installs it from main, not from a release, so the merge turns Monot off "
                          "for every Codex user until they approve the hooks again. A newer binary that it needs must be released first.")
 
+    def test_the_binary_takes_each_line_that_the_opencode_plugin_runs(self):
+        # OpenCode installs opencode-plugin/ from main, so an old plugin can call a new binary for a long time.
+        lines = re.search(r"const OPENCODE_LINES.*?\];\n", read("src/main.rs"), re.S).group()
+        plugin = read("opencode-plugin/index.js")
+        calls = set(re.findall(r'\bhook\("(\w+)", sessionID|\bhook\("(\w+)", data', plugin)) - {("", "")}
+        calls = {a or b for a, b in calls} | set(re.findall(r"exec monot (\w+) --opencode", plugin))
+        self.assertEqual(calls, {"recall", "handoff", "deliver", "capture", "extract", "off", "mcp"})
+        for call in calls:
+            self.assertIn('&["%s"],' % call, lines, "a plugin that is installed calls this line")
+
     def test_each_database_is_opened_in_one_place(self):
         opens = [p for p in TRACKED if p.startswith("src/") and p.endswith(".rs")
                  for _ in re.findall(r"Connection::open(?:_with_flags\w*)?\(", read(p))]
-        self.assertEqual(sorted(opens), ["src/history.rs", "src/index.rs"], "use Index::open or index::open_for, also to read")
+        self.assertEqual(sorted(opens), ["src/history.rs", "src/index.rs", "src/opencode.rs"], "use Index::open or index::open_for, also to read")
 
     def test_the_docs_repeat_the_numbers_of_the_code(self):
         for path, name, page, phrase, unit in NUMBERS:
@@ -248,7 +258,7 @@ class Site(unittest.TestCase):
             for part in ('<link rel="canonical" href="%s">' % url, '<meta property="og:url" content="%s">' % url,
                          '<meta name="theme-color" content="%s">' % ground, "gtag/js?id=G-XY8P7ZVPV5", "data-stars></span>",
                          '<a class="skip" href="#main">',
-                         "Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI."):
+                         "Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic, OpenAI or the makers of OpenCode."):
                 self.assertIn(part, page, path)
             self.assertIn("<loc>%s</loc>" % url, sitemap, "website/sitemap.xml")
             card = "assets/og/%s.png" % ("home" if path == PAGES[0] else "docs-" + os.path.basename(path)[:-5])

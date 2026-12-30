@@ -1,4 +1,4 @@
-use crate::{codex, extract, git, github, index, record, update};
+use crate::{codex, extract, git, github, index, opencode, record, update};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
@@ -64,31 +64,37 @@ pub fn run(env: &Env) -> (String, bool) {
     let codex_home = codex::home(env.user_home);
     let mut claude = codex::installed_in_claude_code(env.user_home);
     let codex = codex::installed_in_codex(&codex_home);
-    if !claude && !codex {
+    let opencode = opencode::installed(env.user_home);
+    if !claude && !codex && !opencode {
         // With no sign of Codex on the machine, the lines are those of a Claude Code user.
         claude = find(env.claude, env.path).is_some()
             || !(codex_home.is_dir() || find_codex(env).is_some());
     }
-    let mut checks = vec![("binary", binaries(env, claude, codex))];
+    let mut checks = vec![("binary", binaries(env, claude, codex || opencode))];
     if claude {
         checks.push(("plugin", plugin(env)));
-    } else if !codex {
-        checks.push(("plugin", fail("Monot is in no coding agent. To add it to Claude Code or Codex, follow https://monot.dev/docs/install.html")));
+    } else if !codex && !opencode {
+        checks.push(("plugin", fail("Monot is in no coding agent. To add it to Claude Code, Codex or OpenCode, follow https://monot.dev/docs/install.html")));
     }
     let asked = codex.then(|| ask_codex(env));
     if let Some(asked) = &asked {
         checks.extend(codex_plugin(asked));
     }
+    if opencode {
+        checks.push(("plugin", opencode_plugin(env.home)));
+    }
     let (mut settings, loaded) = settings(env.home);
     if let Some(s) = &loaded
-        && (codex || !claude)
+        && (codex || opencode || !claude)
     {
-        let theirs = extract::setting(&extract::settings_text(env.home), "codex_model");
-        let theirs = codex.then(|| theirs.unwrap_or_else(|| extract::CODEX_MODEL.into()));
+        let set = |key: &str| extract::setting(&extract::settings_text(env.home), key);
+        let theirs = codex.then(|| set("codex_model").unwrap_or_else(|| extract::CODEX_MODEL.into()));
+        let own = opencode.then(|| set("opencode_model").unwrap_or_else(|| "each OpenCode session's own".into()));
         let models: Vec<String> = claude
             .then(|| s.model.clone())
             .into_iter()
             .chain(theirs)
+            .chain(own)
             .collect();
         settings = ok(settings_line(&models, s));
     }
@@ -98,16 +104,16 @@ pub fn run(env: &Env) -> (String, bool) {
         checks.push(("login", login(env, login_needed)));
     }
     if let Some(asked) = &asked {
-        let extract_on = loaded.as_ref().is_none_or(|s| s.extract);
         checks.push(("login", codex_login(asked, login_needed)));
-        checks.push((
-            "sessions",
-            sessions(env.home, &codex_home, claude, extract_on),
-        ));
+    }
+    let theirs: Vec<&str> = [("codex", codex), ("opencode", opencode)].iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect();
+    if !theirs.is_empty() {
+        let extract_on = loaded.as_ref().is_none_or(|s| s.extract);
+        checks.extend(sessions(env.home, &codex_home, claude, &theirs, extract_on).into_iter().map(|check| ("sessions", check)));
     }
     let mut repo = repo(env);
     if !claude {
-        repo.1 = repo.1.replace("Claude Code", "Codex");
+        repo.1 = repo.1.replace("Claude Code", if codex || !opencode { "Codex" } else { "OpenCode" });
     }
     checks.push(("repo", repo));
     if let Some(repo) = git::Repo::find(&env.cwd.to_string_lossy()) {
@@ -174,9 +180,9 @@ fn binary(env: &Env) -> Check {
     }
 }
 
-/// Claude Code's hooks find `monot` on PATH, and Codex's hook lines look in `~/.local/bin` first.
-fn binaries(env: &Env, claude: bool, codex: bool) -> Check {
-    if claude && !codex {
+/// Claude Code's hooks find `monot` on PATH, and those of Codex and OpenCode look in `~/.local/bin` first.
+fn binaries(env: &Env, claude: bool, others: bool) -> Check {
+    if claude && !others {
         return binary(env);
     }
     let local = env.user_home.join(".local/bin");
@@ -389,8 +395,8 @@ fn codex_login(asked: &Asked, needed: bool) -> Check {
     }
 }
 
-/// The Codex sessions with new turns that extraction leaves in the queue because of their account.
-fn waiting(home: &Path, codex_home: &Path) -> usize {
+/// The sessions of Codex or OpenCode with new turns that extraction leaves in the queue because of their account.
+fn waiting(home: &Path, codex_home: &Path, agent: &str) -> usize {
     std::fs::read_dir(home.join("extract"))
         .into_iter()
         .flatten()
@@ -398,44 +404,67 @@ fn waiting(home: &Path, codex_home: &Path) -> usize {
         .map(|item| item.path())
         .filter(|path| path.extension().is_some_and(|x| x == "json"))
         .filter_map(|path| serde_json::from_str::<Value>(&std::fs::read_to_string(path).ok()?).ok())
-        .filter(|e| e["coding_agent"] == "codex" && e["failed"] != true)
+        .filter(|e| e["coding_agent"] == agent && e["failed"] != true)
         .filter_map(|e| {
             let transcript = Path::new(e["transcript"].as_str()?);
-            let size = codex::size(transcript, e["inherited"].as_u64().unwrap_or(0))?;
+            let (size, kept) = match agent {
+                "codex" => (codex::size(transcript, e["inherited"].as_u64().unwrap_or(0))?, extract::kept_back(transcript, codex_home)),
+                _ => (opencode::head(transcript).ok()??.size, opencode::model_of(transcript).err()),
+            };
             let unread =
                 size > e["cursor"].as_u64().unwrap_or(0) && Some(size) != e["held"].as_u64();
-            (unread && extract::kept_back(transcript, codex_home) == Some("account")).then_some(())
+            (unread && kept == Some("account")).then_some(())
         })
         .count()
 }
 
-fn sessions(home: &Path, codex_home: &Path, claude: bool, extract_on: bool) -> Check {
-    if let Ok(version) = std::fs::read_to_string(home.join("codex-unread")) {
-        return fail(format!(
-            "Monot cannot read the session files of Codex {}, so it stores nothing new from them. Update Monot: {}",
-            version.trim(),
-            crate::INSTALL
-        ));
+/// One line for each of Codex and OpenCode whose sessions Monot cannot take facts from, else one line for all.
+fn sessions(home: &Path, codex_home: &Path, claude: bool, theirs: &[&str], extract_on: bool) -> Vec<Check> {
+    let mut out = vec![];
+    for (agent, name) in [("codex", "Codex"), ("opencode", "OpenCode")].into_iter().filter(|(agent, _)| theirs.contains(agent)) {
+        if let Ok(version) = std::fs::read_to_string(home.join(format!("{agent}-unread"))) {
+            let what = if agent == "codex" { "session files" } else { "sessions" };
+            out.push(fail(format!(
+                "Monot cannot read the {what} of {name} {}, so it stores nothing new from them. Update Monot: {}",
+                version.trim(),
+                crate::INSTALL
+            )));
+            continue;
+        }
+        let n = if extract_on { waiting(home, codex_home, agent) } else { 0 };
+        if n > 0 {
+            out.push(skip(waiting_line(agent, n as u64)));
+        }
     }
-    match if extract_on {
-        waiting(home, codex_home)
-    } else {
-        0
-    } {
-        0 => ok(format!(
-            "history searches the sessions of {}",
-            if claude {
-                "Claude Code and Codex"
-            } else {
-                "Codex"
-            }
-        )),
-        1 => skip(
-            "1 Codex session waits: it did not run under the ChatGPT account that is signed in now",
+    if out.is_empty() {
+        let names = [("Claude Code", claude), ("Codex", theirs.contains(&"codex")), ("OpenCode", theirs.contains(&"opencode"))];
+        let names: Vec<&str> = names.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect();
+        let (last, first) = names.split_last().expect("called with an agent");
+        let names = if first.is_empty() { last.to_string() } else { format!("{} and {last}", first.join(", ")) };
+        out.push(ok(format!("history searches the sessions of {names}")));
+    }
+    out
+}
+
+/// Also what the dashboard says of them.
+pub(crate) fn waiting_line(agent: &str, n: u64) -> String {
+    let (name, account) = match agent {
+        "opencode" => ("OpenCode", "run under the login that OpenCode uses now for their model provider"),
+        _ => ("Codex", "run under the ChatGPT account that is signed in now"),
+    };
+    match n {
+        1 => format!("1 {name} session waits: it did not {}", account.replace("their", "its")),
+        n => format!("{n} {name} sessions wait: they did not {account}"),
+    }
+}
+
+/// OpenCode loads its plugins at its start, and Monot's prompt hook then notes where the sessions are.
+fn opencode_plugin(home: &Path) -> Check {
+    match home.join("opencode-path").exists() {
+        true => ok("rajnandan1/monot is in the plugins of OpenCode"),
+        false => skip(
+            "rajnandan1/monot is in the plugins of OpenCode, and no session has used it yet. Restart OpenCode with opencode service restart, then send a prompt in a Git repository",
         ),
-        n => skip(format!(
-            "{n} Codex sessions wait: they did not run under the ChatGPT account that is signed in now"
-        )),
     }
 }
 

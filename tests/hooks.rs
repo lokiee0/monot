@@ -7964,15 +7964,15 @@ fn the_history_tool_waits_for_the_process_that_makes_the_history_cache() {
 }
 
 #[test]
-fn the_history_tool_describes_the_sessions_of_both_coding_agents() {
+fn the_history_tool_describes_the_sessions_of_each_coding_agent() {
     let w = World::new("mcp-history-description");
     let mut m = Mcp::start(&w);
     let tools = m.call("tools/list", json!({}));
     m.close();
     let history = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "history").unwrap();
     let text = history["description"].as_str().unwrap();
-    assert!(text.contains("A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both."), "{text}");
-    assert_eq!(text.chars().count(), 1358);
+    assert!(text.contains("A session marked (Codex) or (OpenCode) ran there, every other one in Claude Code; those of each one with Monot are here."), "{text}");
+    assert_eq!(text.chars().count(), 1359);
 }
 
 #[test]

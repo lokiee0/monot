@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 /// The desktop app puts its own context above this heading, so only the text after the last one was typed.
 pub const REQUEST: &str = "## My request for Codex:";
-/// The Codex CLI marks no paste, so a prompt this long counts as pasted whole.
+/// The Codex CLI and OpenCode mark no paste, so a prompt this long counts as pasted whole.
 const PASTED_CHARS: usize = 1000;
 
 /// Where the typed part of a prompt starts.
@@ -21,7 +21,7 @@ pub fn request_at(prompt: &str) -> usize {
 }
 
 /// Whether `marked` takes the whole prompt as pasted for its length alone.
-fn long(prompt: &str) -> bool {
+pub(crate) fn long(prompt: &str) -> bool {
     prompt[request_at(prompt)..].chars().count() >= PASTED_CHARS
 }
 
@@ -438,12 +438,16 @@ pub(crate) fn credentials_store() -> Option<String> {
 /// The oldest Codex that Monot runs in.
 const OLDEST: [u64; 3] = [0, 157, 0];
 
-/// Only the first three numbers count, so `0.180.0-alpha.13` is 0.180.0.
 pub(crate) fn too_old(version: &str) -> bool {
+    older(version, OLDEST)
+}
+
+/// Only the first three numbers count, so `0.180.0-alpha.13` is 0.180.0.
+pub(crate) fn older(version: &str, oldest: [u64; 3]) -> bool {
     let mut numbers = version
         .split(['.', '-', '+'])
         .map(|n| n.parse().unwrap_or(0));
-    std::array::from_fn::<u64, 3, _>(|_| numbers.next().unwrap_or(0)) < OLDEST
+    std::array::from_fn::<u64, 3, _>(|_| numbers.next().unwrap_or(0)) < oldest
 }
 
 /// When the session was last active, in ms since 1970: its last completed item or end of a turn.

@@ -9,6 +9,7 @@ mod grep;
 mod history;
 mod index;
 mod mcp;
+mod opencode;
 mod pick;
 mod record;
 mod rules;
@@ -64,14 +65,44 @@ pub(crate) fn codex() -> bool {
     CODEX.get().is_some()
 }
 
+/// The lines that take `--opencode` at the end. The OpenCode plugin runs every one but the import that the user types.
+/// Its jobs make their model calls through the plugin, so the plugin runs them too.
+const OPENCODE_LINES: [&[&str]; 11] = [
+    &["recall"],
+    &["handoff"],
+    &["deliver"],
+    &["capture"],
+    &["extract"],
+    &["off"],
+    &["mcp"],
+    &["extract", "--job"],
+    &["pick", "--job"],
+    &["import", "--job"],
+    &["import"],
+];
+
+/// Set in a process that serves an OpenCode session: by `--opencode` on its line, or `coding_agent` in a job's input.
+static OPENCODE: OnceLock<()> = OnceLock::new();
+
+pub(crate) fn opencode() -> bool {
+    OPENCODE.get().is_some()
+}
+
+pub(crate) fn claude_code() -> bool {
+    !codex() && !opencode()
+}
+
 /// One of Monot's own fixed texts in the words of the session's coding agent. Never a memory, a record or a transcript.
 pub(crate) fn said(text: &str) -> String {
-    if !codex() {
-        return text.to_string();
-    }
-    text.replace("mcp__plugin_monot_monot__", "mcp__monot__")
-        .replace("Claude Code", "Codex")
-        .replace("Claude", "Codex")
+    // OpenCode's models reach an MCP tool from the code that they give to its `execute` tool.
+    let (tool, name) = match (codex(), opencode()) {
+        (true, _) => ("mcp__monot__", "Codex"),
+        (_, true) => ("tools.monot.", "OpenCode"),
+        _ => return text.to_string(),
+    };
+    text.replace("mcp__plugin_monot_monot__", tool)
+        .replace("Claude Code", name)
+        .replace("Claude", name)
         .replace("CLAUDE.md", "AGENTS.md")
 }
 
@@ -93,6 +124,12 @@ fn run(args: &[String], started: u128) {
         } else {
             Codex::Hook
         });
+        args.pop();
+    }
+    if let Some((&"--opencode", line)) = args.split_last()
+        && OPENCODE_LINES.contains(&line)
+    {
+        let _ = OPENCODE.set(());
         args.pop();
     }
     if args == ["version"] {
@@ -122,6 +159,14 @@ fn run(args: &[String], started: u128) {
     if CODEX.get() == Some(&Codex::Hook) {
         return codex_hook(&args, started);
     }
+    if opencode() && !args.contains(&"--job") {
+        if let Err(e) = opencode_hook(&args, started) {
+            log(json!({"event": "error", "cmd": args.join(" "), "error": e.to_string()}));
+        }
+        // Tells the plugin that this program knows OpenCode, also when there is nothing to say.
+        opencode::send(&json!({}));
+        return;
+    }
     if session_skipped() {
         if args == ["handoff"] && monot_off() {
             leave_out();
@@ -129,11 +174,7 @@ fn run(args: &[String], started: u128) {
         return;
     }
     let result = match args.as_slice() {
-        ["handoff"] => handoff().map(|out| {
-            if out != json!({}) {
-                println!("{out}");
-            }
-        }),
+        ["handoff"] => handoff().map(|out| emit(&out)),
         ["habits"] => habits(),
         ["recall"] => recall(started),
         ["capture"] => capture_hook(),
@@ -173,6 +214,8 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
             cli::suggestions_in(&cwd(), &home(), Some(&user_home()), Some((flag, n)))
         }
         ["suggestions", ..] => Err(cli::SUGGESTIONS_HELP.into()),
+        // Only the server of a session can make the model call, so a terminal cannot start this one.
+        ["import"] if opencode() || opencode::installed(&user_home()) && !codex::installed_in_claude_code(&user_home()) => Ok("To import this repo's old OpenCode sessions, type monot import in an OpenCode session. The import uses the model of that session.\n".into()),
         ["import"] => extract::import::start(json!({"cwd": cwd()})).map(|text| text + "\n").map_err(|e| e.to_string()),
         ["import", "--job"] => return None,
         ["import", "--help" | "-h"] => Ok(extract::import::HELP.into()),
@@ -209,12 +252,12 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
 }
 
 /// Ticket 15: an opted-out, headless or scratchpad session writes nothing anywhere. The last two rules read Claude
-/// Code's variables, so they do not apply in Codex.
+/// Code's variables, so they do not apply in Codex and OpenCode.
 fn session_skipped() -> bool {
     let var = |k| std::env::var(k).unwrap_or_default();
     let project = var("CLAUDE_PROJECT_DIR");
     monot_off()
-        || !codex()
+        || claude_code()
             && (var("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
                 || ["/private/tmp/claude-", "/tmp/claude-"]
                     .iter()
@@ -320,6 +363,85 @@ fn codex_handoff() -> Result<Value> {
     Ok(json!({"systemMessage": line}))
 }
 
+/// OpenCode has no hook for a session start, so its prompt hook does that work first when it is due. A session where
+/// Monot does nothing gets nothing, except one line in its first prompt that says why when the user can change that.
+fn opencode_hook(args: &[&str], started: u128) -> Result<()> {
+    let input = read_input()?;
+    let sid = session_id(&input)?;
+    let (skip, first) = (input["skip"].as_str(), input["source"] == "startup" && args == ["recall"]);
+    let tell = |line: &str| emit(&json!({"systemMessage": line}));
+    match (args, skip) {
+        _ if monot_off() => {
+            if args == ["recall"] {
+                leave_out();
+            }
+            if first && skip.is_none() {
+                tell("Monot is off in every session of this OpenCode server, because the server was started with MONOT=0.");
+            }
+        }
+        (["off"], _) => {
+            opencode::turn_off(&sid)?;
+            pick::end_session(&sid);
+            extract::drop_entry(&sid)?;
+            extract::import::leave_out(&sid)?;
+            tell(
+                "Monot is off in this session from now on. It brings no memories and reads nothing more of this \
+                 session. What it saved from it before stays.",
+            );
+        }
+        // Also for a session that is deleted, which has no row left.
+        (["extract"], _) => extract_hook()?,
+        (["recall"], Some("unread")) => opencode_unread(&sid, &input)?,
+        (_, Some("too_old")) if first => tell("Monot needs OpenCode 2.7.0 or later. Update OpenCode to turn it on."),
+        (_, Some(_)) => {}
+        // The plugin runs `handoff` between two steps after a compaction, and `recall` for each prompt.
+        (["recall" | "handoff"], None) => {
+            if input["source"].is_string() {
+                emit(&handoff()?);
+                if let Err(e) = habits() {
+                    log(json!({"event": "error", "cmd": "habits", "error": e.to_string()}));
+                }
+            }
+            if args == ["recall"] {
+                recall(started)?;
+            }
+        }
+        (["deliver"], None) => pick::deliver(started)?,
+        (["capture"], None) => {
+            pick::end_turn(&sid);
+            capture_job()?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Monot cannot read the session's database, or the session is not in it: said once for each version of OpenCode.
+/// `opencode-unread` holds that version until a session can be read again.
+fn opencode_unread(sid: &str, input: &Value) -> Result<()> {
+    let version = input["version"].as_str().unwrap_or("");
+    log(json!({"event": "unread", "session": sid, "opencode_version": version, "error": input["error"]}));
+    let marker = home().join("opencode-unread");
+    if fs::read_to_string(&marker).is_ok_and(|told| told.trim() == version) {
+        return Ok(());
+    }
+    write_atomic(&marker, version)?;
+    emit(&json!({"systemMessage": format!(
+        "Monot cannot read the sessions of OpenCode {version}, so it is off in them. An update of Monot will fix this."
+    )}));
+    Ok(())
+}
+
+/// A hook's answer. Claude Code and Codex read one JSON object, and OpenCode's plugin reads one line for each message.
+pub(crate) fn emit(out: &Value) {
+    if opencode() {
+        return opencode::tell(out);
+    }
+    if *out != json!({}) {
+        println!("{out}");
+    }
+}
+
 fn codex_start() -> Result<Value> {
     #[cfg(debug_assertions)]
     if std::env::var_os("MONOT_PANIC").is_some() {
@@ -329,23 +451,24 @@ fn codex_start() -> Result<Value> {
 }
 
 /// SessionStart: each step runs even when one before it fails, and each failure is logged. The first-session notice
-/// of Codex comes after the default settings, which decide whether extraction or picks are on.
+/// of Codex and OpenCode comes after the default settings, which decide whether extraction or picks are on.
 fn handoff() -> Result<Value> {
     let shown = start_session();
     let steps = [
         close_home(&home()).map_err(Into::into),
         extract::default_settings(&home()).map_err(Into::into),
         codex_path(),
-        detach(&["extract", "--job"], Stdio::null()).map(drop),
-        detach(&["update", "--job"], Stdio::null()).map(drop),
-        detach(&["stats", "--job"], Stdio::null()).map(drop),
+        if opencode() { opencode::note_database() } else { Ok(()) },
+        detach(&["extract", "--job"], None),
+        detach(&["update", "--job"], None),
+        detach(&["stats", "--job"], None),
         read_input().map_or(Ok(()), |input| github::start(&input)),
     ];
     let mut out = json!({});
     let notices = match shown {
         Ok(shown) => {
             out = shown;
-            vec![codex_notice(), import_notice()]
+            vec![first_notice(), import_notice()]
         }
         Err(e) => vec![Err(e)],
     };
@@ -402,12 +525,16 @@ fn codex_path() -> Result<()> {
     Ok(())
 }
 
-/// Once for each home, in the first Codex session while extraction or picks are on.
-fn codex_notice() -> Result<Option<String>> {
-    if !codex() {
+/// Once for each home, in the first Codex session and the first OpenCode session while extraction or picks are on.
+fn first_notice() -> Result<Option<String>> {
+    if claude_code() {
         return Ok(None);
     }
-    let marker = home().join("codex-notice");
+    let (file, through) = match codex() {
+        true => ("codex-notice", "calls through your own codex login"),
+        false => ("opencode-notice", "calls with the model and the login of each session"),
+    };
+    let marker = home().join(file);
     let on = extract::Settings::load(&home()).is_ok_and(|s| s.extract || s.pick);
     if !on || marker.exists() {
         return Ok(None);
@@ -419,7 +546,7 @@ fn codex_notice() -> Result<Option<String>> {
     };
     Ok(Some(format!(
         "Monot stores memories after your sessions and picks fitting ones while you work. For both it makes background \
-         calls through your own codex login. They count toward your plan's limits, or are billed with an API key. To \
+         {through}. They count toward your plan's limits, or are billed with an API key. To \
          turn them off, set `extract = false` and `pick = false` in {settings}."
     )))
 }
@@ -527,21 +654,18 @@ fn habits() -> Result<()> {
     log(json!({"event": "habits", "session": sid, "lines": shown, "global": shown.min(global), "repo": seen.len(),
                "rules": count(seen), "rules_left_out": count(left_out),
                "chars": text.chars().count(), "left_out": lines.len() - shown}));
-    println!("{}", json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
+    emit(&json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
     rules::arm(&sid, folder, &rules, seen.len())
 }
 
-/// What is due, the history line and the hot cache, in one JSON object. Codex has no plugin version to warn about.
+/// What is due, the history line and the hot cache, in one JSON object. Only Claude Code tells Monot its plugin's version.
 fn start_session() -> Result<Value> {
     let input = read_input()?;
     let sid = session_id(&input)?;
     let due: Vec<String> = update::take_message()
         .into_iter()
-        .chain(if codex() {
-            codex_unread()
-        } else {
-            update::version_mismatch()
-        })
+        .chain(if codex() { codex_unread() } else { None })
+        .chain(if claude_code() { update::version_mismatch() } else { None })
         .collect();
     let hot = begin(&input, &sid);
     if let Err(e) = &hot {
@@ -578,17 +702,20 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
             log(json!({"event": "ledger_cleared", "session": sid}));
         }
         "resume" => {}
-        "fork" if !codex() => {}
+        "fork" if claude_code() => {}
         _ => {
             let branch = repo.as_ref().and_then(|r| r.branch().ok().flatten()).unwrap_or_default();
             s = json!({"branch": branch, "repo": identity, "turns": 0, "ledger": [],
                        "worktree": repo.as_ref().map(|r| r.folder.to_string_lossy())});
-            if codex() {
+            if !claude_code() {
                 fork_copy(input, sid, &mut s);
             }
         }
     }
     s["source"] = json!(source);
+    if opencode() {
+        s["compacted"] = input["compacted"].clone();
+    }
     let mut text = None;
     if matches!(source, "startup" | "clear" | "compact") && extract::hot_on(&extract::settings_text(&home())) {
         match hot(repo.as_ref(), sid, &mut s) {
@@ -604,13 +731,14 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
     Ok(text)
 }
 
-/// A Codex fork starts with a copy of its old session's context, so it takes that session's ledger and waiting turns,
-/// and its turn count on the same branch.
+/// A fork in Codex or OpenCode starts with a copy of its old session's context, so it takes that session's ledger and
+/// waiting turns, and its turn count on the same branch.
 fn fork_copy(input: &Value, sid: &str, s: &mut Value) {
-    let Some(parent) = first_line(input, false)
-        .and_then(|m| m.forked_from_id)
-        .filter(|p| plain(p) && p != sid)
-    else {
+    let parent = match opencode() {
+        true => input["forked_from"].as_str().map(str::to_string),
+        false => first_line(input, false).and_then(|m| m.forked_from_id),
+    };
+    let Some(parent) = parent.filter(|p| plain(p) && p != sid) else {
         return;
     };
     let old: Value = fs::read_to_string(home().join("sessions").join(format!("{parent}.json")))
@@ -770,7 +898,13 @@ fn recall(started: u128) -> Result<()> {
     let prompt = input["prompt"].as_str().unwrap_or("");
     if input["agent_id"].is_null() && extract::import::asked(prompt) {
         let reason = extract::import::start(input)?;
-        println!("{}", json!({"decision": "block", "reason": reason}));
+        // OpenCode cannot keep a prompt from the model, so the model learns that there is nothing to do.
+        emit(&if opencode() {
+            json!({"systemMessage": reason, "hookSpecificOutput": {"additionalContext":
+                format!("The user asked Monot, not you, for this import, and Monot has answered: {reason} Say only that, in one sentence.")}})
+        } else {
+            json!({"decision": "block", "reason": reason})
+        });
         return Ok(());
     }
     let (_lock, mut s) = load_session(&sid)?;
@@ -834,6 +968,7 @@ fn recall(started: u128) -> Result<()> {
             let by = match rec.answered_by.as_str() {
                 _ if !rec.from_other() => "an earlier",
                 "codex" => "a Codex",
+                "opencode" => "an OpenCode",
                 _ => "a Claude Code",
             };
             format!(
@@ -900,9 +1035,7 @@ fn recall(started: u128) -> Result<()> {
     if let Some(text) = repo.as_ref().and_then(|r| extract::import::take_message(&r.identity)) {
         out["systemMessage"] = json!(text);
     }
-    if out != json!({}) {
-        println!("{out}");
-    }
+    emit(&out);
     let total = total + injected.len() as u64;
     s["injections"] = json!(total);
     save_session(&sid, &s)?;
@@ -1192,12 +1325,7 @@ fn capture_hook() -> Result<()> {
     remember_crons(&sid, &job)?;
     let transcript = job["transcript_path"].as_str().unwrap_or("").to_string();
     job["transcript_len"] = json!(fs::metadata(&transcript).map_or(0, |m| m.len()));
-    detach(&["capture", "--job"], Stdio::piped())?
-        .stdin
-        .take()
-        .ok_or("no stdin")?
-        .write_all(job.to_string().as_bytes())?;
-    Ok(())
+    detach(&["capture", "--job"], Some(&job))
 }
 
 /// A scheduled fire reaches the prompt hook as a plain prompt, so the Stop hook keeps a hash of each scheduled one.
@@ -1229,39 +1357,52 @@ fn is_cron(s: &Value, prompt: &str) -> bool {
     })
 }
 
-/// SessionEnd: delete the session's picks, mark it ended and start the extraction worker, then return (ticket 17).
+/// SessionEnd: delete the session's picks, mark it ended and start the extraction worker, then return (ticket 17). The
+/// plugin of OpenCode calls it for an archived or deleted session, and its database holds which of the two it is.
 fn extract_hook() -> Result<()> {
     let input = read_input()?;
     let sid = session_id(&input)?;
     pick::end_session(&sid);
-    extract::mark_ended(&sid, true)?;
-    detach(&["extract", "--job"], Stdio::null())?;
-    Ok(())
+    if !opencode() {
+        extract::mark_ended(&sid, true)?;
+    }
+    detach(&["extract", "--job"], None)
 }
 
-/// A child in its own process group with null output, started through the binary's own path (ticket 18). For a Codex
-/// session it gets no `CLAUDE_*` variable and gets `MONOT_CODEX`, and the worker it starts is the Codex worker.
-fn detach(args: &[&str], stdin: Stdio) -> Result<std::process::Child> {
+/// A child in its own process group with null output, started through the binary's own path (ticket 18), with `input` on
+/// its stdin. For a Codex session it gets `MONOT_CODEX`, and the worker it starts is the Codex worker. In Codex and
+/// OpenCode it gets no `CLAUDE_*` variable. OpenCode's plugin runs each job that calls a model.
+fn detach(args: &[&str], input: Option<&Value>) -> Result<()> {
+    if opencode() && OPENCODE_LINES.contains(&args) {
+        opencode::send(&json!({"job": args, "input": input}));
+        return Ok(());
+    }
     let mut cmd = Command::new(exe()?);
     cmd.args(args)
-        .stdin(stdin)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0);
-    if codex() {
-        if args == ["extract", "--job"] {
-            cmd.arg("--codex");
-        }
+    if !claude_code() {
         for (key, _) in
             std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("CLAUDE_"))
         {
             cmd.env_remove(key);
         }
+    }
+    if codex() {
+        if args == ["extract", "--job"] {
+            cmd.arg("--codex");
+        }
         if let Some(program) = codex::program() {
             cmd.env("MONOT_CODEX", program);
         }
     }
-    Ok(cmd.spawn()?)
+    let mut child = cmd.spawn()?;
+    if let Some(input) = input {
+        child.stdin.take().ok_or("no stdin")?.write_all(input.to_string().as_bytes())?;
+    }
+    Ok(())
 }
 
 /// The detached writer: settle bookkeeping for the session, then the turn into its task's record. The secret scan compiles
@@ -1273,6 +1414,12 @@ fn capture_job() -> Result<()> {
     let last_message = job["last_assistant_message"].as_str().unwrap_or("");
     let (turn, counts, inherited) = if codex() {
         codex_turn(&job, &sid, path, last_message)?
+    } else if opencode() {
+        let Some(turn) = opencode_turn(&job, &sid, path)? else {
+            return Ok(());
+        };
+        let counts = turn.real;
+        (turn, counts, 0)
     } else {
         // ken: reads the whole transcript (p90 5 MB, max 12 MB here); read the tail if transcripts grow past ~100 MB.
         let mut data = fs::read(path)?;
@@ -1291,7 +1438,7 @@ fn capture_job() -> Result<()> {
     let head = repo.as_ref().map_or(Ok(None), git::Repo::branch);
     if let Some(repo) = &repo {
         extract::enqueue(&sid, path, repo)?;
-        if codex() {
+        if !claude_code() {
             // End the last known branch even when Git failed. Otherwise history
             // attributes this turn to the preceding task.
             let branch = head.as_ref().ok().and_then(|b| b.as_deref()).unwrap_or_default();
@@ -1302,9 +1449,21 @@ fn capture_job() -> Result<()> {
     // A failed ref read or a handoff collision must not stop the other background jobs.
     let counts = counts && job["stop_hook_active"] != true;
     let result = head.and_then(|name| capture_record(repo, name.unwrap_or_default(), &sid, &turn, counts));
-    detach(&["extract", "--job"], Stdio::null())?;
+    detach(&["extract", "--job"], None)?;
     github::start(&job)?;
     result
+}
+
+/// The last turn of an OpenCode session. A turn that ended well and shows no answer is one that Monot cannot read. The
+/// `monot import` that a user typed is no turn of their work, but OpenCode cannot keep it from the model.
+fn opencode_turn(job: &Value, sid: &str, path: &str) -> Result<Option<turn::Turn>> {
+    let turn = opencode::read(Path::new(path))?.turns.pop().map(|(t, _)| t);
+    if job["ended"] == "idle" && !turn.as_ref().is_some_and(|t| t.answered) {
+        opencode_unread(sid, job)?;
+    } else {
+        let _ = fs::remove_file(home().join("opencode-unread"));
+    }
+    Ok(turn.filter(|t| !extract::import::asked(&t.ask)))
 }
 
 fn capture_record(repo: Option<git::Repo>, head: String, sid: &str, turn: &turn::Turn, counts: bool) -> Result<()> {
@@ -1746,11 +1905,15 @@ fn user_home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-/// The hook's input, read once. A Codex hook adds `coding_agent`, so the jobs it pipes the input to learn it.
+/// The hook's input, read once. A hook of Codex or OpenCode adds `coding_agent`, so the jobs that get the input learn it.
 fn read_input() -> Result<Value> {
     static INPUT: OnceLock<Value> = OnceLock::new();
     if let Some(input) = INPUT.get() {
         return Ok(input.clone());
+    }
+    if opencode() {
+        let input = opencode::input()?;
+        return Ok(INPUT.get_or_init(|| input).clone());
     }
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text)?;
@@ -1761,6 +1924,8 @@ fn read_input() -> Result<Value> {
         }
     } else if input["coding_agent"] == "codex" {
         let _ = CODEX.set(Codex::Job);
+    } else if input["coding_agent"] == "opencode" {
+        let _ = OPENCODE.set(());
     }
     Ok(INPUT.get_or_init(|| input).clone())
 }
@@ -1842,8 +2007,8 @@ fn count(sid: &str, key: &str, n: u64) {
 
 fn log(mut event: Value) {
     event["at"] = json!(now_ms());
-    if codex() {
-        event["coding_agent"] = json!("codex");
+    if !claude_code() {
+        event["coding_agent"] = json!(record::coding_agent());
     }
     let path = home().join("log").join("monot.jsonl");
     let _ = create_private_dir(&home().join("log"));

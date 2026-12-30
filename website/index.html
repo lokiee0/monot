@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Monot: Persistent Memory for Claude Code and Codex</title>
-<meta name="description" content="Monot gives Claude Code and Codex branch-aware memory across sessions. Recall decisions, commands and unfinished work with one Rust binary and local Markdown storage.">
+<title>Monot: Persistent Memory for Claude Code, Codex and OpenCode</title>
+<meta name="description" content="Monot gives Claude Code, Codex and OpenCode branch-aware memory across sessions. Recall decisions, commands and unfinished work with one Rust binary and local Markdown storage.">
 <link rel="canonical" href="https://monot.dev/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Monot">
-<meta property="og:title" content="Monot: Persistent Memory for Claude Code and Codex">
-<meta property="og:description" content="Monot gives Claude Code and Codex branch-aware memory across sessions. Recall decisions, commands and unfinished work with one Rust binary and local Markdown storage.">
+<meta property="og:title" content="Monot: Persistent Memory for Claude Code, Codex and OpenCode">
+<meta property="og:description" content="Monot gives Claude Code, Codex and OpenCode branch-aware memory across sessions. Recall decisions, commands and unfinished work with one Rust binary and local Markdown storage.">
 <meta property="og:url" content="https://monot.dev/">
 <meta property="og:image" content="https://monot.dev/assets/og/home.png?v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Monot: New session. Same train of thought. Branch-aware memory for Claude Code and Codex.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Monot: Persistent Memory for Claude Code and Codex">
-<meta name="twitter:description" content="Monot gives Claude Code and Codex branch-aware memory across sessions. Recall decisions, commands and unfinished work with one Rust binary and local Markdown storage.">
+<meta name="twitter:title" content="Monot: Persistent Memory for Claude Code, Codex and OpenCode">
+<meta name="twitter:description" content="Monot gives Claude Code, Codex and OpenCode branch-aware memory across sessions. Recall decisions, commands and unfinished work with one Rust binary and local Markdown storage.">
 <meta name="twitter:image" content="https://monot.dev/assets/og/home.png?v=2">
 <meta name="theme-color" content="#FBFEE9">
 <link rel="icon" href="assets/favicon.svg?v=2" type="image/svg+xml">
@@ -32,7 +32,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Monot",
-  "description": "Branch-aware memory plugin for Claude Code and Codex. Keeps per-branch handoff records, extracts lasting project facts, and recalls relevant context from local Markdown files using one Rust binary.",
+  "description": "Branch-aware memory plugin for Claude Code, Codex and OpenCode. Keeps per-branch handoff records, extracts lasting project facts, and recalls relevant context from local Markdown files using one Rust binary.",
   "url": "https://monot.dev/",
   "downloadUrl": "https://github.com/rajnandan1/monot/releases",
   "softwareVersion": "0.25.0",
@@ -70,7 +70,7 @@
     <div class="hero-band">
       <h1>New session.<br>Same train of thought.</h1>
       <div class="hero-side">
-        <p>Monot is a memory plugin for Claude Code and Codex. It writes down the state of each feature branch and the facts your project has taught you, then adds the matching ones to your prompt.</p>
+        <p>Monot is a memory plugin for Claude Code, Codex and OpenCode. It writes down the state of each feature branch and the facts your project has taught you, then adds the matching ones to your prompt.</p>
         <div class="actions"><a class="btn" href="#install">Install Monot</a><a class="btn btn-quiet" id="film" href="assets/video/monot-launch.mp4">Watch in 42 seconds</a><noscript><a class="btn btn-quiet" href="#film-dialog">Film transcript</a></noscript></div>
       </div>
     </div>
@@ -133,7 +133,7 @@ Requests can reach two"</pre>
   <section class="section wrap" id="demo">
     <div class="lead">
       <h2>You settled it yesterday. <span>Ask again today, in a new session.</span></h2>
-      <p>Monot's real binary chose what it remembered for each prompt. The repositories are made up, these are Claude Code sessions, and the assistant's replies are written by hand, so yours will vary. Codex shows the same added text, with the tool name <code>mcp__monot__recall</code>.</p>
+      <p>Monot's real binary chose what it remembered for each prompt. The repositories are made up, these are Claude Code sessions, and the assistant's replies are written by hand, so yours will vary. Codex shows the same added text, with the tool name <code>mcp__monot__recall</code>, and OpenCode with <code>tools.monot.recall</code>.</p>
     </div>
     <div class="tabs" role="tablist" aria-label="Demo scenarios"><button class="tab" role="tab" id="tab-rejected" aria-controls="panel-rejected" aria-selected="true" type="button">A rejected approach</button><button class="tab" role="tab" id="tab-unfinished" aria-controls="panel-unfinished" aria-selected="false" type="button">Unfinished work</button><button class="tab" role="tab" id="tab-branches" aria-controls="panel-branches" aria-selected="false" type="button">Switching branches</button></div>
 
@@ -343,7 +343,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
     </div>
     <div class="four">
       <div><h3>On your machine</h3><p>Every memory and handoff record is a file under <code>~/.monot/</code>. Saving a record and searching on a prompt make no model call.</p></div>
-      <div><h3>To the model company</h3><p>By default, Monot sends condensed session text to extract facts and to select a memory: a Claude Code session to Anthropic through your <code>claude</code> login, a Codex session to OpenAI through your <code>codex</code> login. With Monot in both, what it learns in one can reach the other. It replaces the secrets that it recognizes. A secret that no rule matches goes out as it is.</p></div>
+      <div><h3>To the model company</h3><p>By default, Monot sends condensed session text to extract facts and to select a memory: a Claude Code session to Anthropic through your <code>claude</code> login, a Codex session to OpenAI through your <code>codex</code> login, an OpenCode session to the model provider that the session uses. With Monot in more than one, what it learns in one can reach the others. It replaces the secrets that it recognizes. A secret that no rule matches goes out as it is.</p></div>
       <div><h3>To GitHub</h3><p>Release builds ask for the latest version, at most once in 24 hours. The request holds no prompt, memory or session text.</p></div>
       <div><h3>What it costs</h3><p>Monot calls a model up to once for each prompt and about twice for each session. The calls use tokens of your Claude or ChatGPT plan, or are billed as API usage. In the benchmark, measured in Claude Code, <span data-eval="picks.model_calls">59</span> calls used <span data-eval="picks.tokens_in:k">128k</span> tokens in and <span data-eval="picks.tokens_out:k">10k</span> out. <code>monot stats</code> shows yours.</p></div>
     </div>
@@ -386,7 +386,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
   <section class="section wrap" id="compare">
     <div class="lead">
       <h2>Doesn't Claude Code already have memory? <span>Yes. Keep it on.</span></h2>
-      <p>Monot works beside the built-in memory and searches its topic files too. If one conversation for each task suits you, <code>claude --resume</code> may be all you need. Codex has its own memory, off by default, and <code>codex resume</code>. Monot works beside them and does not read Codex's memory.</p>
+      <p>Monot works beside the built-in memory and searches its topic files too. If one conversation for each task suits you, <code>claude --resume</code> may be all you need. Codex has its own memory, off by default, and <code>codex resume</code>. Monot works beside them and does not read Codex's memory. In OpenCode, <code>opencode --continue</code> goes on with the last conversation.</p>
     </div>
     <table class="matrix">
         <caption class="sr-only">Claude Code auto memory, claude --resume and Monot compared</caption>
@@ -407,11 +407,11 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
     <div class="faq">
         <details class="faq-item"><summary>Why use Monot alongside Claude Code's own memory?</summary><div class="faq-ans"><p>Auto memory keeps one set of notes for the whole repository. Monot adds a record for each branch, saves lasting facts after a session ends, and searches them when you send a prompt. It reads auto memory's topic files and never changes them.</p></div></details>
         <details class="faq-item"><summary>How does Monot handle branches and worktrees?</summary><div class="faq-ans"><p>Each feature branch has its own handoff record. Facts belong to the repository, so every branch and worktree shares them. <code>main</code>, <code>master</code> and a detached <code>HEAD</code> get no record. A renamed branch keeps its record.</p></div></details>
-        <details class="faq-item"><summary>Does my code leave my machine?</summary><div class="faq-ans"><p>Code that appears in the conversation can. By default, extraction and picks send your prompts, the assistant's replies and one line per tool call to Anthropic (Claude Code sessions) or OpenAI (Codex sessions). Tool output, such as the contents of a file that the assistant read, is not sent. A pick also sends the name of your Git branch and, if a short prompt names a local document, part of that document.</p></div></details>
-        <details class="faq-item"><summary>Does Monot consume additional tokens?</summary><div class="faq-ans"><p>Yes. A recall adds at most about 400 tokens to a prompt, and a handoff record at most about 800, once per context window. Extraction and picks are extra model calls on your <code>claude</code> or <code>codex</code> login. <code>monot stats</code> shows both.</p></div></details>
+        <details class="faq-item"><summary>Does my code leave my machine?</summary><div class="faq-ans"><p>Code that appears in the conversation can. By default, extraction and picks send your prompts, the assistant's replies and one line per tool call to Anthropic (Claude Code sessions), OpenAI (Codex sessions) or the model provider of the session (OpenCode sessions). Tool output, such as the contents of a file that the assistant read, is not sent. A pick also sends the name of your Git branch and, if a short prompt names a local document, part of that document.</p></div></details>
+        <details class="faq-item"><summary>Does Monot consume additional tokens?</summary><div class="faq-ans"><p>Yes. A recall adds at most about 400 tokens to a prompt, and a handoff record at most about 800, once per context window. Extraction and picks are extra model calls on your <code>claude</code> or <code>codex</code> login, or with the model of your OpenCode session. <code>monot stats</code> shows both, but OpenCode does not tell Monot the tokens of these calls.</p></div></details>
         <details class="faq-item"><summary>Can I disable the model-assisted features?</summary><div class="faq-ans"><p>Yes. Set <code>extract = false</code> and <code>pick = false</code> in <code>~/.monot/extract.toml</code>. Handoff records, local search and the list of your habits keep working, and the assistant can still save a fact with <code>remember</code>.</p></div></details>
         <details class="faq-item"><summary>How do I inspect or delete memories?</summary><div class="faq-ans"><p>Open the files under <code>~/.monot/</code>, or under the folder that <code>MONOT_HOME</code> names. You can also watch <code>monot dashboard</code> to see which ones reach the assistant. Delete a file, or ask the assistant to forget it. <code>monot restore &lt;address&gt;</code> lists the earlier versions of a memory that Monot rewrote.</p></div></details>
-        <details class="faq-item"><summary>Which systems and coding agents are supported?</summary><div class="faq-ans"><p>Claude Code, and Codex (the CLI and the desktop app on your own machine), on macOS (Apple silicon) and Linux (x86_64, arm64). Linux under WSL works. Native Windows does not, and neither do Codex cloud, Cursor or other agents.</p></div></details>
+        <details class="faq-item"><summary>Which systems and coding agents are supported?</summary><div class="faq-ans"><p>Claude Code, Codex (the CLI and the desktop app on your own machine), and OpenCode 2.7.0 or later, on macOS (Apple silicon) and Linux (x86_64, arm64). Linux under WSL works. Native Windows does not, and neither do Codex cloud, Cursor or other agents.</p></div></details>
         <details class="faq-item"><summary>How do I know Monot is working?</summary><div class="faq-ans"><p>Run <code>monot doctor</code> in a Git repository. It checks the binary, the plugin, the settings, the login and the repository. A new install is quiet at first: search starts at 10 stored memories across all repositories, and the first handoff record needs one finished turn on a feature branch.</p></div></details>
     </div>
   </div></section>
@@ -427,7 +427,7 @@ Recalled memories from earlier sessions (Monot). They reflect what was true when
       <p><a href="docs/install.html">Install guide</a></p>
     </div>
     <div class="term">
-      <div class="tabs" role="tablist" aria-label="Coding agent"><button class="tab" role="tab" id="tab-cc" aria-controls="panel-cc" aria-selected="true" type="button">Claude Code</button><button class="tab" role="tab" id="tab-codex" aria-controls="panel-codex" aria-selected="false" type="button">Codex</button></div>
+      <div class="tabs" role="tablist" aria-label="Coding agent"><button class="tab" role="tab" id="tab-cc" aria-controls="panel-cc" aria-selected="true" type="button">Claude Code</button><button class="tab" role="tab" id="tab-codex" aria-controls="panel-codex" aria-selected="false" type="button">Codex</button><button class="tab" role="tab" id="tab-oc" aria-controls="panel-oc" aria-selected="false" type="button">OpenCode</button></div>
       <div id="panel-cc" role="tabpanel" aria-labelledby="tab-cc">
         <div class="tabs" role="tablist" aria-label="Ways to install in Claude Code"><button class="tab" role="tab" id="tab-sh" aria-controls="panel-sh" aria-selected="true" type="button">Run in a terminal</button><button class="tab" role="tab" id="tab-ask" aria-controls="panel-ask" aria-selected="false" type="button">Paste into Claude Code</button></div>
         <div class="term-body" id="panel-sh" role="tabpanel" aria-labelledby="tab-sh" data-copy-root><pre><code>curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
@@ -460,6 +460,21 @@ codex plugin add monot@monot</code></pre><p>Then start <code>codex</code> and ch
 7. Tell me to start a new `codex` session and choose Trust all and continue, or Review hooks to read them first; in the Codex desktop app, open Settings &gt; Coding &gt; Hooks and choose Trust all. Tell me that Trust all also approves waiting hooks of other tools.
 8. Ask me to run `monot doctor` in my own terminal, in a Git repository, because in your sandbox the hooks and login lines say `skip`. No line may start with `fail`, and each such line ends with the fix.</code></pre><button class="copy" type="button" aria-label="Copy the install prompt for Codex"><span>Copy</span></button></div>
       </div>
+      <div id="panel-oc" data-later role="tabpanel" aria-labelledby="tab-oc">
+        <div class="tabs" role="tablist" aria-label="Ways to install in OpenCode"><button class="tab" role="tab" id="tab-oc-sh" aria-controls="panel-oc-sh" aria-selected="true" type="button">Run in a terminal</button><button class="tab" role="tab" id="tab-oc-ask" aria-controls="panel-oc-ask" aria-selected="false" type="button">Paste into OpenCode</button></div>
+        <div class="term-body" id="panel-oc-sh" role="tabpanel" aria-labelledby="tab-oc-sh" data-copy-root><pre><code>curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
+opencode plugin add github:rajnandan1/monot#main
+opencode service restart</code></pre><p>The last command stops the sessions that run now, so wait until they are done.</p><button class="copy" type="button" aria-label="Copy the three install commands for OpenCode"><span>Copy</span></button></div>
+        <div class="term-body" id="panel-oc-ask" data-later role="tabpanel" aria-labelledby="tab-oc-ask" data-copy-root><pre class="soft" tabindex="0"><code>Install Monot, the memory plugin for OpenCode, on this machine. Show me each command before you run it.
+
+1. Run `uname -sm`. Monot supports macOS on Apple silicon, which prints `Darwin arm64`, and Linux on x86_64 or arm64, which prints `Linux x86_64` or `Linux aarch64`. If it prints anything else, stop and tell me.
+2. Run the install command: `curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh`
+3. Check that `~/.local/bin` is on my PATH. If it is not, ask me before you edit any shell profile.
+4. Run `monot version`. It must print a version number.
+5. Run `opencode plugin add github:rajnandan1/monot#main`.
+6. Tell me to run `opencode service restart` myself, because it stops this session. Then I start a new session.
+7. Ask me to run `monot doctor` in my own terminal, in a Git repository, after my first prompt in that session. No line may start with `fail`, and each such line ends with the fix.</code></pre><button class="copy" type="button" aria-label="Copy the install prompt for OpenCode"><span>Copy</span></button></div>
+      </div>
     </div>
   </div></div></section>
 </main>
@@ -475,7 +490,7 @@ codex plugin add monot@monot</code></pre><p>Then start <code>codex</code> and ch
       <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic, OpenAI or the makers of OpenCode.</p>
 </div></footer>
 <dialog class="film" id="film-dialog" aria-labelledby="film-title">
   <div class="film-bar"><h2 id="film-title">Monot in 42 seconds</h2><form method="dialog"><button class="btn" type="submit">Close</button></form></div>

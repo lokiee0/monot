@@ -1,6 +1,6 @@
 # Monot
 
-A recall layer for Claude Code and Codex: it hands a session the right past context at the right moment, without slowing the prompt. Where an entry says Claude, it means the assistant of the session, in Codex too.
+A recall layer for Claude Code, Codex and OpenCode: it hands a session the right past context at the right moment, without slowing the prompt. Where an entry says Claude, it means the assistant of the session, in Codex and OpenCode too.
 
 ## Language
 
@@ -51,7 +51,7 @@ A memory's stable ID that Claude can quote to expand or forget the memory. It na
 _Avoid_: URI, link, handle, name
 
 **Built-in memory**:
-Claude Code's own per-project memory files and their MEMORY.md index. Monot indexes the topic files read-only; it never writes there and never copies them. A Codex session gets them only when Monot is installed in Claude Code too.
+Claude Code's own per-project memory files and their MEMORY.md index. Monot indexes the topic files read-only; it never writes there and never copies them. A Codex or OpenCode session gets them only when Monot is installed in Claude Code too.
 _Avoid_: native memory, Claude memory
 
 **Global memory**:
@@ -150,7 +150,7 @@ A rule that stops Monot for a session or a prompt. It is either a session skip o
 _Avoid_: blacklist, exclusion, filter
 
 **Session skip**:
-A skip rule that turns off every hook for a whole session, such as a headless session, a side chat in Codex or a session that Codex keeps no transcript of, so no hook writes anything, not even a record of the skip. The MCP tools still answer when Claude calls them: `remember` and `forget` change memory files, `flag` adds a flag, and each call is logged.
+A skip rule that turns off every hook for a whole session, such as a headless session, a side chat in Codex or OpenCode, a session that Codex keeps no transcript of or an OpenCode session after `/monot off`, so no hook writes anything, not even a record of the skip. The MCP tools still answer when Claude calls them, except after `/monot off`: `remember` and `forget` change memory files, `flag` adds a flag, and each call is logged.
 _Avoid_: disabled session, opt-out
 
 **Prompt skip**:
@@ -158,7 +158,7 @@ A skip rule that drops recall for one prompt, such as a wake-up prompt or a prom
 _Avoid_: ignored prompt, filtered prompt
 
 **Task notification**:
-A user turn that Claude Code sends itself when background work finishes. Monot knows no such turn in Codex. It is not a prompt: it never triggers recall, never counts as a turn and never becomes the last ask. The answer Claude gives after it is still the task's last answer.
+A user turn that Claude Code sends itself when background work finishes. Monot knows no such turn in Codex. In OpenCode it is a synthetic message, for which no hook runs. It is not a prompt: it never triggers recall, never counts as a turn and never becomes the last ask. The answer Claude gives after it is still the task's last answer.
 _Avoid_: system prompt, background message
 
 **Wake-up prompt**:
@@ -186,7 +186,7 @@ A prompt with 10 words or fewer besides the paths of its named files, such as `d
 _Avoid_: pointer prompt
 
 **Headless session**:
-A session started by `claude -p`, `codex exec` or an SDK, with no person typing. Monot does nothing in it.
+A session started by `claude -p`, `codex exec`, `opencode run` or an SDK, with no person typing. In OpenCode it is a session in which each prompt has an empty file list and no agent list. Monot does nothing in it.
 _Avoid_: batch session, non-interactive run, sdk session
 
 **Hook cap**:
@@ -303,7 +303,7 @@ The LLM service that extraction and picks send session text to. Monot has one, t
 _Avoid_: vendor, backend, model (one provider serves many models)
 
 **Plan provider**:
-The provider reached through the user's own program of the session's coding agent, `claude` or `codex`, and the account it is logged in to, usually a plan, so the home stores no key. A session's text never goes through the program of the other coding agent.
+The provider reached through the user's own program of the session's coding agent, `claude` or `codex`, and the account it is logged in to, usually a plan, so the home stores no key. For an OpenCode session the OpenCode server makes the call, with the model provider of that session. A session's text never goes through the program of the other coding agent.
 _Avoid_: Claude Code provider (Anthropic does not permit "Claude Code" as a name), claude -p provider, subscription provider, local provider
 
 **Quiet**:
@@ -315,7 +315,7 @@ A queued session that extraction should take now: it has turns past its cursor, 
 _Avoid_: pending, ready, backlog
 
 **Cursor**:
-How far extraction has read a session's transcript. When the person goes back to an earlier prompt in Codex, it moves back to the part that the session keeps. Writing the default settings file moves it to the end of each queued transcript, so those turns count as read. The next run sends the whole session again, with the part before the cursor marked as context, and asks only for facts from the turns past it.
+How far extraction has read a session's transcript. When the person goes back to an earlier prompt in Codex, it moves back to the part that the session keeps. In an OpenCode session, which has no transcript file, it counts the rows of the session in OpenCode's database. Writing the default settings file moves it to the end of each queued transcript, so those turns count as read. The next run sends the whole session again, with the part before the cursor marked as context, and asks only for facts from the turns past it.
 _Avoid_: offset, checkpoint, watermark
 
 **Strike**:
@@ -341,7 +341,7 @@ The cases and handoff pairs, with their labels, used to measure precision, misse
 _Avoid_: test set, benchmark, fixtures
 
 **Public eval set**:
-The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` the way a default install behaves, with the gate, the picks and the habit list. `eval/public.py --no-picks` replays the gate alone, with no model call. `eval/public.py --codex` replays the same sessions as Codex sessions, through the hooks of the Codex plugin and with picks through `codex`. Its labels are decided from each scenario before a replay. The replay turns extraction off, and the question test measures it.
+The made-up eval set committed at `eval/public/`: sessions, memories and labels of invented repos, replayed through the binary by `eval/public.py` the way a default install behaves, with the gate, the picks and the habit list. `eval/public.py --no-picks` replays the gate alone, with no model call. `eval/public.py --codex` replays the same sessions as Codex sessions, through the hooks of the Codex plugin and with picks through `codex`. `eval/public.py --opencode --no-picks` replays them as OpenCode sessions. Its labels are decided from each scenario before a replay. The replay turns extraction off, and the question test measures it.
 _Avoid_: public benchmark, demo set, sample data
 
 **Question test**:
@@ -437,7 +437,7 @@ A change that cannot make a session worse by design. It never removes or rewrite
 _Avoid_: safe change, sure win, absolute improvement
 
 **Daily stats**:
-One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. Only the stats job writes the rows, at most once in 24 hours; the `stats` tool and `monot stats` count the open days again and print them. A row is final 72 hours after its day ended. When reading a transcript fails for a reason that may pass, the job leaves the counts that need it as they were, and the next one counts again. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals. From 0.23.0 a row also holds the model tokens. A row holds the grep matches in `grep_delivered` and `grep_used`, which the `stats` tool and `monot stats` show on one line after the totals. A row's `typed` block counts `prompts`, `injections`, `used_signal`, `picks_delivered`, `picks_used` and `push_used` again, over only the prompts typed by a person, so the prompts a program typed cannot swamp them; the table's `typed_used` column is its used signal of injections and picks together. A prompt queued while a turn ran has no transcript line of its own, so the block leaves it out. A day with a Codex session has a block `codex`: the same counts over only the Codex sessions.
+One row of counts per day that the binary keeps in the home, so Claude can say how Monot performed. The counts come from the log and the transcripts by mechanical checks only, never from a judge. Only the stats job writes the rows, at most once in 24 hours; the `stats` tool and `monot stats` count the open days again and print them. A row is final 72 hours after its day ended. When reading a transcript fails for a reason that may pass, the job leaves the counts that need it as they were, and the next one counts again. From 0.17.0 a row also holds the added tokens, the cached input share and the split by model, and the `stats` tool and `monot stats` show the cost per used memory after the totals. From 0.23.0 a row also holds the model tokens. A row holds the grep matches in `grep_delivered` and `grep_used`, which the `stats` tool and `monot stats` show on one line after the totals. A row's `typed` block counts `prompts`, `injections`, `used_signal`, `picks_delivered`, `picks_used` and `push_used` again, over only the prompts typed by a person, so the prompts a program typed cannot swamp them; the table's `typed_used` column is its used signal of injections and picks together. A prompt queued while a turn ran has no transcript line of its own, so the block leaves it out. A day with a Codex session has a block `codex`: the same counts over only the Codex sessions. A day with an OpenCode session has a block `opencode` in the same way.
 _Avoid_: metrics, telemetry, analytics, dashboard
 
 **Added tokens**:
@@ -445,7 +445,7 @@ An estimate of the tokens that the gate's injections, the delivered picks, the h
 _Avoid_: token cost, context size
 
 **Model tokens**:
-The tokens of a day's pick and extraction lines that called the model through the user's own `claude` or `codex`, each counted apart: the lines with tokens (`runs`), their `tokens_in` (cached input included) and their `tokens_out`. They show what Monot takes from a plan's usage limits, which `cost` does not. The calls of the two programs count against two plans, so `monot stats` shows them apart. A row written before 0.23.0 lacks them, so it counts 0.
+The tokens of a day's pick and extraction lines that called the model through the user's own `claude` or `codex`, each counted apart: the lines with tokens (`runs`), their `tokens_in` (cached input included) and their `tokens_out`. They show what Monot takes from a plan's usage limits, which `cost` does not. The calls of the two programs count against two plans, so `monot stats` shows them apart. A row written before 0.23.0 lacks them, so it counts 0. OpenCode reports no tokens for a background call, so for its sessions only `runs` counts.
 _Avoid_: usage, spend, burn
 
 **Cached input share**:
@@ -457,7 +457,7 @@ The daily row's counts per model. A turn's model is the `message.model` of its f
 _Avoid_: model breakdown, per-model metrics
 
 **Cost per used memory**:
-The extraction cost of the days shown, divided by their used-signal yes, of injections and picks together. It shows whether extraction pays back. Codex reports no cost, so the extraction of its sessions is not in it.
+The extraction cost of the days shown, divided by their used-signal yes, of injections and picks together. It shows whether extraction pays back. Codex and OpenCode report no cost, so the extraction of their sessions is not in it.
 _Avoid_: cost per hit, ROI
 
 **Uses file**:
@@ -487,7 +487,7 @@ The product: the binary and the plugin together.
 _Avoid_: OpenRecall (the name before version 0.15.0)
 
 **Coding agent**:
-The program that a session runs in: Claude Code or Codex.
+The program that a session runs in: Claude Code, Codex or OpenCode.
 _Avoid_: host, client, harness, platform, agent alone (that can mean a subagent)
 
 **Binary**:
@@ -495,7 +495,7 @@ The one program that does all of Monot's work. The hooks, the MCP server and the
 _Avoid_: CLI, executable, tool
 
 **Plugin**:
-The configuration that points a session's hooks and its MCP server at the binary. Claude Code and Codex each have their own plugin, and neither holds logic.
+The configuration that points a session's hooks and its MCP server at the binary. Claude Code, Codex and OpenCode each have their own plugin, and none holds logic. The OpenCode plugin is JavaScript that OpenCode loads: it runs `monot <hook> --opencode` and also makes the model calls that the binary asks for.
 _Avoid_: extension, integration, hooks (those are one part of it)
 
 **Release**:
@@ -503,7 +503,7 @@ One published version of Monot: a binary and the Claude Code plugin that belongs
 _Avoid_: build, deploy, drop, tag
 
 **Version**:
-The one number that a release carries. The binary and the Claude Code plugin of a release hold the same version, and each release has a higher version than every release before it. The Codex plugin has no version.
+The one number that a release carries. The binary and the Claude Code plugin of a release hold the same version, and each release has a higher version than every release before it. The Codex plugin has no version, and the version in the OpenCode plugin's `package.json` does not change with a release.
 _Avoid_: build number, plugin version, binary version
 
 **Release binary**:
@@ -531,7 +531,7 @@ The first step of the update check: it finds a newer release, downloads its bina
 _Avoid_: self-update, download step
 
 **Plugin step**:
-The second step of the update check: it asks Claude Code to update its plugin when that plugin is older than the binary. Codex updates its own plugin, so a Codex session has no plugin step.
+The second step of the update check: it asks Claude Code to update its plugin when that plugin is older than the binary. Codex updates its own plugin, so a Codex session has no plugin step. An OpenCode session has none either: the user runs `opencode plugin update`.
 _Avoid_: plugin sync, marketplace update
 
 **Off switch**:

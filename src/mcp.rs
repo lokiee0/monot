@@ -1,7 +1,7 @@
-use crate::{codex, extract, git, github, history, index, record, scan, stats, turn};
+use crate::{codex, extract, git, github, history, index, opencode, record, scan, stats, turn};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router, transport::stdio};
 use serde::Deserialize;
@@ -29,8 +29,8 @@ const NOTE_CHARS: usize = 300;
 const HOOKS_WAIT: &str = "Monot's hooks have not run in this session, so Monot injects nothing and records nothing. \
     Unless Codex was started with MONOT=0, they wait for your approval: in the Codex app, open Settings > Coding > Hooks and choose Trust all; \
     in the Codex CLI, start codex and choose Trust all and continue.";
-/// Codex shows the model only the first line of a server's instructions, cut at 250 characters.
-const CODEX_INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`: stored decisions, preferences, pointers. \
+/// Codex shows the model only the first line of a server's instructions, cut at 250 characters. OpenCode shows them all.
+const INSTRUCTIONS: &str = "Memory of past sessions in this repo. `recall`: stored decisions, preferences, pointers. \
     `history`: search earlier conversations. `remember`: the user says to remember something. `flag`, `forget`: a \
     memory is wrong. `stats`: how Monot did.";
 
@@ -207,9 +207,9 @@ impl Server {
         }
     }
 
-    /// A Codex session reads a built-in memory only from its scopes; Claude Code reads any address.
+    /// A Codex or OpenCode session reads a built-in memory only from its scopes; Claude Code reads any address.
     fn reaches_builtin(&self, path: &Path) -> bool {
-        if !crate::codex() {
+        if crate::claude_code() {
             return true;
         }
         let repo = self.repo();
@@ -504,7 +504,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. When a snippet does not hold all of the assistant's last text in the turn, a second line shows its first 300 characters and the `skip` that reaches it. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `turn` line holds the session id and the time of the turn that states it; without one, use its `source` line. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex keeps one until the user deletes the conversation. The running session is left out unless `session` names it.",
+        description = "Search and read the turns of past sessions, for when a memory is too short to answer. With `query`: the best turns of this repository's sessions, or of one `session`, each with its session id, turn number, time, branch and a snippet. When a snippet does not hold all of the assistant's last text in the turn, a second line shows its first 300 characters and the `skip` that reaches it. With `session` and no `query`: that session's turns from `from` to `to`, or the turns that end at the time `at`. A memory's `turn` line holds the session id and the time of the turn that states it; without one, use its `source` line. With neither: this repository's latest sessions, each with its id, start time, branch and first prompt. A session marked (Codex) or (OpenCode) ran there, every other one in Claude Code; those of each one with Monot are here. A read returns at most 8,000 characters and says where to read on; a hit in a long turn gives the `skip` that reaches it. A turn is the prompt and the assistant's text in full, and one line of at most 200 characters per tool call; tool output is left out. Secrets are redacted. Only transcripts that still exist are searched: Claude Code deletes one after `cleanupPeriodDays`, 30 days by default, and Codex and OpenCode keep one until the user deletes it. The running session is left out unless `session` names it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     fn history(&self, Parameters(p): Parameters<HistoryParams>) -> Result<String, String> {
@@ -605,7 +605,7 @@ impl Server {
     /// Claude Code writes a tool call to the transcript before it runs the call, so the running session is the newest
     /// transcript in the server's project folder; the session ID read at start names the cleared session after `/clear`.
     fn running(&self, all: &[history::Session]) -> String {
-        if crate::codex() {
+        if !crate::claude_code() {
             return self.session.clone();
         }
         let at_slug = self.user_home.join(".claude/projects").join(index::slug(Path::new(&self.cwd)));
@@ -624,7 +624,7 @@ impl Server {
     // ken: `ended` is known only for a session in a Git repo; outside one, calls after `/clear` count in the old session.
     fn counting(&self) -> String {
         let lives = || self.home.join("status").join(&self.session).exists() && !extract::ended(&self.session);
-        if crate::codex() || lives() {
+        if !crate::claude_code() || lives() {
             return self.session.clone();
         }
         let mut all = vec![];
@@ -650,7 +650,7 @@ impl Server {
     // ken: the session ID is read once, so a server that outlives `/clear` reads the older transcript; re-read it when a stale ID is measured.
     fn repo(&self) -> Option<git::Repo> {
         git::Repo::find(&self.cwd).or_else(|| {
-            if crate::codex() {
+            if !crate::claude_code() {
                 return None;
             }
             let projects = self.user_home.join(".claude/projects");
@@ -708,19 +708,24 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("monot", env!("CARGO_PKG_VERSION")));
-        match crate::codex() {
-            true => info.with_instructions(CODEX_INSTRUCTIONS),
+        match !crate::claude_code() {
+            true => info.with_instructions(INSTRUCTIONS),
             false => info,
         }
     }
 
-    /// Codex names the session in each call, Claude Code once, in the server's environment.
+    /// Codex and OpenCode name the session in each call, Claude Code once, in the server's environment.
     async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         let mut server = self.clone();
-        if crate::codex()
-            && let Some(session) = context.meta.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty())
+        let key = if crate::opencode() { "ai.opencode/sessionID" } else { "sessionId" };
+        if !crate::claude_code()
+            && let Some(session) = context.meta.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
         {
             server.session = session.to_string();
+        }
+        if crate::opencode() && opencode::off(&opencode::transcript_of(&server.session)) {
+            let off = "The user turned Monot off in this session, so it answers nothing here. Go on without it.";
+            return Ok(CallToolResponse::Complete(CallToolResult::error(vec![ContentBlock::text(off)])));
         }
         let mut response = Self::tool_router().call(ToolCallContext::new(&server, request, context)).await?;
         if crate::codex()
@@ -735,7 +740,7 @@ impl ServerHandler for Server {
 
 /// Runs until stdin closes (ticket 06), so the server dies with its session.
 pub fn serve() -> crate::Result<()> {
-    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty() && !crate::codex());
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty() && crate::claude_code());
     let server = Server {
         home: crate::home(),
         user_home: crate::user_home(),

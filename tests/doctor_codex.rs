@@ -664,7 +664,7 @@ fn monot_in_neither_without_claude_gets_one_plugin_line_that_names_no_install_co
     let _guard = lock();
     let mut w = World::new("neither");
     w.link_monot("home/.local/bin");
-    let none = "fail plugin   Monot is in no coding agent. To add it to Claude Code or Codex, follow https://monot.dev/docs/install.html";
+    let none = "fail plugin   Monot is in no coding agent. To add it to Claude Code, Codex or OpenCode, follow https://monot.dev/docs/install.html";
     let want = |w: &World| {
         let (lines, code) = w.run();
         let names: Vec<&str> = lines

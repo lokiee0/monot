@@ -1,4 +1,4 @@
-use crate::codex;
+use crate::{codex, opencode};
 use crate::index::IDENT;
 use crate::turn::{self, Event, Turn};
 use regex::Regex;
@@ -77,7 +77,8 @@ struct Tokens {
 impl Tokens {
     fn add(&mut self, e: &Value) {
         let (input, output) = (e["tokens_in"].as_u64().unwrap_or(0), e["tokens_out"].as_u64().unwrap_or(0));
-        self.runs += u64::from(input + output > 0);
+        // OpenCode does not say how many tokens a call used.
+        self.runs += u64::from(input + output > 0 || e["provider"] == "opencode");
         self.input += input;
         self.output += output;
     }
@@ -174,6 +175,9 @@ pub(crate) struct Row {
     /// The same fields once more, over only the Codex sessions; a day without one has no such field.
     #[serde(skip_serializing_if = "Option::is_none")]
     codex: Option<Value>,
+    /// The same for the OpenCode sessions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opencode: Option<Value>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -249,8 +253,8 @@ pub(crate) struct Read {
     unread: Vec<Value>,
 }
 
-/// A session's transcript, and whether Codex wrote it.
-type Files = HashMap<String, (PathBuf, bool)>;
+/// A session's transcript, and the coding agent that wrote it, as the log names it.
+type Files = HashMap<String, (PathBuf, &'static str)>;
 
 /// Replaces the rows file in one write, once in 24 hours; the caller holds `lock()`.
 fn recompute_due() -> crate::Result<Option<Read>> {
@@ -315,23 +319,32 @@ pub(crate) fn rebuild() -> crate::Result<(Vec<u8>, Read)> {
     open.retain(|day, _| !finals.contains(day));
 
     let mut fresh: BTreeMap<&str, Row> = open.iter().map(|(day, day_lines)| (*day, count(day_lines))).collect();
-    let theirs: Vec<(String, Value)> = lines.iter().filter(|(_, e)| e["coding_agent"] == "codex").cloned().collect();
-    let files = transcripts(!theirs.is_empty())?;
+    let of = |agent: &str| -> Vec<(String, Value)> { lines.iter().filter(|(_, e)| e["coding_agent"] == agent).cloned().collect() };
+    let (in_codex, in_opencode) = (of("codex"), of("opencode"));
+    let files = transcripts(!in_codex.is_empty(), !in_opencode.is_empty())?;
     let unread = check_transcripts(&lines, &mut fresh, &files)?;
-    let mut codex_lines: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
-    for (day, e) in theirs.iter().filter(|(day, _)| open.contains_key(day.as_str())) {
-        codex_lines.entry(day).or_default().push(e);
-    }
-    let mut blocks: BTreeMap<&str, Row> = codex_lines.iter().map(|(day, day_lines)| (*day, count(day_lines))).collect();
-    check_transcripts(&theirs, &mut blocks, &files)?;
+    let blocks_of = |theirs: &[(String, Value)]| -> crate::Result<BTreeMap<String, Value>> {
+        let mut by_day: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        for (day, e) in theirs.iter().filter(|(day, _)| open.contains_key(day.as_str())) {
+            by_day.entry(day).or_default().push(e);
+        }
+        let mut blocks: BTreeMap<&str, Row> = by_day.iter().map(|(day, day_lines)| (*day, count(day_lines))).collect();
+        check_transcripts(theirs, &mut blocks, &files)?;
+        let block = |(day, row): (&str, Row)| {
+            let mut block = serde_json::to_value(row)?;
+            if let Some(fields) = block.as_object_mut() {
+                fields.retain(|field, _| !["day", "written_at", "versions"].contains(&field.as_str()));
+            }
+            Ok((day.to_string(), block))
+        };
+        blocks.into_iter().map(block).collect()
+    };
+    let (mut in_codex, mut in_opencode) = (blocks_of(&in_codex)?, blocks_of(&in_opencode)?);
     for (day, mut row) in fresh {
         row.day = day.to_string();
         row.written_at = now;
         row.versions = versions[day].clone();
-        row.codex = blocks.remove(day).map(serde_json::to_value).transpose()?;
-        if let Some(Value::Object(block)) = &mut row.codex {
-            block.retain(|field, _| !["day", "written_at", "versions"].contains(&field.as_str()));
-        }
+        (row.codex, row.opencode) = (in_codex.remove(day), in_opencode.remove(day));
         rows.insert(day.to_string(), serde_json::to_vec(&row)?);
     }
     let text: Vec<u8> = rows.into_values().flat_map(|mut l| { l.push(b'\n'); l }).collect();
@@ -865,7 +878,8 @@ fn strings(list: &Value) -> Vec<String> {
 
 /// `~/.claude/projects/*/<session>.jsonl` by session, listed once per run; of two, the later path as the harness's
 /// sorted glob keeps. With `with_codex`, also the newest file of each session of the Codex home, packed and archived too.
-fn transcripts(with_codex: bool) -> crate::Result<Files> {
+/// With `with_opencode`, also each session of OpenCode's databases.
+fn transcripts(with_codex: bool, with_opencode: bool) -> crate::Result<Files> {
     let list = |dir: &Path| {
         let entries = fs::read_dir(dir).and_then(|d| d.collect::<std::io::Result<Vec<_>>>());
         crate::Result::Ok(if_there(dir, entries)?.unwrap_or_default())
@@ -878,7 +892,7 @@ fn transcripts(with_codex: bool) -> crate::Result<Files> {
                 continue;
             };
             if out.get(sid).is_none_or(|(p, _)| *p < path) {
-                out.insert(sid.to_string(), (path.clone(), false));
+                out.insert(sid.to_string(), (path.clone(), ""));
             }
         }
     }
@@ -886,21 +900,30 @@ fn transcripts(with_codex: bool) -> crate::Result<Files> {
         let home = codex::home(&crate::user_home());
         for path in codex::list(&home).map_err(|e| format!("{}: {e}", home.display()))? {
             if let Some(sid) = codex::session_of(&path) {
-                out.insert(sid.to_string(), (path.clone(), true));
+                out.insert(sid.to_string(), (path.clone(), "codex"));
             }
+        }
+    }
+    for db in opencode::databases().into_iter().filter(|_| with_opencode) {
+        for head in if_known(&db, opencode::list(&db))?.into_iter().flatten() {
+            out.insert(head.id.clone(), (db.join(&head.id), "opencode"));
         }
     }
     Ok(out)
 }
 
 fn session(files: &Files, sid: &str) -> crate::Result<Option<Session>> {
-    let Some((path, by_codex)) = files.get(sid) else {
+    let Some((path, agent)) = files.get(sid) else {
         return Ok(None);
     };
-    if !by_codex {
-        return Ok(if_there(path, fs::read(path))?.map(|data| Session::new(&data)));
-    }
-    Ok(if_there(path, codex::read(path))?.map(|joined| Session::codex(&joined.data, &noted_branches(sid))))
+    Ok(match *agent {
+        "codex" => if_there(path, codex::read(path))?.map(|joined| Session::codex(&joined.data, &noted_branches(sid))),
+        "opencode" => if_known(path, opencode::read(path))?.map(|mut session| {
+            codex::on_branches(&mut session.turns, &noted_branches(sid));
+            Session::of(session.turns, vec![])
+        }),
+        _ => if_there(path, fs::read(path))?.map(|data| Session::new(&data)),
+    })
 }
 
 /// The `branches` of the session's queue entry: the branch at the end of each turn, which the capture job notes.
@@ -917,6 +940,15 @@ fn if_there<T>(path: &Path, read: std::io::Result<T>) -> crate::Result<Option<T>
         Ok(read) => Ok(Some(read)),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied) => Ok(None),
         Err(e) => Err(format!("{}: {e}", path.display()).into()),
+    }
+}
+
+/// None for OpenCode sessions that Monot cannot read, which the prompt hook tells the user, so that the counts of the other
+/// coding agents go on.
+fn if_known<T>(path: &Path, read: rusqlite::Result<T>) -> crate::Result<Option<T>> {
+    match read {
+        Err(e) if !opencode::unknown(&e) => Err(format!("{}: {e}", path.display()).into()),
+        read => Ok(read.ok()),
     }
 }
 
@@ -1208,12 +1240,13 @@ fn summary(rows: &[&Value]) -> Vec<String> {
         .iter()
         .map(|(m, [s, i, y, j])| format!("{m}: sessions {s}, injections {i}, used_signal {y}/{j}"))
         .collect();
-    // A row is both coding agents and its `codex` block only Codex, so Claude Code is the difference.
+    // A row is every coding agent, and its `codex` and `opencode` blocks only one each, so Claude Code is the rest.
     let in_codex = |p: &str| sum(&format!("/codex{p}"));
-    let in_claude = |p: &str| sum(p) - in_codex(p);
+    let in_opencode = |p: &str| sum(&format!("/opencode{p}"));
+    let in_claude = |p: &str| sum(p) - in_codex(p) - in_opencode(p);
     // An import counts no session, so its tokens alone show the program.
     let seen = |sum: &dyn Fn(&str) -> u64| sum("/sessions") + sum("/model_tokens/extraction/runs") > 0;
-    let (claude, codex) = (seen(&in_claude), seen(&in_codex));
+    let (claude, codex, opencode) = (seen(&in_claude), seen(&in_codex), seen(&in_opencode));
     let calls = |program: &str, sum: &dyn Fn(&str) -> u64| {
         let model = |of: &str| {
             let n = |k: &str| sum(&format!("/model_tokens/{of}/{k}"));
@@ -1237,10 +1270,16 @@ fn summary(rows: &[&Value]) -> Vec<String> {
             sum("/picks_used/judged")
         )
     };
-    let cost_line = if codex && !claude {
-        "Extraction cost per used memory: -, because codex reports no cost.".to_string()
+    // Neither of these programs says what a call cost.
+    let costless = [("Codex", "codex", codex), ("OpenCode", "OpenCode", opencode)];
+    let costless = || costless.iter().filter(|(.., seen)| *seen);
+    let cost_line = if !claude && costless().next().is_some() {
+        let why: Vec<String> = costless().map(|(_, program, _)| format!("{program} reports no cost")).collect();
+        format!("Extraction cost per used memory: -, because {}.", why.join(" and "))
     } else {
-        let without = if codex { " Extraction of Codex sessions is not in it, because codex reports no cost." } else { "" };
+        let without: String = costless()
+            .map(|(name, program, _)| format!(" Extraction of {name} sessions is not in it, because {program} reports no cost."))
+            .collect();
         format!(
             "Extraction cost per used memory: {per} ({cost:.2} USD of extraction over {} used-signal yes: {injections} \
              injections, {picks} picks).{without}",
@@ -1248,14 +1287,25 @@ fn summary(rows: &[&Value]) -> Vec<String> {
         )
     };
     let mut lines = vec![cost_line];
-    if claude && codex {
-        lines.push(format!("By coding agent: Claude Code: {}; Codex: {}.", shares(&in_claude), shares(&in_codex)));
+    let agents: [(&str, bool, &dyn Fn(&str) -> u64); 3] =
+        [("Claude Code", claude, &in_claude), ("Codex", codex, &in_codex), ("OpenCode", opencode, &in_opencode)];
+    let by_agent: Vec<String> =
+        agents.iter().filter(|(_, seen, _)| *seen).map(|(name, _, sum)| format!("{name}: {}", shares(sum))).collect();
+    if by_agent.len() > 1 {
+        lines.push(format!("By coding agent: {}.", by_agent.join("; ")));
     }
-    if claude || !codex {
+    if claude || by_agent.is_empty() {
         lines.push(calls("claude", &in_claude));
     }
     if codex {
         lines.push(calls("codex", &in_codex));
+    }
+    if opencode {
+        lines.push(format!(
+            "Monot's own calls through OpenCode, which does not say how many tokens they use: picks {} runs; extraction {} runs.",
+            in_opencode("/model_tokens/picks/runs"),
+            in_opencode("/model_tokens/extraction/runs")
+        ));
     }
     lines.extend([
         format!(
