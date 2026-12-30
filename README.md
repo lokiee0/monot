@@ -138,7 +138,7 @@ For Codex sessions, with a ChatGPT plan, the calls count against your plan's lim
 
 Before each call, Monot compares the session's account with the account id in Codex's `auth.json`, and makes no call for a session of another account. If Codex keeps your login in the system keychain, Monot cannot compare the accounts, so it makes the call.
 
-For OpenCode sessions, the login of the session's model provider pays, as for the session itself. OpenCode does not report the tokens of these calls, so `monot stats` shows only how many there were. A session whose model provider has another login now gets no extraction.
+For OpenCode sessions, the login of the session's model provider pays, as for the session itself. OpenCode does not report the tokens of these calls, so `monot stats` shows only how many there were. A session whose model provider has another login now gets no extraction. The free models that OpenCode offers without a login refuse these calls, so a session on one gets no extraction and no picks.
 
 Before Monot sends session text or a document, it replaces each secret it finds with `[REDACTED:<rule-id>]`. It finds secrets with the rules of gitleaks, a secret scanner, and with a rule of its own for passwords in URLs, and for passwords and tokens in `NAME=value`. A secret that no rule matches is sent as it is. Extraction and picks need no API key. For Claude Code sessions, if your `claude` program is logged in with a Claude plan, their calls count against the usage limits of your plan, and `monot stats` shows the tokens they used. If it is logged in with an Anthropic Console account, the calls are billed as API usage. Nothing else leaves your machine.
 
