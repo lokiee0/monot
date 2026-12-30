@@ -172,7 +172,8 @@ impl World {
     pub fn plugin(&self, args: &[&str], input: &Value, mut answer: impl FnMut(&Value) -> Value) -> Vec<Value> {
         let mut child = self.spawn(args);
         let mut stdin = child.stdin.take().unwrap();
-        writeln!(stdin, "{input}").unwrap();
+        // A worker that finds the lock taken ends without a look at its input.
+        let _ = writeln!(stdin, "{input}");
         let mut out = vec![];
         for line in BufReader::new(child.stdout.take().unwrap()).lines() {
             let line: Value = serde_json::from_str(&line.unwrap()).expect("one JSON object on each line");

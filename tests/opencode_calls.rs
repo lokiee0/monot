@@ -4,6 +4,7 @@ mod opencode;
 use opencode::*;
 use serde_json::{Value, json};
 use std::fs;
+use std::io::{BufRead, Write};
 use std::time::Duration;
 
 const ASK: &str = "Why is the walrus dump blank?";
@@ -392,6 +393,24 @@ fn a_model_that_fails_does_not_keep_the_sessions_of_another_model_waiting() {
     let done: Vec<bool> = ids.iter().map(|sid| w.entry(sid)["cursor"] != 0).collect();
     assert_eq!(done, [false, false, false, false, true]);
     assert_eq!(w.entry(&ids[0])["strikes"].as_u64().unwrap_or(0), 0);
+}
+
+#[test]
+fn a_worker_with_a_failed_model_ends_so_that_the_next_one_tries_it_again() {
+    let mut w = world("ends-after-a-stop");
+    w.live(S1, 0, ASK, ANSWER);
+    // The user still works in this one, so a worker without a failure looks again later.
+    w.session(S2);
+    w.live(S2, 0, ASK, ANSWER);
+    w.sql("UPDATE session_message SET data = json_set(data, '$.time.completed', ?1) WHERE type = 'assistant' AND session_id = ?2", rusqlite::params![now(), S2]);
+    w.set("MONOT_POLL", "1");
+    let mut worker = w.spawn(&["extract", "--job", "--opencode"]);
+    let mut stdin = worker.stdin.take().unwrap();
+    let mut call = String::new();
+    std::io::BufReader::new(worker.stdout.take().unwrap()).read_line(&mut call).unwrap();
+    let id = &serde_json::from_str::<Value>(&call).unwrap()["id"];
+    writeln!(stdin, "{}", json!({"id": id, "error": "You have hit your usage limit"})).unwrap();
+    wait_for("the end of the worker", || worker.try_wait().unwrap().is_some());
 }
 
 #[test]

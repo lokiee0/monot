@@ -419,7 +419,8 @@ pub fn work() -> crate::Result<()> {
             if other_account > 0 && !std::mem::replace(&mut told, true) {
                 crate::log(json!({"event": "extract", "skip": "account", "sessions": other_account}));
             }
-            if !(waiting && poll) {
+            // After a stop this ends too, and the worker of the next hook tries that model again.
+            if !(waiting && poll) || !stops.is_empty() {
                 break;
             }
             if !crate::opencode() {
