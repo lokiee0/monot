@@ -137,6 +137,24 @@ fn the_cursor_reads_each_turn_once_through_going_back_and_a_fork() {
 }
 
 #[test]
+fn what_was_asked_while_the_server_ran_with_monot_0_is_never_read() {
+    let mut w = world("hidden");
+    w.live(S1, 0, "first about the walrus", "One.");
+    w.set("MONOT", "0");
+    w.live(S1, 1, "second about the walrus", "Two.");
+    w.live(S1, 2, "third about the walrus", "Three.");
+    w.set("MONOT", "");
+    w.live(S1, 3, "fourth about the walrus", "Four.");
+    w.memory(&format!("repos/{APP}"), "walrus-flush", "gotcha", "The walrus dump needs a flush.", "It needs a flush.");
+    let calls = [work(&w, &[facts(&[])]), pick(&w, "acme/made-up-model", json!({"text": r#"{"ids": []}"#}))].concat();
+    assert_eq!(calls.len(), 2);
+    for sent in calls.iter().map(prompt_of) {
+        assert!(sent.contains("first about") && sent.contains("One.") && sent.contains("fourth about") && sent.contains("Four."), "{sent}");
+        assert!(!sent.contains("second about") && !sent.contains("Two.") && !sent.contains("third about"), "{sent}");
+    }
+}
+
+#[test]
 fn a_step_that_still_runs_is_read_after_it_ended() {
     let w = world("open-step");
     w.live(S1, 0, ASK, ANSWER);

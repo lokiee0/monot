@@ -379,6 +379,20 @@ fn a_first_line_that_cannot_be_read_counts_as_skipped_and_writes_a_log_line() {
 }
 
 #[test]
+fn a_session_notes_when_it_ran_with_monot_0() {
+    let mut w = World::new("hidden");
+    let path = w.transcript("own", &first(json!("cli"), None, "codex-tui", "0.174.0"));
+    fs::create_dir_all(w.monot()).unwrap();
+    let mut resume = |off| {
+        w.set("MONOT", off);
+        w.hook("handoff", "S", Some(&path), json!({"source": "resume"}));
+        serde_json::from_str::<Value>(&fs::read_to_string(w.monot().join("hidden/S.json")).unwrap()).unwrap()[0].clone()
+    };
+    let (open, closed) = (resume("0"), resume(""));
+    assert!(open[1] == i64::MAX && closed[0] == open[0] && closed[1] != open[1], "{open} {closed}");
+}
+
+#[test]
 fn monot_off_shows_one_of_two_lines_by_the_first_line_and_wins_over_the_version_line() {
     let mut w = World::new("off");
     w.set("MONOT", "0");
@@ -562,7 +576,8 @@ fn a_codex_hooks_processes_get_no_claude_variable_and_get_the_path_of_codex() {
     program(&git, &format!("#!/bin/sh\nenv > '{}'/$$\nexit 1\n", dumps.display()));
     let bare = w.root.join("bare");
     fs::create_dir_all(bare.join(".git")).unwrap();
-    fs::write(bare.join(".git/config"), "").unwrap();
+    // Monot asks git for the remote only when the config can name one that it cannot read.
+    fs::write(bare.join(".git/config"), "[include]\n").unwrap();
     fs::create_dir_all(w.monot()).unwrap();
     fs::write(w.monot().join("extract.toml"), "pick = true\n").unwrap();
     for (k, v) in [

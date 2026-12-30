@@ -363,6 +363,51 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
     change_entry(&entry_path(sid), |e| e.ended = ended)
 }
 
+fn hidden_path(sid: &str) -> PathBuf {
+    crate::home().join("hidden").join(format!("{sid}.json"))
+}
+
+/// When the session ran with `MONOT=0`: from and until, in ms. The last one ends at `i64::MAX` while it still does. A file
+/// that cannot be read hides all.
+fn hidden(sid: &str) -> Vec<(i64, i64)> {
+    match fs::read_to_string(hidden_path(sid)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        text => text.ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_else(|| vec![(0, i64::MAX)]),
+    }
+}
+
+/// The session goes on with `MONOT=0`, or without it again. No model call gets what the user asks in between. A hook can
+/// run after the time that a prompt gets, so the end of the session's last content counts and not the time now. When that
+/// is not known, more is hidden and not less.
+pub fn hide(sid: &str, input: &Value, on: bool) -> crate::Result<()> {
+    let mut times = hidden(sid);
+    if times.last().is_some_and(|(_, until)| *until == i64::MAX) == on {
+        return Ok(());
+    }
+    let path = Path::new(input["transcript_path"].as_str().unwrap_or(""));
+    let last = match record::coding_agent() {
+        "codex" => codex_quiet_clock(path),
+        "opencode" => input["last"].as_i64().unwrap_or(0),
+        _ => fs::metadata(path).map_or(0, |meta| quiet_clock(path, &meta)),
+    };
+    match times.last_mut().filter(|_| !on) {
+        Some(_) if last == 0 => return Ok(()),
+        Some(open) => open.1 = last + 1,
+        None => times.push((last + 1, i64::MAX)),
+    }
+    crate::create_private_dir(&crate::home().join("hidden"))?;
+    Ok(crate::write_atomic(&hidden_path(sid), &serde_json::to_string(&times)?)?)
+}
+
+/// Takes out what the user asked while the session ran with `MONOT=0`, and says how many turns that were. A turn without
+/// a time can be one of them. Called after the read of the turns, so that a session which goes on with `MONOT=0` during
+/// a wait hides them too.
+pub fn leave_hidden(sid: &str, turns: &mut Vec<(Turn, usize)>) -> usize {
+    let (hidden, all) = (hidden(sid), turns.len());
+    turns.retain(|(t, _)| !hidden.iter().any(|(from, until)| t.at == 0 || (*from..*until).contains(&t.at)));
+    all - turns.len()
+}
+
 /// Takes a session out of the queue, so no later worker reads it.
 pub fn drop_entry(sid: &str) -> crate::Result<()> {
     let _lock = settings_lock(&crate::home())?;
@@ -724,9 +769,13 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     if !plain {
         return Err(Fail::Strike("no repo identity".into()));
     }
-    let Source { turns, to, last_time } = if e.opencode() { read_rows(e)? } else { read_file(sid, e)? };
+    let Source { mut turns, to, last_time } = if e.opencode() { read_rows(e)? } else { read_file(sid, e)? };
+    let hidden = leave_hidden(sid, &mut turns);
     let split = first_new(&turns, e.cursor);
     let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": to, "model": s.model});
+    if hidden > 0 {
+        detail["hidden"] = json!(hidden);
+    }
     if turns[split..].iter().all(|(t, _)| !t.real) {
         // A Codex file that gives no turn at all may be one that Monot cannot read yet, so its cursor waits.
         if split < turns.len() || e.codex() && turns.is_empty() {

@@ -50,6 +50,7 @@ struct World {
     plugin: Option<PathBuf>,
     /// The extraction worker waits and checks again; off, it exits after one pass, so no test waits on a poll.
     poll: bool,
+    off: bool,
     path: Option<PathBuf>,
     exe: PathBuf,
     /// Where the hook process itself runs, for the tests in which that matters.
@@ -77,6 +78,7 @@ impl World {
             entrypoint: "cli",
             plugin: None,
             poll: false,
+            off: false,
             path,
             cwd: None,
             exe: PathBuf::from(env!("CARGO_BIN_EXE_monot")),
@@ -123,6 +125,9 @@ impl World {
         }
         if !self.poll {
             cmd.env("MONOT_POLL", "0");
+        }
+        if self.off {
+            cmd.env("MONOT", "0");
         }
         if let Some(path) = &self.path {
             cmd.env("PATH", path);
@@ -8354,6 +8359,20 @@ fn three_session_starts_offer_the_import_of_old_sessions() {
 }
 
 #[test]
+fn an_offer_starts_no_git_for_an_old_folder_whose_repo_has_no_remote() {
+    let w = World::new("import-offer-git");
+    w.branch("main");
+    let loose = w.repo("loose", None);
+    old_session(&w, "OLD", &loose.folder, "cli", &[("2026-01-10T09:00:00Z", user("use five retries")), ("2026-01-10T09:05:00Z", said("Done.", None))]);
+    let (git, log) = (w.root.join("bin/git"), w.root.join("git.log"));
+    put(&git, &format!("#!/bin/sh\necho \"$@\" >> '{}'\nexec /usr/bin/git \"$@\"\n", log.display()));
+    fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    w.hook(&["handoff"], "S1", json!({"source": "startup"}));
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("symbolic-ref") && !calls.contains("get-url"), "{calls}");
+}
+
+#[test]
 fn a_terminal_starts_the_import_of_its_folders_repo() {
     let w = World::new("import-terminal");
     let run = |args: &[&str], folder: &Path, monot: &str| {
@@ -9482,6 +9501,94 @@ fn waiting_lines_become_rules_in_one_call_after_an_extraction() {
     let today: Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();
     assert_eq!(today["model_tokens"]["extraction"]["runs"], 2, "the session's extraction and the batch's call: {today}");
     assert_eq!((&today["extraction_runs"], &today["facts"]["new"]), (&json!(1), &json!(23)), "{today}");
+}
+
+#[test]
+fn what_was_asked_after_a_resume_with_monot_0_is_never_extracted() {
+    let (mut w, _) = rules_world("hidden");
+    let p = Provider::start(vec![answer(json!({"facts": []}))]);
+    extraction_on(&w, &p);
+    let first = [ago(6, user("first about the walrus")), ago(5, said("One.", None))];
+    queue(&w, "S1", &first, json!({}));
+    let path = w.root.join("S1.jsonl");
+    let resume = |w: &mut World, off| {
+        w.off = off;
+        w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": path}));
+        serde_json::from_str::<Value>(&fs::read_to_string(w.home.join(".monot/hidden/S1.json")).unwrap()).unwrap()
+    };
+    let open = resume(&mut w, true);
+    assert_eq!((open.as_array().unwrap().len(), &open[0][1], resume(&mut w, true)), (1, &json!(i64::MAX), open.clone()), "a second start changes nothing");
+    let second = [ago(4, user("second about the walrus")), ago(3, said("Two.", None))];
+    transcript(&w, "S1", &[&first[..], &second].concat());
+    let closed = resume(&mut w, false);
+    assert!(closed[0][0] == open[0][0] && closed[0][1] != open[0][1], "{closed}");
+    transcript(&w, "S1", &[&first[..], &second, &[ago(2, user("third about the walrus")), ago(1, said("Three.", None))]].concat());
+    assert_eq!(extracted_to_end(&w, "S1")["hidden"], 1);
+    let sent = input_of(&p, 0);
+    assert!(sent.contains("first about") && sent.contains("third about") && sent.contains("Three."), "{sent}");
+    assert!(!sent.contains("second about") && !sent.contains("Two."), "{sent}");
+}
+
+#[test]
+fn a_time_with_monot_0_that_cannot_be_read_hides_more_and_not_less() {
+    let (mut w, _) = rules_world("hidden-unread");
+    let p = Provider::start(vec![]);
+    extraction_on(&w, &p);
+    let file = w.home.join(".monot/hidden/S1.json");
+    let path = w.root.join("S1.jsonl");
+    let resume = |w: &mut World, off| {
+        w.off = off;
+        w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": path}));
+        fs::read_to_string(&file).unwrap()
+    };
+    let all = format!("[[1,{}]]", i64::MAX);
+    assert_eq!((resume(&mut w, true), resume(&mut w, false)), (all.clone(), all), "no transcript, so the end of the time is not known");
+    fs::write(&file, "[[").unwrap();
+    queue(&w, "S1", &[ago(6, user("first about the walrus")), ago(5, said("One.", None))], json!({"ended": true}));
+    assert_eq!(w.run(&["extract", "--job"], "").1, 0);
+    assert_eq!(p.requests().len(), 0, "a damaged file hides every turn");
+}
+
+#[test]
+fn a_worker_that_waits_reads_no_turn_made_with_monot_0_during_the_wait() {
+    let (mut w, _) = rules_world("hidden-wait");
+    let p = Provider::start(vec![answer(json!({"facts": []}))]);
+    extraction_on(&w, &p);
+    let first = [ago(6, user("first about the walrus")), ago(5, said("One.", None))];
+    let path = queue(&w, "S1", &first, json!({"ended": true}));
+    let run = fs::File::create(w.home.join(".monot/extract/run.lock")).unwrap();
+    run.lock().unwrap();
+    let mut worker = w.spawn(&["extract", "--job"]);
+    std::thread::sleep(Duration::from_millis(1000));
+    w.off = true;
+    w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": path}));
+    let secret = ago(4, user("second about the seal"));
+    fs::write(&path, format!("{}{secret}\n", fs::read_to_string(&path).unwrap())).unwrap();
+    drop(run);
+    assert!(worker.wait().unwrap().success());
+    let sent = input_of(&p, 0);
+    assert!(sent.contains("first about") && !sent.contains("second about"), "{sent}");
+}
+
+#[test]
+fn a_session_that_started_with_monot_0_gives_its_first_turns_to_no_call() {
+    let (mut w, repo) = rules_world("hidden-start");
+    w.memory(&repo, "walrus-header", "decision", OLD, "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![answer(json!({"ids": []})), answer(json!({"facts": []}))]);
+    picks_on(&w, &p);
+    w.off = true;
+    w.hook(&["handoff"], "S1", json!({}));
+    transcript(&w, "S1", &[ago(5, user("a secret plan for the seal")), ago(4, said("Two.", None))]);
+    w.off = false;
+    w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": w.root.join("S1.jsonl")}));
+    let ask = "why does the walrus export drop the header row today";
+    prompt(&w, "S1", "p1", ask);
+    assert_eq!(pick_line(&w, "p1")["skip"], Value::Null);
+    w.turn("S1", &[ago(0, user(ask)), said("Because of the seal.", None)], "");
+    assert_eq!(extracted_to_end(&w, "S1")["hidden"], 1);
+    let sent = [input_of(&p, 0), input_of(&p, 1)];
+    assert!(sent[0].contains("walrus-header") && sent[1].contains("Because of the seal."), "{sent:?}");
+    assert!(sent.iter().all(|s| !s.contains("secret plan") && !s.contains("Two.")), "{sent:?}");
 }
 
 #[test]
