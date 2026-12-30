@@ -562,7 +562,8 @@ fn a_codex_hooks_processes_get_no_claude_variable_and_get_the_path_of_codex() {
     program(&git, &format!("#!/bin/sh\nenv > '{}'/$$\nexit 1\n", dumps.display()));
     let bare = w.root.join("bare");
     fs::create_dir_all(bare.join(".git")).unwrap();
-    fs::write(bare.join(".git/config"), "").unwrap();
+    // Monot asks git for the remote only when the config can name one that it cannot read.
+    fs::write(bare.join(".git/config"), "[include]\n").unwrap();
     fs::create_dir_all(w.monot()).unwrap();
     fs::write(w.monot().join("extract.toml"), "pick = true\n").unwrap();
     for (k, v) in [
