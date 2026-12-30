@@ -53,6 +53,11 @@ const WIDE_PHRASES: [&str; 7] = ["everywhere", "every repo", "all repos", "every
 const MY_PHRASES: [&str; 3] = ["all my repos", "all my repositories", "all my projects"];
 /// One of these between a wider phrase and a limit phrase bounds the wider one, as in "everywhere in this repo".
 const BOUNDS: [&str; 5] = ["in", "of", "across", "inside", "within"];
+/// Words that join, compare or set apart two scopes. A quote that opens with a limit bounds the rest only when none follow.
+const JOINS: [&str; 21] = [
+    "and", "or", "but", "also", "too", "else", "except", "even", "not", "no", "only", "plus", "other", "beyond", "outside", "well",
+    "as", "like", "same", "mean", "actually",
+];
 /// Words that say how or for how long to follow a rule, not what it is about.
 const RULE_WORDS: &str = "a actually all also always an and any are as at be but by do does doesn don for from future i in instead is it just ll \
     m make me must my never no not now of on only or please prefer rather re run s session sessions should so t than that the then this to use \
@@ -1056,7 +1061,7 @@ fn store(run: Run) -> Result<Value, Fail> {
     let new_global = |f: &Fact| f.kind == "preference" && f.global && f.remembered.is_none();
     let has_global = facts.iter().any(new_global);
     // A global preference whose quote names no wider scope: it can be a correction of a rule of this repo.
-    let unwidened = |f: &Fact| new_global(f) && !widened(&words(&f.said));
+    let unwidened = |f: &Fact| new_global(f) && !widened(&f.said);
     // Every preference of the repo, so the call can see a rule on the same subject that no search would find.
     let rules: Vec<Candidate> = if has_rule || has_global {
         let live = |c: &Candidate| c.expires.is_empty() || c.expires.as_str() > today;
@@ -1245,7 +1250,7 @@ fn store(run: Run) -> Result<Value, Fail> {
     // A quote that names a wider scope makes a rule for every repo, which a replace of a rule of this repo would keep here.
     // So the call's text only rewrites that rule, and the fact is written as new in global/. A stale one stays refused.
     // A quote that also names a limit leaves the scope in doubt, so its replace stays in this repo.
-    let wide = |f: &Fact| new_global(f) && widened(&words(&f.said)) && named_limit(words(&f.said)).is_none();
+    let wide = |f: &Fact| new_global(f) && widened(&f.said) && named_limit(words(&f.said)).is_none();
     let mut converted: HashSet<String> = HashSet::new();
     for d in decided.iter_mut().filter(|d| d.action == "replace" && rule_text(&d.address).is_some()) {
         if facts.get(d.fact).is_some_and(|f| wide(f) && !stale(f, d)) {
@@ -1776,8 +1781,9 @@ fn words(text: &str) -> Vec<String> {
 /// does not bound.
 // ken: only the quote is read; a limit or a wider scope that the model leaves out of it is missed
 fn limit_of(said: &str) -> Option<&'static str> {
+    let opened = opened(said);
     let said = words(said);
-    if widened_by(&said, &WIDE_PHRASES) {
+    if !opened && widened_by(&said, &WIDE_PHRASES) {
         return None;
     }
     named_limit(said)
@@ -1789,8 +1795,25 @@ fn named_limit(said: Vec<String>) -> Option<&'static str> {
 }
 
 /// Whether a quote names a wider scope that no limit bounds.
-fn widened(said: &[String]) -> bool {
-    widened_by(said, &WIDE_PHRASES) || widened_by(said, &MY_PHRASES)
+fn widened(said: &str) -> bool {
+    let words = words(said);
+    !opened(said) && (widened_by(&words, &WIDE_PHRASES) || widened_by(&words, &MY_PHRASES))
+}
+
+/// Whether a limit opens the quote and bounds all of it, as in "In this repo, use tabs everywhere": the quote starts with a
+/// bound, a limit phrase, maybe "only", and a comma, and the rest is one clause of plain words with no word of `JOINS`.
+// ken: punctuation is the only clause mark read; any quote with more than this shape keeps the result of widened_by
+fn opened(said: &str) -> bool {
+    let said = said.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let Some((head, rest)) = said.split_once(',') else { return false };
+    let plain = |text: &str| text.chars().all(|c| c.is_alphanumeric() || c.is_whitespace());
+    let limit = |h: &[String]| LIMIT_PHRASES.iter().any(|p| words(p) == h);
+    let words_of_head = words(head);
+    let named = match words_of_head.split_first() {
+        Some((bound, rest)) if BOUNDS.contains(&bound.as_str()) => limit(rest) || rest.split_last().is_some_and(|(l, r)| l == "only" && limit(r)),
+        _ => false,
+    };
+    named && plain(head) && plain(rest) && !words(rest).iter().any(|w| JOINS.contains(&w.as_str()))
 }
 
 fn widened_by(said: &[String], wider: &[&'static str]) -> bool {
@@ -2799,8 +2822,8 @@ mod tests {
     #[test]
     fn a_wider_scope_can_say_my_but_a_limit_wins_over_it() {
         for wide in ["all my repos", "all my repositories", "all my projects"] {
-            assert!(widened(&words(&format!("Use tabs in {wide}"))), "{wide}");
-            assert!(!widened(&words(&format!("Use tabs in {wide} in this repo"))), "{wide}");
+            assert!(widened(&format!("Use tabs in {wide}")), "{wide}");
+            assert!(!widened(&format!("Use tabs in {wide} in this repo")), "{wide}");
             assert_eq!(limit_of(&format!("Use tabs only in this repo, not in {wide}")), Some("this repo"), "{wide}");
         }
     }
@@ -2811,6 +2834,9 @@ mod tests {
             ("Use tabs everywhere in this repo", "this repo"),
             ("Run the tests of every project in this repository", "this repository"),
             ("Use tabs everywhere across this codebase", "this codebase"),
+            ("In this repo, use tabs everywhere", "this repo"),
+            ("In this repository, run tests for every project before pushing", "this repository"),
+            ("In this repo only, use tabs in all repos", "this repo"),
         ] {
             assert_eq!(limit_of(said), Some(limit), "{said}");
         }
@@ -2821,6 +2847,29 @@ mod tests {
             "Use tabs in this repo and everywhere else from now on",
             "Not only in this repo, use tabs everywhere",
             "Use tabs everywhere in this repo and in every repo",
+            "In this repo and in every repo, use tabs",
+            "In this repo, use tabs everywhere else too",
+            "In this repo, and not only here, use tabs everywhere",
+            "In this repo, use tabs, but in every repo run tests",
+            "In this repo, use tabs, plus every project gets tests",
+            "In this repo as well as everywhere, use tabs",
+            "Within this codebase or any other, use tabs everywhere",
+            // A limit that only says where something happened, or that the rest turns down or compares, opens nothing.
+            "In this repo you skipped the linter again. Run it in every repo from now on.",
+            "In this task you broke main; from now on run tests in every repo before pushing",
+            "Within this task you did it right, do it this way everywhere",
+            "In this repo, as in every repo, use tabs",
+            "In this repo, like everywhere, use tabs",
+            "In this repo just like everywhere, use tabs",
+            "In this repo, same as all repos, run the tests before pushing",
+            "In this codebase, same rule as every repository: no force pushes",
+            "In this repo, I mean everywhere, use tabs",
+            "In this repo? No, use tabs everywhere",
+            "In this repo \u{2014} actually, everywhere \u{2014} use tabs",
+            "\"In this repo\" is wrong, use tabs everywhere",
+            "In this repo's CI you forgot clippy, run clippy in every repo",
+            "In this repo's style, use tabs everywhere",
+            "In this project, use tabs. Use them everywhere from now on",
         ] {
             assert_eq!(limit_of(said), None, "{said}");
         }

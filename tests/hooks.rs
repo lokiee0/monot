@@ -8812,6 +8812,18 @@ fn a_wider_phrase_beside_a_limit_leaves_the_preference_in_its_repo() {
 }
 
 #[test]
+fn a_limit_that_opens_the_quote_leaves_the_preference_in_its_repo() {
+    for (n, typed) in ["In this repo, use tabs everywhere", "In this repository, run tests for every project before pushing"].into_iter().enumerate() {
+        let (w, repo) = rules_world(&format!("limit-opens-{n}"));
+        let p = Provider::start(vec![answer(json!({"facts": [marked_global("repo-rule", typed)]}))]);
+        extraction_on(&w, &p);
+        let run = one_session(&w, "S1", &format!("{typed}."));
+        let global = memory_files(&w.home.join(".monot/global"));
+        assert_eq!((memory_files(&repo), global), (vec!["repo-rule.md".to_string()], vec![]), "{typed}: {run}");
+    }
+}
+
+#[test]
 fn a_quote_that_stops_before_an_exception_leaves_the_preference_in_its_repo() {
     let (w, repo) = rules_world("exception-after-quote");
     let p = Provider::start(vec![answer(json!({"facts": [marked_global("use-tabs", "Use tabs in this repo")]}))]);
