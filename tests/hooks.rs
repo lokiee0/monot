@@ -8354,6 +8354,20 @@ fn three_session_starts_offer_the_import_of_old_sessions() {
 }
 
 #[test]
+fn an_offer_starts_no_git_for_an_old_folder_whose_repo_has_no_remote() {
+    let w = World::new("import-offer-git");
+    w.branch("main");
+    let loose = w.repo("loose", None);
+    old_session(&w, "OLD", &loose.folder, "cli", &[("2026-01-10T09:00:00Z", user("use five retries")), ("2026-01-10T09:05:00Z", said("Done.", None))]);
+    let (git, log) = (w.root.join("bin/git"), w.root.join("git.log"));
+    put(&git, &format!("#!/bin/sh\necho \"$@\" >> '{}'\nexec /usr/bin/git \"$@\"\n", log.display()));
+    fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    w.hook(&["handoff"], "S1", json!({"source": "startup"}));
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("symbolic-ref") && !calls.contains("get-url"), "{calls}");
+}
+
+#[test]
 fn a_terminal_starts_the_import_of_its_folders_repo() {
     let w = World::new("import-terminal");
     let run = |args: &[&str], folder: &Path, monot: &str| {

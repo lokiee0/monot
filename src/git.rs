@@ -399,7 +399,13 @@ fn origin(common: &Path) -> Option<String> {
             (key.trim() == "url").then(|| value.trim().to_string())
         })
     });
+    // Only these can name a remote that the lines above miss. A start of git takes some ms, and an import offer comes here
+    // for each folder of the user's old sessions.
+    let unsure = config.is_none_or(|c| ["remote", "include", "worktreeconfig"].iter().any(|w| c.to_lowercase().contains(w)));
     parsed.or_else(|| {
+        if !unsure {
+            return None;
+        }
         let out = std::process::Command::new("git")
             .args(["remote", "get-url", "origin"])
             .current_dir(common)
@@ -475,6 +481,33 @@ mod tests {
         ] {
             assert_eq!(normalize(url), "github.com/someone/app");
         }
+    }
+
+    #[test]
+    fn origin_forms() {
+        let tmp = std::env::temp_dir().join(format!("monot-origin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        git(&tmp, &["init", "-q", "-b", "main"]);
+        let config = tmp.join(".git/config");
+        let base = fs::read_to_string(&config).unwrap();
+        let identity = |added: &str| {
+            fs::write(&config, format!("{base}{added}")).unwrap();
+            Repo::find(tmp.to_str().unwrap()).unwrap().identity
+        };
+        // A host that no `insteadOf` in the Git settings of a developer can rewrite.
+        let url = "https://git.example.invalid/someone/app.git";
+        fs::write(tmp.join(".git/more"), format!("[remote \"origin\"]\n\turl = {url}\n")).unwrap();
+        for added in [
+            format!("[remote \"origin\"]\n\turl = {url}\n"),
+            format!("[Remote \"origin\"]\n\tURL = {url}\n"),
+            format!("[remote.origin]\n\turl = {url}\n"),
+            "[include]\n\tpath = more\n".to_string(),
+        ] {
+            assert_eq!(identity(&added), "git.example.invalid/someone/app", "{added}");
+        }
+        assert_eq!(identity(""), format!("local{}", tmp.display()));
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
