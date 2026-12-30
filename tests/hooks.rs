@@ -50,6 +50,7 @@ struct World {
     plugin: Option<PathBuf>,
     /// The extraction worker waits and checks again; off, it exits after one pass, so no test waits on a poll.
     poll: bool,
+    off: bool,
     path: Option<PathBuf>,
     exe: PathBuf,
     /// Where the hook process itself runs, for the tests in which that matters.
@@ -77,6 +78,7 @@ impl World {
             entrypoint: "cli",
             plugin: None,
             poll: false,
+            off: false,
             path,
             cwd: None,
             exe: PathBuf::from(env!("CARGO_BIN_EXE_monot")),
@@ -123,6 +125,9 @@ impl World {
         }
         if !self.poll {
             cmd.env("MONOT_POLL", "0");
+        }
+        if self.off {
+            cmd.env("MONOT", "0");
         }
         if let Some(path) = &self.path {
             cmd.env("PATH", path);
@@ -5475,8 +5480,14 @@ fn extraction_on(w: &World, p: &Provider) {
 }
 
 /// A transcript line with a `timestamp` `mins` minutes ago.
-fn ago(mins: u64, mut line: Value) -> Value {
+fn ago(mins: u64, line: Value) -> Value {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - mins * 60;
+    stamped(secs * 1000, line)
+}
+
+/// A transcript line with the `timestamp` `ms`.
+fn stamped(ms: u64, mut line: Value) -> Value {
+    let secs = ms / 1000;
     let z = (secs / 86400) as i64 + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -5485,7 +5496,7 @@ fn ago(mins: u64, mut line: Value) -> Value {
     let mp = (5 * doy + 2) / 153;
     let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
     let (y, s) = (yoe + era * 400 + i64::from(m <= 2), secs % 86400);
-    line["timestamp"] = json!(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", s / 3600, s % 3600 / 60, s % 60));
+    line["timestamp"] = json!(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, s % 3600 / 60, s % 60, ms % 1000));
     line
 }
 
@@ -9482,6 +9493,30 @@ fn waiting_lines_become_rules_in_one_call_after_an_extraction() {
     let today: Value = serde_json::from_str(rows.lines().last().unwrap()).unwrap();
     assert_eq!(today["model_tokens"]["extraction"]["runs"], 2, "the session's extraction and the batch's call: {today}");
     assert_eq!((&today["extraction_runs"], &today["facts"]["new"]), (&json!(1), &json!(23)), "{today}");
+}
+
+#[test]
+fn what_was_asked_after_a_resume_with_monot_0_is_never_extracted() {
+    let (mut w, _) = rules_world("hidden");
+    let p = Provider::start(vec![answer(json!({"facts": []}))]);
+    extraction_on(&w, &p);
+    let first = [ago(5, user("first about the walrus")), said("One.", None)];
+    queue(&w, "S1", &first, json!({}));
+    let mut resume = |off| {
+        w.off = off;
+        w.hook(&["handoff"], "S1", json!({"source": "resume"}));
+        let entry = fs::read_to_string(w.home.join(".monot/extract/S1.json")).unwrap();
+        serde_json::from_str::<Value>(&entry).unwrap()["hidden"].clone()
+    };
+    let open = resume(true);
+    assert_eq!((open.as_array().unwrap().len(), &open[0][1], resume(true)), (1, &json!(i64::MAX), open.clone()), "a second start changes nothing");
+    let (from, until) = (open[0][0].as_u64().unwrap(), resume(false)[0][1].as_u64().unwrap());
+    let turns = [&first[..], &[stamped(from, user("second about the walrus")), said("Two.", None), stamped(until, user("third about the walrus")), said("Three.", None)]].concat();
+    transcript(&w, "S1", &turns);
+    assert_eq!(extracted_to_end(&w, "S1")["hidden"], 1);
+    let sent = input_of(&p, 0);
+    assert!(sent.contains("first about") && sent.contains("third about") && sent.contains("Three."), "{sent}");
+    assert!(!sent.contains("second about") && !sent.contains("Two."), "{sent}");
 }
 
 #[test]

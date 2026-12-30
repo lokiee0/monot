@@ -234,6 +234,9 @@ struct Entry {
     /// The branch of a Codex or OpenCode session at the end of its turns: the prompt time in ms and the branch, one pair for each change.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     branches: Vec<(i64, String)>,
+    /// When the session ran with `MONOT=0`: from and until, in ms. The last one has the end `i64::MAX` while it still does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hidden: Vec<(i64, i64)>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -361,6 +364,24 @@ pub fn follow(
 /// SessionEnd sets `ended`; a resumed session clears it, so it waits for its end or a quiet half hour again.
 pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
     change_entry(&entry_path(sid), |e| e.ended = ended)
+}
+
+/// A session in the queue goes on with `MONOT=0`, or without it again. No worker reads what the user asks in between.
+pub fn hide(sid: &str, on: bool) -> crate::Result<()> {
+    let path = entry_path(sid);
+    let open = |e: &Entry| e.hidden.last().is_some_and(|(_, until)| *until == i64::MAX);
+    if load(&path).is_none_or(|e| open(&e) == on) {
+        return Ok(());
+    }
+    change_entry(&path, |e| {
+        // OpenCode has no hook for a session start, and its prompt hook can run after the time that the prompt gets.
+        let head = e.opencode().then(|| opencode::head(Path::new(&e.transcript)).ok().flatten()).flatten();
+        let at = head.map_or(crate::now_ms() as i64, |h| h.last + 1);
+        match e.hidden.last_mut().filter(|_| !on) {
+            Some(last) => last.1 = at,
+            None => e.hidden.push((at, i64::MAX)),
+        }
+    })
 }
 
 /// Takes a session out of the queue, so no later worker reads it.
@@ -724,9 +745,14 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     if !plain {
         return Err(Fail::Strike("no repo identity".into()));
     }
-    let Source { turns, to, last_time } = if e.opencode() { read_rows(e)? } else { read_file(sid, e)? };
+    let Source { mut turns, to, last_time } = if e.opencode() { read_rows(e)? } else { read_file(sid, e)? };
+    let all = turns.len();
+    turns.retain(|(t, _)| !e.hidden.iter().any(|(from, until)| (*from..*until).contains(&t.at)));
     let split = first_new(&turns, e.cursor);
     let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": to, "model": s.model});
+    if turns.len() < all {
+        detail["hidden"] = json!(all - turns.len());
+    }
     if turns[split..].iter().all(|(t, _)| !t.real) {
         // A Codex file that gives no turn at all may be one that Monot cannot read yet, so its cursor waits.
         if split < turns.len() || e.codex() && turns.is_empty() {

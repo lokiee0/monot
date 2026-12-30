@@ -268,12 +268,14 @@ fn monot_off() -> bool {
     std::env::var("MONOT").as_deref() == Ok("0")
 }
 
-/// A session that the user keeps from Monot stays out of a later `monot import` too. `MONOT=0` never creates the home.
+/// A session that the user keeps from Monot stays out of a later `monot import` too, and one that is in the queue gives
+/// no worker what the user asks from now on. `MONOT=0` never creates the home.
 fn leave_out() {
     if !home().is_dir() {
         return;
     }
-    if let Err(e) = read_input().and_then(|input| extract::import::leave_out(&session_id(&input)?)) {
+    let keep = |sid: &str| extract::import::leave_out(sid).and(extract::hide(sid, true));
+    if let Err(e) = read_input().and_then(|input| keep(&session_id(&input)?)) {
         log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
     }
 }
@@ -405,6 +407,7 @@ fn opencode_hook(args: &[&str], started: u128) -> Result<()> {
                 }
             }
             if args == ["recall"] {
+                extract::hide(&sid, false)?;
                 recall(started)?;
             }
         }
@@ -734,6 +737,7 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
     sweep();
     if source == "resume" {
         extract::mark_ended(sid, false)?;
+        extract::hide(sid, false)?;
     }
     Ok(text)
 }
