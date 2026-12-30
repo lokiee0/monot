@@ -248,6 +248,11 @@ impl Entry {
     fn opencode(&self) -> bool {
         self.coding_agent == "opencode"
     }
+
+    /// The user turned Monot off in the OpenCode session, or nothing can say that they did not.
+    fn off(&self) -> bool {
+        self.opencode() && opencode::off(Path::new(&self.transcript)).unwrap_or(true)
+    }
 }
 
 fn entry_path(sid: &str) -> PathBuf {
@@ -444,8 +449,7 @@ pub fn work() -> crate::Result<()> {
             None => {
                 one_run.lock()?;
                 // The wait can take minutes, and the user can turn Monot off or change the login in that time.
-                let path = Path::new(&e.transcript);
-                if e.opencode() && (opencode::off(path).unwrap_or(true) || opencode::model_of(path).ok() != own_model) {
+                if e.off() || e.opencode() && opencode::model_of(Path::new(&e.transcript)).ok() != own_model {
                     one_run.unlock()?;
                     tried.remove(&sid);
                     continue;
@@ -1023,7 +1027,9 @@ fn store(run: Run) -> Result<Value, Fail> {
         || !(facts.is_empty() || given.is_empty() && rules.is_empty())
         || !flagged.is_empty()
         || waiting.is_some() && !facts.is_empty();
-    let mut decided = if compared {
+    // A model call can take minutes, and the user can turn Monot off in that time. The waiting lines are of other sessions.
+    let mut off = waiting.is_none() && e.off();
+    let mut decided = if compared && !off {
         let correcting = has_global && !rules.is_empty();
         let with_rules = has_rule || correcting;
         let mut text = if imported { import::merge_system(with_rules, waiting.is_some()) } else { merge_system(!flagged.is_empty(), with_rules) };
@@ -1044,6 +1050,12 @@ fn store(run: Run) -> Result<Value, Fail> {
 
     // Held to the end of the run: every check below reads a memory that no other process changes before the write.
     let _lock = memory_lock(&home).map_err(Fail::Stop)?;
+    off = off || waiting.is_none() && e.off();
+    if off {
+        detail["skip"] = json!("off");
+        detail["to"] = json!(e.cursor);
+        return Ok(detail);
+    }
     // A waiting line that left the file during the call was dropped by the person, so it becomes no rule.
     let gone: HashSet<usize> = waiting.as_ref().map_or_else(HashSet::new, |(list, lines)| {
         let left = fs::read_to_string(list).unwrap_or_default();

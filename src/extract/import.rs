@@ -466,10 +466,6 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
                 continue;
             }
         };
-        // The user can turn Monot off in a session while this reads.
-        if o.session.opencode.is_some() && opencode::off(&o.session.path).unwrap_or(true) {
-            continue;
-        }
         out.own.extend(own_words(&turns));
         out.rows.extend(rows(sid, &turns, &o.folder, read.get(sid).copied().unwrap_or(i64::MAX), scanner));
     }
@@ -519,7 +515,10 @@ fn import(repo: &git::Repo, input: &Value) -> Result<(Value, String), Fail> {
     let before = state().read;
     let found = find(identity, current, &before, s.extract, own.as_deref());
     let scanner = scan::Scanner::new();
-    let List { rows, own, read } = list(&found.old, &before, LIST_CHARS, &scanner);
+    let List { mut rows, own, read } = list(&found.old, &before, LIST_CHARS, &scanner);
+    // The user can turn Monot off in an old session while this reads the sessions, and while the model answers.
+    let off = |r: &Row| crate::opencode() && opencode::off(&opencode::transcript_of(&r.sid)).unwrap_or(true);
+    rows.retain(|r| !off(r));
     let left = found.old.iter().filter(|o| read.get(&o.session.id) != Some(&0)).count();
     let sessions = rows.iter().map(|r| &r.sid).collect::<HashSet<_>>().len();
     let mut line = json!({"event": "import", "sessions": sessions, "entries": rows.len(), "left": left,
@@ -550,6 +549,9 @@ fn import(repo: &git::Repo, input: &Value) -> Result<(Value, String), Fail> {
             // The newest entry about a fact dates it; one without a usable number counts as the oldest.
             let named = || lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?));
             let row = named().max_by_key(|r| r.at).unwrap_or(oldest);
+            if named().chain([row]).any(off) {
+                continue;
+            }
             let handed: Vec<_> = named().flat_map(|r| r.handed.iter().cloned()).collect();
             let Some(mut f) = screen.fact(v, &own, &scanner).filter(|_| screen.adopted(v, &own, &handed)) else { continue };
             if f.kind == "state" && index::expires_from((row.at / 1000) as u64).as_str() <= today {

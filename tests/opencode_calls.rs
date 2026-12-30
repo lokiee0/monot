@@ -266,6 +266,30 @@ fn a_session_that_is_turned_off_while_its_worker_or_its_pick_waits_goes_to_no_mo
 }
 
 #[test]
+fn a_session_that_is_turned_off_during_a_model_call_saves_nothing_more() {
+    for turned_off_in in [1, 2] {
+        let w = world(&format!("off-call-{turned_off_in}"));
+        // A memory like the new fact, so the worker makes a second call to compare them.
+        w.memory(&format!("repos/{APP}"), "walrus-dump", "gotcha", "The walrus dump in src/walrus.py waits for a flush", "Flush it.");
+        w.live(S1, 0, ASK, ANSWER);
+        let mut calls = 0;
+        w.plugin(&["extract", "--job", "--opencode"], &Value::Null, |_| {
+            calls += 1;
+            if calls == turned_off_in {
+                w.hook("off", S1, json!({}));
+            }
+            match calls {
+                1 => facts(&[fact("walrus-dump-blank", "The walrus dump in src/walrus.py is blank without a flush.")]),
+                _ => json!({"text": r#"{"decisions": []}"#}),
+            }
+        });
+        let line = &w.log_of("extract")[0];
+        assert_eq!((calls, &line["skip"], &line["to"]), (turned_off_in, &json!("off"), &json!(0)), "{line}");
+        assert!(!w.monot().join(format!("repos/{APP}/walrus-dump-blank.md")).exists(), "{line}");
+    }
+}
+
+#[test]
 fn a_database_that_cannot_be_reached_now_keeps_its_place_in_the_queue() {
     use std::os::unix::fs::PermissionsExt;
     let mut w = world("unreachable");
@@ -287,7 +311,7 @@ fn a_database_that_cannot_be_reached_now_keeps_its_place_in_the_queue() {
 }
 
 #[test]
-fn an_import_sends_no_session_that_is_turned_off_while_it_looks_for_the_old_ones() {
+fn an_import_takes_nothing_from_a_session_that_is_turned_off_while_it_runs() {
     let w = world("import-off");
     let [off, kept] = [(10, "PLANTED-OFF"), (11, "make the walrus dump flush twice")].map(|(n, ask)| {
         let sid = format!("ses_000000000000000000000001{n}");
@@ -300,9 +324,16 @@ fn an_import_sends_no_session_that_is_turned_off_while_it_looks_for_the_old_ones
     let input = lines.iter().find(|l| l["job"] == json!(["import", "--job"])).unwrap()["input"].clone();
     // The import has listed the sessions when it looks for this one in the queue, and there it waits.
     let queue = w.monot().join(format!("extract/{kept}.json"));
+    let answer = json!({"facts": [{"lines": [1], "type": "decision", "name": "walrus-flush", "description": "The walrus dump flushes twice",
+                                   "body": "The walrus dump flushes twice.", "scope": "repo", "said": "", "unchecked": false, "directs": false}]});
     assert!(std::process::Command::new("mkfifo").arg(&queue).status().unwrap().success());
     let calls = std::thread::scope(|s| {
-        let import = s.spawn(|| w.plugin(&["import", "--job", "--opencode"], &input, |_| facts(&[])));
+        let import = s.spawn(|| {
+            w.plugin(&["import", "--job", "--opencode"], &input, |_| {
+                w.hook("off", &kept, json!({}));
+                json!({"text": answer.to_string()})
+            })
+        });
         let held = fs::File::create(&queue).unwrap();
         fs::remove_file(&queue).unwrap();
         w.hook("off", &off, json!({}));
@@ -311,6 +342,8 @@ fn an_import_sends_no_session_that_is_turned_off_while_it_looks_for_the_old_ones
     });
     let sent = prompt_of(&calls[0]);
     assert!(sent.contains("make the walrus dump flush twice") && !sent.contains("PLANTED"), "{sent}");
+    assert_eq!(w.log_of("import")[0]["proposed"], 1);
+    assert!(!w.monot().join(format!("repos/{APP}/walrus-flush.md")).exists());
 }
 
 #[test]
