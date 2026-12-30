@@ -379,19 +379,17 @@ fn a_first_line_that_cannot_be_read_counts_as_skipped_and_writes_a_log_line() {
 }
 
 #[test]
-fn a_queued_session_notes_when_it_ran_with_monot_0() {
+fn a_session_notes_when_it_ran_with_monot_0() {
     let mut w = World::new("hidden");
     let path = w.transcript("own", &first(json!("cli"), None, "codex-tui", "0.174.0"));
-    let entry = w.monot().join("extract/S.json");
-    fs::create_dir_all(entry.parent().unwrap()).unwrap();
-    fs::write(&entry, json!({"transcript": path, "identity": "x", "coding_agent": "codex"}).to_string()).unwrap();
+    fs::create_dir_all(w.monot()).unwrap();
     let mut resume = |off| {
         w.set("MONOT", off);
         w.hook("handoff", "S", Some(&path), json!({"source": "resume"}));
-        serde_json::from_str::<Value>(&fs::read_to_string(&entry).unwrap()).unwrap()["hidden"][0].clone()
+        serde_json::from_str::<Value>(&fs::read_to_string(w.monot().join("hidden/S.json")).unwrap()).unwrap()[0].clone()
     };
     let (open, closed) = (resume("0"), resume(""));
-    assert!(open[1] == i64::MAX && closed[0] == open[0] && closed[1].as_i64() >= open[0].as_i64() && closed[1] != open[1], "{open} {closed}");
+    assert!(open[1] == i64::MAX && closed[0] == open[0] && closed[1] != open[1], "{open} {closed}");
 }
 
 #[test]

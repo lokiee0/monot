@@ -5480,14 +5480,8 @@ fn extraction_on(w: &World, p: &Provider) {
 }
 
 /// A transcript line with a `timestamp` `mins` minutes ago.
-fn ago(mins: u64, line: Value) -> Value {
+fn ago(mins: u64, mut line: Value) -> Value {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - mins * 60;
-    stamped(secs * 1000, line)
-}
-
-/// A transcript line with the `timestamp` `ms`.
-fn stamped(ms: u64, mut line: Value) -> Value {
-    let secs = ms / 1000;
     let z = (secs / 86400) as i64 + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -5496,7 +5490,7 @@ fn stamped(ms: u64, mut line: Value) -> Value {
     let mp = (5 * doy + 2) / 153;
     let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
     let (y, s) = (yoe + era * 400 + i64::from(m <= 2), secs % 86400);
-    line["timestamp"] = json!(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, s % 3600 / 60, s % 60, ms % 1000));
+    line["timestamp"] = json!(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", s / 3600, s % 3600 / 60, s % 60));
     line
 }
 
@@ -9500,19 +9494,21 @@ fn what_was_asked_after_a_resume_with_monot_0_is_never_extracted() {
     let (mut w, _) = rules_world("hidden");
     let p = Provider::start(vec![answer(json!({"facts": []}))]);
     extraction_on(&w, &p);
-    let first = [ago(5, user("first about the walrus")), said("One.", None)];
+    let first = [ago(6, user("first about the walrus")), ago(5, said("One.", None))];
     queue(&w, "S1", &first, json!({}));
-    let mut resume = |off| {
+    let path = w.root.join("S1.jsonl");
+    let resume = |w: &mut World, off| {
         w.off = off;
-        w.hook(&["handoff"], "S1", json!({"source": "resume"}));
-        let entry = fs::read_to_string(w.home.join(".monot/extract/S1.json")).unwrap();
-        serde_json::from_str::<Value>(&entry).unwrap()["hidden"].clone()
+        w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": path}));
+        serde_json::from_str::<Value>(&fs::read_to_string(w.home.join(".monot/hidden/S1.json")).unwrap()).unwrap()
     };
-    let open = resume(true);
-    assert_eq!((open.as_array().unwrap().len(), &open[0][1], resume(true)), (1, &json!(i64::MAX), open.clone()), "a second start changes nothing");
-    let (from, until) = (open[0][0].as_u64().unwrap(), resume(false)[0][1].as_u64().unwrap());
-    let turns = [&first[..], &[stamped(from, user("second about the walrus")), said("Two.", None), stamped(until, user("third about the walrus")), said("Three.", None)]].concat();
-    transcript(&w, "S1", &turns);
+    let open = resume(&mut w, true);
+    assert_eq!((open.as_array().unwrap().len(), &open[0][1], resume(&mut w, true)), (1, &json!(i64::MAX), open.clone()), "a second start changes nothing");
+    let second = [ago(4, user("second about the walrus")), ago(3, said("Two.", None))];
+    transcript(&w, "S1", &[&first[..], &second].concat());
+    let closed = resume(&mut w, false);
+    assert!(closed[0][0] == open[0][0] && closed[0][1] != open[0][1], "{closed}");
+    transcript(&w, "S1", &[&first[..], &second, &[ago(2, user("third about the walrus")), ago(1, said("Three.", None))]].concat());
     assert_eq!(extracted_to_end(&w, "S1")["hidden"], 1);
     let sent = input_of(&p, 0);
     assert!(sent.contains("first about") && sent.contains("third about") && sent.contains("Three."), "{sent}");
@@ -9524,16 +9520,15 @@ fn a_worker_that_waits_reads_no_turn_made_with_monot_0_during_the_wait() {
     let (mut w, _) = rules_world("hidden-wait");
     let p = Provider::start(vec![answer(json!({"facts": []}))]);
     extraction_on(&w, &p);
-    let first = [ago(5, user("first about the walrus")), said("One.", None)];
+    let first = [ago(6, user("first about the walrus")), ago(5, said("One.", None))];
     let path = queue(&w, "S1", &first, json!({"ended": true}));
     let run = fs::File::create(w.home.join(".monot/extract/run.lock")).unwrap();
     run.lock().unwrap();
     let mut worker = w.spawn(&["extract", "--job"]);
     std::thread::sleep(Duration::from_millis(1000));
     w.off = true;
-    w.hook(&["handoff"], "S1", json!({"source": "resume"}));
-    let entry: Value = serde_json::from_str(&fs::read_to_string(w.home.join(".monot/extract/S1.json")).unwrap()).unwrap();
-    let secret = stamped(entry["hidden"][0][0].as_u64().unwrap(), user("second about the seal"));
+    w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": path}));
+    let secret = ago(4, user("second about the seal"));
     fs::write(&path, format!("{}{secret}\n", fs::read_to_string(&path).unwrap())).unwrap();
     drop(run);
     assert!(worker.wait().unwrap().success());
@@ -9549,9 +9544,9 @@ fn a_session_that_started_with_monot_0_gives_its_first_turns_to_no_call() {
     picks_on(&w, &p);
     w.off = true;
     w.hook(&["handoff"], "S1", json!({}));
-    transcript(&w, "S1", &[ago(5, user("a secret plan for the seal")), said("Two.", None)]);
+    transcript(&w, "S1", &[ago(5, user("a secret plan for the seal")), ago(4, said("Two.", None))]);
     w.off = false;
-    w.hook(&["handoff"], "S1", json!({"source": "resume"}));
+    w.hook(&["handoff"], "S1", json!({"source": "resume", "transcript_path": w.root.join("S1.jsonl")}));
     let ask = "why does the walrus export drop the header row today";
     prompt(&w, "S1", "p1", ask);
     assert_eq!(pick_line(&w, "p1")["skip"], Value::Null);

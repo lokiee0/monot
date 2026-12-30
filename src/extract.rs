@@ -234,9 +234,6 @@ struct Entry {
     /// The branch of a Codex or OpenCode session at the end of its turns: the prompt time in ms and the branch, one pair for each change.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     branches: Vec<(i64, String)>,
-    /// When the session ran with `MONOT=0`: from and until, in ms. The last one has the end `i64::MAX` while it still does.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    hidden: Vec<(i64, i64)>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -316,9 +313,8 @@ fn change_entry(path: &Path, change: impl FnOnce(&mut Entry)) -> crate::Result<(
 }
 
 /// Ticket 17: only the capture writer creates a session's entry, so a skipped session never enters the queue. A
-/// session outside a repo is never extracted (ticket 21): most of its facts would have no repo to go to. `at` is the time
-/// of the prompt that brings the session here, and with `MONOT=0` none before it did.
-pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo, at: i64) -> crate::Result<()> {
+/// session outside a repo is never extracted (ticket 21): most of its facts would have no repo to go to.
+pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo) -> crate::Result<()> {
     let path = entry_path(sid);
     if path.exists() || transcript.is_empty() {
         return Ok(());
@@ -334,7 +330,6 @@ pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo, at: i64) -> crate:
                 .unwrap_or_default(),
             folder: repo.folder.display().to_string(),
             coding_agent: record::coding_agent().into(),
-            hidden: if import::left_out(sid) { vec![(0, at.max(1))] } else { vec![] },
             ..Default::default()
         },
     )
@@ -368,39 +363,42 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
     change_entry(&entry_path(sid), |e| e.ended = ended)
 }
 
-/// A session in the queue goes on with `MONOT=0`, or without it again. No worker reads what the user asks in between.
-pub fn hide(sid: &str, on: bool) -> crate::Result<()> {
-    let path = entry_path(sid);
-    let done = |e: &Entry| e.hidden.last().is_some_and(|(_, until)| *until == i64::MAX) == on;
-    if load(&path).is_none_or(|e| done(&e)) {
-        return Ok(());
-    }
-    change_entry(&path, |e| {
-        // Another hook of the session can do this first.
-        if done(e) {
-            return;
-        }
-        // OpenCode has no hook for a session start, and its prompt hook can run after the time that the prompt gets.
-        let head = e.opencode().then(|| opencode::head(Path::new(&e.transcript)).ok().flatten()).flatten();
-        let at = head.map_or(crate::now_ms() as i64, |h| h.last + 1);
-        match e.hidden.last_mut().filter(|_| !on) {
-            Some(last) => last.1 = at,
-            None => e.hidden.push((at, i64::MAX)),
-        }
-    })
+fn hidden_path(sid: &str) -> PathBuf {
+    crate::home().join("hidden").join(format!("{sid}.json"))
 }
 
-/// Takes out what the user asked while the session ran with `MONOT=0`, and says how many turns that were. Called after
-/// the read of the turns, so that a session which goes on with `MONOT=0` during a wait hides them too.
-pub fn leave_hidden(sid: &str, turns: &mut Vec<(Turn, usize)>) -> usize {
-    let hidden = match load(&entry_path(sid)) {
-        Some(e) => e.hidden,
-        // A pick can run before the session has an entry.
-        None if import::left_out(sid) => vec![(0, i64::MAX)],
-        None => vec![],
+/// When the session ran with `MONOT=0`: from and until, in ms. The last one ends at `i64::MAX` while it still does.
+fn hidden(sid: &str) -> Vec<(i64, i64)> {
+    fs::read_to_string(hidden_path(sid)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// The session goes on with `MONOT=0`, or without it again. No model call gets what the user asks in between. A hook can
+/// run after the time that a prompt gets, so the end of the session's last content counts and not the time now.
+pub fn hide(sid: &str, transcript: &str, on: bool) -> crate::Result<()> {
+    let mut times = hidden(sid);
+    if times.last().is_some_and(|(_, until)| *until == i64::MAX) == on {
+        return Ok(());
+    }
+    let path = Path::new(transcript);
+    let last = match record::coding_agent() {
+        "codex" => codex_quiet_clock(path),
+        "opencode" => opencode::head(path)?.map_or(0, |h| h.last),
+        _ => fs::metadata(path).map_or(0, |meta| quiet_clock(path, &meta)),
     };
-    let all = turns.len();
-    turns.retain(|(t, _)| !hidden.iter().any(|(from, until)| (*from..*until).contains(&t.at)));
+    match times.last_mut().filter(|_| !on) {
+        Some(open) => open.1 = last + 1,
+        None => times.push((last + 1, i64::MAX)),
+    }
+    crate::create_private_dir(&crate::home().join("hidden"))?;
+    Ok(crate::write_atomic(&hidden_path(sid), &serde_json::to_string(&times)?)?)
+}
+
+/// Takes out what the user asked while the session ran with `MONOT=0`, and says how many turns that were. A turn without
+/// a time can be one of them. Called after the read of the turns, so that a session which goes on with `MONOT=0` during
+/// a wait hides them too.
+pub fn leave_hidden(sid: &str, turns: &mut Vec<(Turn, usize)>) -> usize {
+    let (hidden, all) = (hidden(sid), turns.len());
+    turns.retain(|(t, _)| !hidden.iter().any(|(from, until)| t.at == 0 || (*from..*until).contains(&t.at)));
     all - turns.len()
 }
 

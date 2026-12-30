@@ -268,16 +268,24 @@ fn monot_off() -> bool {
     std::env::var("MONOT").as_deref() == Ok("0")
 }
 
-/// A session that the user keeps from Monot stays out of a later `monot import` too, and one that is in the queue gives
-/// no worker what the user asks from now on. `MONOT=0` never creates the home.
+/// A session that the user keeps from Monot stays out of a later `monot import` too, and gives no model call what the user
+/// asks from now on. `MONOT=0` never creates the home.
 fn leave_out() {
     if !home().is_dir() {
         return;
     }
-    let keep = |sid: &str| extract::import::leave_out(sid).and(extract::hide(sid, true));
-    if let Err(e) = read_input().and_then(|input| keep(&session_id(&input)?)) {
+    let keep = || {
+        let input = read_input()?;
+        let sid = session_id(&input)?;
+        extract::import::leave_out(&sid).and(hide(&input, &sid, true))
+    };
+    if let Err(e) = keep() {
         log(json!({"event": "error", "cmd": "handoff", "error": e.to_string()}));
     }
+}
+
+fn hide(input: &Value, sid: &str, on: bool) -> Result<()> {
+    extract::hide(sid, input["transcript_path"].as_str().unwrap_or(""), on)
 }
 
 /// A Codex hook does nothing in a session that the first line of its transcript skips, except that the session start
@@ -407,7 +415,7 @@ fn opencode_hook(args: &[&str], started: u128) -> Result<()> {
                 }
             }
             if args == ["recall"] {
-                extract::hide(&sid, false)?;
+                hide(&input, &sid, false)?;
                 recall(started)?;
             }
         }
@@ -737,7 +745,7 @@ fn begin(input: &Value, sid: &str) -> Result<Option<String>> {
     sweep();
     if source == "resume" {
         extract::mark_ended(sid, false)?;
-        extract::hide(sid, false)?;
+        hide(input, sid, false)?;
     }
     Ok(text)
 }
@@ -1452,7 +1460,7 @@ fn capture_job() -> Result<()> {
     let repo = git::Repo::find(job["cwd"].as_str().unwrap_or(""));
     let head = repo.as_ref().map_or(Ok(None), git::Repo::branch);
     if let Some(repo) = &repo {
-        extract::enqueue(&sid, path, repo, turn.at)?;
+        extract::enqueue(&sid, path, repo)?;
         if !claude_code() {
             // End the last known branch even when Git failed. Otherwise history
             // attributes this turn to the preceding task.
