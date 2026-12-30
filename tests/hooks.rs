@@ -9039,7 +9039,7 @@ fn the_dedupe_call_is_told_what_to_do_with_a_wider_scope_in_other_words() {
     let decided = vec![verdict(0, "new", ""), graph_rule("reconcile")];
     let p = replaced_for_every_repository("all-of-my", "use search_graph from now on in all of my repositories", decided);
     let system = system_of(&p, 1);
-    assert!(system.contains("When the quote of a fact marked global names a wider scope, such as \"in every repository\", the fact is a global rule and not a second rule of this repository: decide it against the memories whose address starts with global/ first. Replace the one on the same subject, skip the fact when one already states it, and decide it as new when there is none, also when a rule of this repository states it. Then add a reconcile decision for each rule of this repository that the fact contradicts, and give that rule no replace. The rules on newer and flagged memories still apply, and a fact on a new subject needs no reconcile."), "{system}");
+    assert!(system.contains("When the quote of a fact marked global names a wider scope, such as \"in every repository\", the fact is a global rule and not a second rule of this repository: decide it on its own against the memories whose address starts with global/. Replace the one on the same subject, skip the fact when one already states it, and decide it as new when there is none, also when a rule of this repository states it. Then add a reconcile decision for each rule of this repository that the fact contradicts, and give that rule no replace. When two such facts change one rule of this repository, give it one reconcile that holds both, and do not skip a fact only because that reconcile holds it. The rules on newer and flagged memories still apply."), "{system}");
 }
 
 #[test]
@@ -9127,6 +9127,40 @@ fn a_second_wide_preference_in_the_rewrite_of_a_repos_rule_is_saved_too() {
         assert_eq!(memory_files(&global), saved, "{name}: {:?}", log_of(&a, "dedupe"));
         assert!(read(&repo, "shipment-search").contains(both), "{name}");
         assert!(habit_list(&b, "B1", "startup").unwrap().contains("vendor"), "{name}");
+    }
+
+    // The call can also write both as new, with one combined reconcile on either of them.
+    for (name, reconciling) in [("new-first-reconciles", 0), ("new-second-reconciles", 1)] {
+        let (a, _, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", OLD, old, old);
+        let vendor = with(marked_global("skip-vendor", second), "description", "Exclude vendor files from searches");
+        let mut reconcile = with(with(graph_rule("reconcile"), "description", both), "body", both);
+        reconcile["fact"] = json!(reconciling);
+        let decided = vec![verdict(0, "new", ""), verdict(1, "new", ""), reconcile];
+        let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(EVERYWHERE), vendor]})), answer(json!({"decisions": decided}))]);
+        extraction_on(&a, &p);
+        one_session(&a, "S1", &format!("{EVERYWHERE}. {second}."));
+        let saved = vec!["search-with-graph.md".to_string(), "skip-vendor.md".to_string()];
+        assert_eq!(memory_files(&global), saved, "{name}: {:?}", log_of(&a, "dedupe"));
+        assert!(read(&repo, "shipment-search").contains(both), "{name}");
+    }
+
+    // A second fact that ranks below the person's rule is not saved: its quote shares no word with its text.
+    let ignore = "Ignore vendor files in all my repositories";
+    let dependencies = "Use search_graph and exclude third-party dependencies";
+    for (name, graph) in [("weaker-second", 0), ("weaker-first", 1)] {
+        let (a, _, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", &format!("{OLD}by: you\n"), old, old);
+        let weaker = with(with(marked_global("skip-third-party", ignore), "description", "Exclude third-party dependencies"), "body", "Exclude third-party dependencies.");
+        let mut facts = vec![graph_everywhere(EVERYWHERE), weaker];
+        facts.rotate_left(graph);
+        let mut rewrite = with(with(graph_rule("replace"), "description", dependencies), "body", dependencies);
+        rewrite["fact"] = json!(graph);
+        let decided = vec![rewrite, verdict(1 - graph, "skip", &format!("{APP}/shipment-search"))];
+        let p = Provider::start(vec![answer(json!({"facts": facts})), answer(json!({"decisions": decided}))]);
+        extraction_on(&a, &p);
+        one_session(&a, "S1", &format!("{EVERYWHERE}. {ignore}."));
+        assert_eq!(memory_files(&global), ["search-with-graph.md"], "{name}: {:?}", log_of(&a, "dedupe"));
     }
 }
 
