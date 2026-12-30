@@ -8990,6 +8990,209 @@ fn a_correction_for_every_repository_reaches_the_second_repo() {
     }
 }
 
+const EVERYWHERE: &str = "use search_graph from now on in all my repositories";
+
+/// The new rule as extraction proposes it for every repository, with `said` as its quote.
+fn graph_everywhere(said: &str) -> Value {
+    let rule = "Use search_graph to search code";
+    with(with(with(with(global_grep(), "name", "search-with-graph"), "description", rule), "body", rule), "said", said)
+}
+
+/// Repo A holds a grep rule. The person types `typed`, which is also the quote, and the dedupe reply is `decided`. The new
+/// rule is global, and A's rule no longer names grep.
+fn replaced_for_every_repository(name: &str, typed: &str, decided: Vec<Value>) -> Provider {
+    let (a, b, repo, global) = scoped_repos(name);
+    let old = "For this task use grep to search code";
+    a.memory(&repo, "shipment-search", "preference", OLD, old, &format!("{old}."));
+    let rule = "Use search_graph to search code";
+    let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(typed)]})), answer(json!({"decisions": decided}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("Actually, {typed}."));
+    let files = (memory_files(&repo), memory_files(&global));
+    assert_eq!(files, (vec!["shipment-search.md".to_string()], vec!["search-with-graph.md".to_string()]), "{name}: {:?}", log_of(&a, "dedupe"));
+    assert!(!read(&repo, "shipment-search").contains("grep"), "{name}");
+    for (world, sid) in [(&a, "A1"), (&b, "B1")] {
+        let list = habit_list(world, sid, "startup").unwrap();
+        assert!(list.contains(&format!("\n- global/search-with-graph: {rule}")) && !list.contains("grep"), "{name}: {list}");
+    }
+    p
+}
+
+fn graph_rule(action: &str) -> Value {
+    with(rewrite_of(0, action, "shipment-search"), "description", "Use search_graph in this repo")
+}
+
+#[test]
+fn a_replace_of_a_repos_rule_keeps_no_rule_for_every_repository_in_that_repo() {
+    for (name, typed) in [
+        ("every-project", "use search_graph from now on. I want this in every project, not only this one"),
+        ("all-my-repositories", "use search_graph from now on in all my repositories"),
+    ] {
+        replaced_for_every_repository(name, typed, vec![graph_rule("replace")]);
+    }
+    let decided = vec![verdict(0, "new", ""), graph_rule("reconcile")];
+    replaced_for_every_repository("new-and-reconcile", "use search_graph from now on in all my repositories", decided);
+}
+
+#[test]
+fn the_dedupe_call_is_told_what_to_do_with_a_wider_scope_in_other_words() {
+    let decided = vec![verdict(0, "new", ""), graph_rule("reconcile")];
+    let p = replaced_for_every_repository("all-of-my", "use search_graph from now on in all of my repositories", decided);
+    let system = system_of(&p, 1);
+    assert!(system.contains("When the quote of a fact marked global names a wider scope, such as \"in every repository\", the fact is a global rule and not a second rule of this repository: decide it on its own against the memories whose address starts with global/. Replace the one on the same subject, skip the fact when one already states it, and decide it as new when there is none, also when a rule of this repository states it. Then add a reconcile decision for each rule of this repository that the fact contradicts, and give that rule no replace. When two such facts change one rule of this repository, give it one reconcile that holds both, and do not skip a fact only because that reconcile holds it. The rules on newer and flagged memories still apply."), "{system}");
+}
+
+#[test]
+fn a_wide_preference_is_decided_with_every_rule_of_its_repo() {
+    let (a, b, repo, global) = scoped_repos("wide-with-rules");
+    // No search finds this rule: it shares no word with the new one.
+    a.memory(&repo, "lookup", "preference", OLD, "Look up symbols via grep", "Look up symbols via grep.");
+    a.memory(&global, "search-tool", "preference", OLD, "Search code with ripgrep", "Search code with ripgrep.");
+    let rewrite = |action: &str, address: &str, text: &str| json!({"fact": 0, "action": action, "address": address, "description": text, "body": text});
+    let decided = vec![
+        rewrite("replace", "global/search-tool", "Search code with search_graph"),
+        rewrite("reconcile", &format!("{APP}/lookup"), "Look up symbols via search_graph"),
+    ];
+    let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(EVERYWHERE)]})), answer(json!({"decisions": decided}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("{EVERYWHERE}."));
+    let (system, input) = (system_of(&p, 1), input_of(&p, 1));
+    assert!(system.contains("\n\nA fact marked global reaches every repository"), "{system}");
+    assert!(input.contains("/lookup [preference]") && input.contains(&format!("\nQuote: {EVERYWHERE}\n")), "{input}");
+    assert_eq!((memory_files(&repo), memory_files(&global)), (vec!["lookup.md".to_string()], vec!["search-tool.md".to_string()]));
+    assert!(!read(&repo, "lookup").contains("grep"), "{:?}", log_of(&a, "dedupe"));
+    let there = habit_list(&b, "B1", "startup").unwrap();
+    assert!(there.contains("\n- global/search-tool: Search code with search_graph") && !there.contains("ripgrep"), "{there}");
+}
+
+#[test]
+fn a_wide_preference_older_than_its_repos_rule_is_saved_for_no_repository() {
+    let second = "Exclude vendor files in all my repositories";
+    let old = "Use grep to search code";
+    let source = "source: E0 2026-02-01T00:00:00.000Z\nby: you\n";
+    // The vendor session is older than the rule. The model skips it onto the rule, as it does with a fact that is out of date.
+    for (name, day, saved) in [("wide-old-import", "2026-01-12", vec![]), ("wide-recent-import", "2026-03-10", vec!["search-with-graph.md"])] {
+        let (a, _, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", source, old, old);
+        fs::File::options().write(true).open(repo.join("shipment-search.md")).unwrap().set_modified(chrono("2026-02-01")).unwrap();
+        for (sid, day, typed) in [("VENDOR", "2026-01-10", second), ("GRAPH", day, EVERYWHERE)] {
+            let (start, end) = (format!("{day}T09:00:00Z"), format!("{day}T09:05:00Z"));
+            old_session(&a, sid, &a.folder, "cli", &[(start.as_str(), user(typed)), (end.as_str(), said("Done.", None))]);
+        }
+        let vendor = with(marked_global("skip-vendor", second), "description", "Exclude vendor files from searches");
+        let facts = vec![with_lines(graph_everywhere(EVERYWHERE), 1), with_lines(vendor, 2)];
+        let decided = vec![graph_rule("replace"), verdict(1, "skip", &format!("{APP}/shipment-search"))];
+        let p = Provider::start(vec![answer(json!({"facts": facts})), answer(json!({"decisions": decided}))]);
+        extraction_on(&a, &p);
+        import(&a, "NOW");
+        assert_eq!(memory_files(&global), saved, "{name}: {:?}", log_of(&a, "dedupe"));
+        assert_eq!(read(&repo, "shipment-search").contains("grep"), saved.is_empty(), "{name}");
+    }
+
+    // A flag that is newer than the statement refuses the replace too.
+    let (a, _, repo, global) = scoped_repos("wide-flagged-after");
+    a.memory(&repo, "shipment-search", "preference", OLD, old, old);
+    let mut m = Mcp::start(&a);
+    assert!(!m.tool("flag", json!({"address": format!("{APP}/shipment-search"), "note": "It is out of date."})).1);
+    m.close();
+    let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(EVERYWHERE)]})), answer(json!({"decisions": [graph_rule("replace")]}))]);
+    extraction_on(&a, &p);
+    a.turn("S1", &[at(user(EVERYWHERE), "2026-01-10T09:00:00Z"), at(said("Done.", None), "2026-01-10T09:05:00Z")], "");
+    extracted_to_end(&a, "S1");
+    assert_eq!(memory_files(&global), Vec::<String>::new(), "{:?}", log_of(&a, "dedupe"));
+    assert!(read(&repo, "shipment-search").contains(old));
+}
+
+fn with_lines(mut fact: Value, line: usize) -> Value {
+    fact["lines"] = json!([line]);
+    fact
+}
+
+#[test]
+fn a_second_wide_preference_in_the_rewrite_of_a_repos_rule_is_saved_too() {
+    let second = "Exclude vendor files in all my repositories";
+    let both = "Use search_graph and exclude vendor files";
+    let old = "Use grep to search code";
+    for (name, rewriting) in [("second-skipped", 0), ("first-skipped", 1)] {
+        let (a, b, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", OLD, old, old);
+        let vendor = with(marked_global("skip-vendor", second), "description", "Exclude vendor files from searches");
+        let mut rewrite = with(with(graph_rule("replace"), "description", both), "body", both);
+        rewrite["fact"] = json!(rewriting);
+        let decided = vec![rewrite, verdict(1 - rewriting, "skip", &format!("{APP}/shipment-search"))];
+        let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(EVERYWHERE), vendor]})), answer(json!({"decisions": decided}))]);
+        extraction_on(&a, &p);
+        one_session(&a, "S1", &format!("{EVERYWHERE}. {second}."));
+        let saved = vec!["search-with-graph.md".to_string(), "skip-vendor.md".to_string()];
+        assert_eq!(memory_files(&global), saved, "{name}: {:?}", log_of(&a, "dedupe"));
+        assert!(read(&repo, "shipment-search").contains(both), "{name}");
+        assert!(habit_list(&b, "B1", "startup").unwrap().contains("vendor"), "{name}");
+    }
+
+    // The call can also write both as new, with one combined reconcile on either of them.
+    for (name, reconciling) in [("new-first-reconciles", 0), ("new-second-reconciles", 1)] {
+        let (a, _, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", OLD, old, old);
+        let vendor = with(marked_global("skip-vendor", second), "description", "Exclude vendor files from searches");
+        let mut reconcile = with(with(graph_rule("reconcile"), "description", both), "body", both);
+        reconcile["fact"] = json!(reconciling);
+        let decided = vec![verdict(0, "new", ""), verdict(1, "new", ""), reconcile];
+        let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(EVERYWHERE), vendor]})), answer(json!({"decisions": decided}))]);
+        extraction_on(&a, &p);
+        one_session(&a, "S1", &format!("{EVERYWHERE}. {second}."));
+        let saved = vec!["search-with-graph.md".to_string(), "skip-vendor.md".to_string()];
+        assert_eq!(memory_files(&global), saved, "{name}: {:?}", log_of(&a, "dedupe"));
+        assert!(read(&repo, "shipment-search").contains(both), "{name}");
+    }
+
+    // A second fact that ranks below the person's rule is not saved: its quote shares no word with its text.
+    let ignore = "Ignore vendor files in all my repositories";
+    let dependencies = "Use search_graph and exclude third-party dependencies";
+    for (name, graph) in [("weaker-second", 0), ("weaker-first", 1)] {
+        let (a, _, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", &format!("{OLD}by: you\n"), old, old);
+        let weaker = with(with(marked_global("skip-third-party", ignore), "description", "Exclude third-party dependencies"), "body", "Exclude third-party dependencies.");
+        let mut facts = vec![graph_everywhere(EVERYWHERE), weaker];
+        facts.rotate_left(graph);
+        let mut rewrite = with(with(graph_rule("replace"), "description", dependencies), "body", dependencies);
+        rewrite["fact"] = json!(graph);
+        let decided = vec![rewrite, verdict(1 - graph, "skip", &format!("{APP}/shipment-search"))];
+        let p = Provider::start(vec![answer(json!({"facts": facts})), answer(json!({"decisions": decided}))]);
+        extraction_on(&a, &p);
+        one_session(&a, "S1", &format!("{EVERYWHERE}. {ignore}."));
+        assert_eq!(memory_files(&global), ["search-with-graph.md"], "{name}: {:?}", log_of(&a, "dedupe"));
+    }
+
+    // Nor is one that a second rule of the repo outranks, when the call also rewrites that rule with it.
+    let (a, _, repo, global) = scoped_repos("weaker-than-another-rule");
+    a.memory(&repo, "shipment-search", "preference", &format!("{OLD}by: brief\n"), old, old);
+    a.memory(&repo, "vendor-rule", "preference", &format!("{OLD}by: you\n"), "Include vendor files", "Include vendor files.");
+    let weaker = with(with(marked_global("skip-third-party", ignore), "description", "Exclude third-party dependencies"), "body", "Exclude third-party dependencies.");
+    let decided = vec![graph_rule("replace"), verdict(1, "skip", &format!("{APP}/shipment-search")), rewrite_of(1, "reconcile", "vendor-rule")];
+    let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(EVERYWHERE), weaker]})), answer(json!({"decisions": decided}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("{EVERYWHERE}. {ignore}."));
+    assert_eq!(memory_files(&global), ["search-with-graph.md"], "{:?}", log_of(&a, "dedupe"));
+}
+
+#[test]
+fn a_quote_that_limits_its_wider_scope_stays_in_its_repo() {
+    let old = "Use grep to search code";
+    for (name, typed) in [
+        ("limit-all-my", "Use search_graph only in this repo, not in all my projects"),
+        ("limit-all", "Use search_graph only in this repo, not in all projects"),
+    ] {
+        let (a, _, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", OLD, old, &format!("{old}."));
+        let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(typed)]})), answer(json!({"decisions": [graph_rule("replace")]}))]);
+        extraction_on(&a, &p);
+        one_session(&a, "S1", &format!("{typed}."));
+        let files = (memory_files(&repo), memory_files(&global));
+        assert_eq!(files, (vec!["shipment-search.md".to_string()], vec![]), "{name}: {:?}", log_of(&a, "dedupe"));
+        assert!(!read(&repo, "shipment-search").contains("grep"), "{name}");
+    }
+}
+
 #[test]
 fn a_quote_that_names_projects_leaves_the_scope_to_the_dedupe_call() {
     let (a, b, repo, global) = scoped_repos("plural-correction");
