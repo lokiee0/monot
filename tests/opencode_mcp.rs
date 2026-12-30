@@ -55,9 +55,40 @@ fn opencode_gets_the_servers_instructions_and_a_session_turned_off_gets_no_answe
     assert!(info["result"]["instructions"].as_str().unwrap().starts_with("Memory of past sessions in this repo."), "{info}");
     assert_eq!(m.tool(S2, "recall", json!({"query": "heron"})), "No memory matches.");
     w.hook("off", S1, json!({}));
-    let off = "The user turned Monot off in this session, so it answers nothing here. Go on without it.";
+    let off = "Monot is off in this session, so it answers nothing here. Go on without it.";
     assert_eq!(m.tool(S1, "recall", json!({"query": "heron"})), off);
     assert_eq!(m.tool(S2, "recall", json!({"query": "heron"})), "No memory matches.");
+    // A fork stays off also when the database cannot say which session it comes from.
+    w.session(FORK);
+    w.change(FORK, "fork_session_id", S1);
+    w.sql("ALTER TABLE session_message RENAME TO session_event", []);
+    assert_eq!(m.tool(FORK, "recall", json!({"query": "heron"})), off);
+}
+
+#[test]
+fn history_shows_no_session_where_monot_is_off_and_none_of_its_forks() {
+    let w = world("off-history");
+    asked(&w, S1, 0, "Count the heron.");
+    w.session(FORK);
+    w.change(FORK, "fork_session_id", S1);
+    w.turn(FORK, 1, "Count the heron again.", &[text("Done.")]);
+    let mut m = server(&w);
+    assert_eq!(m.tool(S2, "history", json!({"query": "heron"})).lines().count(), 2);
+    w.hook("off", S1, json!({}));
+    assert_eq!(m.tool(S2, "history", json!({"query": "heron"})), "No turn matches in 0 sessions.");
+    assert!(m.tool(S2, "history", json!({"session": S1})).starts_with("no transcript for session"));
+}
+
+#[test]
+fn a_database_can_have_any_name() {
+    let mut w = world("name");
+    w.set("OPENCODE_DB", "sessions.sqlite");
+    w.db = w.db.with_file_name("sessions.sqlite");
+    make_database(&w.db);
+    w.session(S1);
+    w.live(S1, 0, "Count the heron.", "40.");
+    assert!(w.log_of("unread").is_empty() && w.record("feat--x").contains("40."), "{:?}", w.log());
+    assert!(server(&w).tool(S2, "history", json!({"session": S1})).contains("Count the heron."));
 }
 
 #[test]
@@ -130,10 +161,7 @@ fn history_leaves_out_subagents_side_questions_and_empty_sessions_and_holds_the_
     asked(&w, S1, 1, "Count the heron.");
     w.write("opencode-path", &format!("{}\n", w.db.display()));
     // The server of another account keeps its sessions in another folder.
-    let other = w.root.join("other-data/opencode/opencode.db");
-    make_database(&other);
-    w.set("XDG_DATA_HOME", &w.root.join("other-data").display().to_string());
-    let first = std::mem::replace(&mut w.db, other);
+    let first = w.other_server();
     asked(&w, "ses_00000000000000000000000005", 2, "Where is the heron?");
     let listed = server(&w).tool("", "history", json!({}));
     assert_eq!(ids(&listed), ["ses_00000000000000000000000005", S1], "{listed}");

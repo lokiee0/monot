@@ -10,10 +10,10 @@ use std::process::Command;
 
 const ASK: &str = "please continue with the next thing on the list for today";
 
-fn drive(w: &World) -> Value {
+fn drive(w: &World, story: &str) -> Value {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/opencode/plugin.mjs");
     let node = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|dir| dir.join("node")).find(|p| p.is_file()).expect("node on PATH");
-    let out = Command::new(node).arg(script).args([S1, ASK]).env_clear().envs(w.env.iter().cloned()).current_dir(&w.folder).output().unwrap();
+    let out = Command::new(node).arg(script).args([S1, ASK, story]).env_clear().envs(w.env.iter().cloned()).current_dir(&w.folder).output().unwrap();
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)))
 }
 
@@ -35,7 +35,7 @@ fn the_plugin_connects_each_hook_job_and_model_call_to_the_program() {
     // The row of the prompt, which OpenCode writes after the prompt hook and before the first tool call.
     w.user(S1, "msg_p", START + 60_000, ASK);
     w.change(S1, "time_archived", START);
-    let did = drive(&w);
+    let did = drive(&w, "");
     let step = |name: &str| did["steps"][name].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect::<Vec<_>>().join("\n");
     assert!(step("prompt").contains("tools.monot.history"), "{did}");
     assert_eq!((&did["unchanged"], step("context").as_str(), step("other").as_str(), step("again").as_str()), (&json!(true), "", "", ""));
@@ -56,6 +56,33 @@ fn the_plugin_connects_each_hook_job_and_model_call_to_the_program() {
 }
 
 #[test]
+fn a_session_that_is_archived_after_a_restart_is_read_without_a_new_prompt() {
+    let w = World::new("plugin-restart");
+    symlink(env!("CARGO_BIN_EXE_monot"), program(&w)).unwrap();
+    w.session(S1);
+    w.live(S1, 0, "an older turn about the walrus", "Done.");
+    w.change(S1, "time_archived", START);
+    let did = drive(&w, "archived after a restart");
+    assert!(did["calls"][0]["prompt"].as_str().is_some_and(|p| p.contains("an older turn about the walrus")), "{did}");
+}
+
+#[test]
+fn two_waiting_prompts_each_get_their_pick_and_the_end_of_a_turn_can_tell_the_user_something() {
+    let w = World::new("plugin-two");
+    symlink(env!("CARGO_BIN_EXE_monot"), program(&w)).unwrap();
+    w.memory(&format!("repos/{APP}"), "walrus-dump", "gotcha", "The walrus dump waits for a flush", "Flush it.");
+    w.session(S1);
+    // A turn that ended well and shows no answer.
+    w.user(S1, "msg_p", now(), ASK);
+    let did = drive(&w, "two prompts");
+    let calls = did["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 2, "{did}");
+    assert!(calls.iter().all(|c| c["model"] == json!({"providerID": "acme", "id": "made-up-model"})), "{did}");
+    let told = |name: &str| did["steps"][name].to_string().contains("Monot cannot read the sessions of OpenCode 2.7.0");
+    assert_eq!((told("second"), told("third"), told("fourth")), (false, true, false), "{did}");
+}
+
+#[test]
 fn a_missing_or_old_program_is_told_once_and_stops_nothing() {
     for old in [false, true] {
         let w = World::new(&format!("plugin-old-{old}"));
@@ -65,7 +92,7 @@ fn a_missing_or_old_program_is_told_once_and_stops_nothing() {
             fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let did = drive(&w);
+        let did = drive(&w, "");
         let off = "Monot is off in OpenCode. Install or update it: curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh";
         assert_eq!(did["steps"]["prompt"][0]["description"], off, "{did}");
         for later in ["context", "tool", "again", "off"] {

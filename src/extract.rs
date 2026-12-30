@@ -380,6 +380,8 @@ pub fn work() -> crate::Result<()> {
     crate::create_private_dir(&dir)?;
     let lock = fs::File::create(dir.join(match record::coding_agent() {
         "" => "lock".to_string(),
+        // The server of each account works on its own sessions.
+        "opencode" => format!("lock-opencode-{}", crate::fnv(&opencode::database().display().to_string())),
         agent => format!("lock-{agent}"),
     }))?;
     if lock.try_lock().is_err() {
@@ -538,8 +540,17 @@ fn next_due(
                 }
             }
         } else if e.opencode() {
+            // The server that runs this worker makes the calls, with its own logins.
+            if transcript.parent() != Some(&opencode::database()) {
+                continue;
+            }
             head = opencode::head(transcript).ok().flatten();
             match &head {
+                // A fork can be in the queue when the user turns Monot off in the session that it comes from.
+                Some(_) if opencode::off(transcript) => {
+                    let _ = fs::remove_file(&path);
+                    continue;
+                }
                 Some(head) => head.size,
                 None => {
                     if opencode::gone(transcript) {

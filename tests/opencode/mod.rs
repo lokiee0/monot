@@ -204,6 +204,15 @@ impl World {
         rusqlite::Connection::open(&self.db).unwrap().execute(sql, params).unwrap();
     }
 
+    /// From here on, the server of another account runs: it keeps its sessions in another folder. Returns the first database.
+    pub fn other_server(&mut self) -> PathBuf {
+        let data = self.root.join("other-data");
+        let db = data.join("opencode/opencode.db");
+        make_database(&db);
+        self.set("XDG_DATA_HOME", &data.display().to_string());
+        std::mem::replace(&mut self.db, db)
+    }
+
     /// A session of the repo that starts at `START`.
     pub fn session(&self, sid: &str) {
         self.sql(
@@ -338,6 +347,11 @@ pub fn repo(folder: &Path, name: &str) {
 
 pub fn prompt_id(sid: &str, n: i64) -> String {
     format!("msg_{}u{n}", &sid[28..])
+}
+
+pub fn fnv(text: &str) -> String {
+    let h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{h:016x}")
 }
 
 /// What the lines of a hook hand the model, and what they tell the user.

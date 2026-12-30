@@ -38,6 +38,37 @@ fn without_monot_in_opencode_the_copy_of_claude_code_is_the_one_that_history_sho
 }
 
 #[test]
+fn the_copy_of_claude_code_stays_when_monot_cannot_read_opencodes_sessions() {
+    let w = World::new("twice-unread");
+    w.install(true, false, true);
+    written_twice(&w);
+    w.claude_transcript("cccccccc-0000-4000-8000-000000000002", "cli", "2026-01-06T10:00:00.000Z", "the running session", "Yes.");
+    w.sql("ALTER TABLE session_message RENAME TO session_event", []);
+    let list = Mcp::start(&w, &["mcp"]).tool("", "history", json!({}));
+    assert!(list.starts_with("cccccccc-0000-4000-8000-000000000001 "), "{list}");
+}
+
+#[test]
+fn only_a_plugin_entry_of_opencodes_settings_says_that_monot_is_in_it() {
+    let cases = [
+        (r#"{"plugins": ["github:rajnandan1/monot#main"]}"#, true),
+        ("{\n  // \"none\"\n  \"$schema\": \"https://opencode.ai/config.json\", /* one */\n  \"plugins\": [\"a\", {\"package\": \"github:rajnandan1/monot\"}, ], // two\n}", true),
+        ("{\"plugins\": [\"a\" /* , \"github:rajnandan1/monot\" */]} // github:rajnandan1/monot was here", false),
+        (r#"{"plugins": ["-github:rajnandan1/monot"]}"#, false),
+        (r#"{"plugins": [], "instructions": ["https://github.com/rajnandan1/monot"]}"#, false),
+    ];
+    for (n, (settings, installed)) in cases.into_iter().enumerate() {
+        let w = World::new(&format!("settings-{n}"));
+        w.install(true, false, true);
+        std::fs::write(w.home.join(".config/opencode/opencode.jsonc"), settings).unwrap();
+        w.session(S1);
+        w.turn(S1, 0, ASK, &[text("Done.")]);
+        let list = Mcp::start(&w, &["mcp"]).tool("", "history", json!({}));
+        assert_eq!(list.contains(S1), installed, "{settings}: {list}");
+    }
+}
+
+#[test]
 fn claude_code_does_not_offer_to_import_a_session_of_the_claude_agent_provider() {
     let w = World::new("twice-import");
     w.install(true, false, true);
@@ -143,6 +174,18 @@ fn a_suggested_line_goes_into_the_file_that_each_program_with_monot_reads() {
             assert_eq!(got, want, "{name}: {out}");
         }
     }
+}
+
+#[test]
+fn a_suggested_line_for_codex_hides_no_claude_md_from_opencode() {
+    let w = world("suggest-codex");
+    w.install(false, true, true);
+    std::fs::write(w.folder.join("CLAUDE.md"), "# made up\n").unwrap();
+    w.write(&format!("repos/{APP}/claude-md-suggestions.md"), "- Run the walrus linter before a push.\n");
+    w.run(&["suggestions"], "");
+    w.run(&["suggestions", "--apply", "1"], "");
+    assert!(std::fs::read_to_string(w.folder.join("CLAUDE.md")).unwrap().contains("walrus linter"));
+    assert!(!w.folder.join("AGENTS.md").exists(), "OpenCode reads CLAUDE.md only where no AGENTS.md is");
 }
 
 #[test]

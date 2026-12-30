@@ -7,11 +7,6 @@ use serde_json::{Value, json};
 const DAY: &str = "2026-01-05";
 const RECORD: &str = "github.com/someone/app/handoffs/feat--abc-12";
 
-fn fnv(text: &str) -> String {
-    let h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-    format!("{h:016x}")
-}
-
 fn log(w: &World, lines: &[Value]) {
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     w.write("log/monot.jsonl", &(w.read("log/monot.jsonl") + &text));
@@ -19,7 +14,10 @@ fn log(w: &World, lines: &[Value]) {
 
 /// The row of `DAY` that the daily job writes.
 fn row(w: &World) -> Value {
-    let _ = std::fs::remove_file(w.monot().join("stats/state.json"));
+    // Without the rows too, because an old day whose row is final is not counted again.
+    for file in ["state.json", "daily.jsonl"] {
+        let _ = std::fs::remove_file(w.monot().join("stats").join(file));
+    }
     w.run(&["stats", "--job"], "");
     let rows = w.read("stats/daily.jsonl");
     rows.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|r| r["day"] == DAY).unwrap_or_else(|| panic!("{rows}"))

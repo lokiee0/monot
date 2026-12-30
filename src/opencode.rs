@@ -3,6 +3,7 @@
 use crate::codex;
 use crate::extract::{self, Fail};
 use crate::turn::{self, Event, Turn};
+use regex::Regex;
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -15,6 +16,12 @@ use std::time::{Duration, Instant};
 
 /// The oldest OpenCode that Monot runs in: the one that its plugin was tested with.
 const OLDEST: [u64; 3] = [2, 7, 0];
+pub const TOO_OLD: &str = "Monot needs OpenCode 2.7.0 or later. Update OpenCode to turn it on.";
+
+pub fn too_old(version: &str) -> bool {
+    // A build from source has the version 0.0.0 or a name.
+    version.starts_with(['1', '2']) && codex::older(version, OLDEST)
+}
 
 /// Each session with `undone`, the `seq` from which going back hides its rows until the next prompt deletes them.
 const SESSIONS: &str = "(SELECT *, coalesce((SELECT r.seq FROM session_message r WHERE r.id = json_extract(revert, '$.messageID')),
@@ -47,6 +54,8 @@ pub struct Meta {
     /// The `provider/model` of the last step, and whether its login is no longer the active one of that provider.
     pub model: String,
     pub other_account: bool,
+    /// The `provider/model` that the user selected for the next step.
+    pub chosen: String,
 }
 
 impl Meta {
@@ -59,17 +68,22 @@ impl Meta {
     pub fn skipped(&self) -> bool {
         self.inner() || !self.typed
     }
+
+    /// The session that this one comes from.
+    fn from(&self) -> Option<String> {
+        self.parent.clone().or_else(|| self.fork.clone())
+    }
 }
 
 /// A session has no file, so its transcript path is the database's path and then its id.
 pub fn split(transcript: &Path) -> Option<(&Path, &str)> {
     let sid = transcript.file_name()?.to_str().filter(|s| s.starts_with("ses_"))?;
-    Some((transcript.parent().filter(|db| db.extension().is_some_and(|x| x == "db"))?, sid))
+    Some((transcript.parent()?, sid))
 }
 
 /// The database of the OpenCode that runs this process, found as OpenCode finds it.
 // shortcut: a build of another release channel names its file `opencode-<channel>.db`; read that name when someone runs one.
-fn database() -> PathBuf {
+pub fn database() -> PathBuf {
     let var = |k| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let data = var("XDG_DATA_HOME").unwrap_or_else(|| crate::user_home().join(".local/share"));
     data.join("opencode").join(var("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into()))
@@ -89,17 +103,24 @@ pub fn note_database() -> crate::Result<()> {
     let (file, db) = (crate::home().join("opencode-path"), database().display().to_string());
     let noted = fs::read_to_string(&file).unwrap_or_default();
     if !noted.lines().any(|l| l == db) {
-        crate::write_atomic(&file, &format!("{noted}{db}\n"))?;
+        // An append, so that the servers of two accounts can do this at the same time.
+        fs::OpenOptions::new().create(true).append(true).open(&file)?.write_all(format!("{db}\n").as_bytes())?;
     }
     Ok(())
 }
 
 /// Monot is installed in OpenCode: the global settings name its repo. A project's own settings are not read.
 pub fn installed(user_home: &Path) -> bool {
+    // A string stays, because it can hold `//`. A comment goes, and then the comma before a closing bracket.
+    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/"#).expect("a fixed pattern"));
+    static COMMA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)("(?:[^"\\]|\\.)*")|,(\s*[\]}])"#).expect("a fixed pattern"));
     let config = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map_or_else(|| user_home.join(".config"), PathBuf::from);
     ["opencode.json", "opencode.jsonc"].iter().any(|name| {
         let text = fs::read_to_string(config.join("opencode").join(name)).unwrap_or_default();
-        text.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("rajnandan1/monot"))
+        let text = COMMENT.replace_all(&text, "$1");
+        let settings: Value = serde_json::from_str(&COMMA.replace_all(&text, "$1$2")).unwrap_or_default();
+        let listed = |p: &Value| p.as_str().or(p["package"].as_str()).is_some_and(|p| !p.starts_with('-') && p.contains("rajnandan1/monot"));
+        settings["plugins"].as_array().is_some_and(|all| all.iter().any(listed))
     })
 }
 
@@ -122,13 +143,14 @@ fn metas(conn: &Connection, sid: Option<&str>) -> rusqlite::Result<Vec<Meta>> {
                 (SELECT max(m.seq) FROM session_message m WHERE m.session_id = s.id AND m.type = 'compaction'
                  AND json_extract(m.data, '$.status') = 'completed'),
                 json_extract(a.data, '$.model.providerID') || '/' || json_extract(a.data, '$.model.id'),
-                json_extract(a.data, '$.credentialID') IS NOT (SELECT c.id FROM credential c WHERE c.integration_id =
-                    (SELECT integration_id FROM credential WHERE id = json_extract(a.data, '$.credentialID'))
-                    ORDER BY c.active DESC, c.time_created DESC, c.id DESC LIMIT 1)
+                json_extract(a.data, '$.credentialID') IS NOT (SELECT c.id FROM credential c WHERE c.integration_id = coalesce(
+                    (SELECT integration_id FROM credential WHERE id = json_extract(a.data, '$.credentialID')),
+                    json_extract(a.data, '$.model.providerID')) ORDER BY c.active DESC, c.time_created DESC, c.id DESC LIMIT 1),
+                json_extract(s.model, '$.providerID') || '/' || json_extract(s.model, '$.id')
          FROM {SESSIONS} LEFT JOIN session_message l ON l.id = {} LEFT JOIN session_message a ON a.id = {}
          WHERE ?1 IS NULL OR s.id = ?1",
         last(&format!("{OWN} AND {CONTENT}")),
-        last("m.session_id = s.id AND m.type = 'assistant'"),
+        last(&format!("{OWN} AND m.type = 'assistant'")),
     );
     conn.prepare(&sql)?
         .query_map([sid], |r| {
@@ -147,14 +169,18 @@ fn metas(conn: &Connection, sid: Option<&str>) -> rusqlite::Result<Vec<Meta>> {
                 compacted: r.get::<_, Option<i64>>(11)?.unwrap_or(0),
                 model: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
                 other_account: r.get(13)?,
+                chosen: r.get::<_, Option<String>>(14)?.unwrap_or_default(),
             })
         })?
         .collect()
 }
 
-/// The sessions of one database.
+/// The sessions of one database, without those where the user turned Monot off.
 pub fn list(db: &Path) -> rusqlite::Result<Vec<Meta>> {
-    metas(&open(db)?, None)
+    let mut all = metas(&open(db)?, None)?;
+    let from: HashMap<String, Option<String>> = all.iter().map(|h| (h.id.clone(), h.from())).collect();
+    all.retain(|h| !turned_off(&h.id, |sid| Ok(from.get(sid).cloned().flatten())));
+    Ok(all)
 }
 
 /// One session, None when OpenCode has deleted it.
@@ -165,7 +191,7 @@ pub fn head(transcript: &Path) -> rusqlite::Result<Option<Meta>> {
 
 /// The user deleted the session, or the whole database. One that cannot be read now may come back.
 pub fn gone(transcript: &Path) -> bool {
-    split(transcript).is_none_or(|(db, _)| !db.exists()) || matches!(head(transcript), Ok(None))
+    split(transcript).is_none_or(|(db, _)| matches!(db.try_exists(), Ok(false))) || matches!(head(transcript), Ok(None))
 }
 
 /// An error of a database whose shape Monot does not know, such as that of a later OpenCode. Any other one may pass.
@@ -244,7 +270,10 @@ pub fn read(transcript: &Path) -> rusqlite::Result<Session> {
                 out.ends.push((end, data["time"]["completed"].as_i64().unwrap_or(at)));
                 let Some((turn, turn_end)) = out.turns.last_mut() else { continue };
                 *turn_end = end;
-                step(turn, &data, parts.get(&id));
+                // The answer to a typed `monot import` says nothing of the user's work.
+                if !extract::import::asked(&turn.ask) {
+                    step(turn, &data, parts.get(&id));
+                }
             }
         }
     }
@@ -333,13 +362,19 @@ pub fn model_for(set: &str, own: &str) -> String {
 
 /// Whether the user turned Monot off with `/monot off` in the session, or in one that it comes from.
 pub fn off(transcript: &Path) -> bool {
-    let Some((db, sid)) = split(transcript) else { return false };
-    let mut next = crate::home().join("off").is_dir().then(|| sid.to_string());
+    split(transcript).is_some_and(|(db, sid)| turned_off(sid, |sid| Ok(head(&db.join(sid))?.and_then(|h| h.from()))))
+}
+
+/// `from` gives the session that one comes from. When it cannot, that session may be off, so this one counts as off.
+fn turned_off(sid: &str, from: impl Fn(&str) -> rusqlite::Result<Option<String>>) -> bool {
+    let off = crate::home().join("off");
+    let mut next = off.is_dir().then(|| sid.to_string());
     while let Some(sid) = next {
-        if crate::plain(&sid) && crate::home().join("off").join(&sid).exists() {
+        if crate::plain(&sid) && off.join(&sid).exists() {
             return true;
         }
-        next = head(&db.join(sid)).ok().flatten().and_then(|h| h.parent.or(h.fork));
+        let Ok(up) = from(&sid) else { return true };
+        next = up;
     }
     false
 }
@@ -375,14 +410,12 @@ pub fn input() -> crate::Result<Value> {
     };
     // `opencode run` sends an empty file list and no agent list, and the terminal app never does.
     let typed = input["prompt"].is_string() && !(input["files"] == 0 && input["agents"].is_null());
-    let version = input["version"].as_str().unwrap_or("");
     let skip = if off(&transcript) {
         Some("off")
     } else if head.inner() || !head.typed && !typed {
         Some("session")
     } else {
-        // A build from source has the version 0.0.0 or a name.
-        (version.starts_with(['1', '2']) && codex::older(version, OLDEST)).then_some("too_old")
+        too_old(input["version"].as_str().unwrap_or("")).then_some("too_old")
     };
     input["skip"] = json!(skip);
     input["cwd"] = json!(head.directory);

@@ -126,6 +126,16 @@ fn an_old_opencode_gets_the_version_line_once_and_nothing_is_written() {
 }
 
 #[test]
+fn an_old_opencode_without_the_tables_is_the_one_to_update() {
+    let w = World::new("version-tables");
+    w.sql("DROP TABLE session_part", []);
+    w.sql("ALTER TABLE session_v2 RENAME TO session", []);
+    let ask = |id: &str| w.hook("recall", S1, json!({"version": "2.3.0", "prompt": ASK, "prompt_id": id}));
+    assert_eq!(notices(&ask("msg_1")), [TOO_OLD]);
+    assert_eq!(ask("msg_2"), Vec::<Value>::new());
+}
+
+#[test]
 fn the_due_lines_come_in_one_message_in_order_and_the_notice_shows_once_in_a_home() {
     let w = World::new("due");
     w.write("update/state.json", r#"{"attempted_at":1,"failures":0,"message":"Monot updated from 0.42.0 to 0.42.2."}"#);

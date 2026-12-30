@@ -307,8 +307,8 @@ pub fn suggestions_in(
         let claude = user_home.is_some_and(codex::installed_in_claude_code);
         let in_codex = user_home.map(codex::home).filter(|h| codex::installed_in_codex(h));
         let in_codex = in_codex.map(|h| codex_reads_claude_md(&h));
-        // OpenCode always reads it.
-        let other = in_codex.or_else(|| user_home.is_some_and(opencode::installed).then_some(true));
+        // OpenCode always reads it, and a new AGENTS.md beside it would hide it from OpenCode.
+        let other = user_home.is_some_and(opencode::installed).then_some(true).or(in_codex);
         // Every file is read before the first is written, so a file that cannot be read leaves all of them as they were.
         let docs = instruction_files(&repo.folder, claude, other)
             .into_iter()

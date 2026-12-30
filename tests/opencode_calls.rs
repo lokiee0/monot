@@ -192,6 +192,76 @@ fn a_session_of_another_login_waits_and_one_log_line_counts_the_sessions_that_wa
 }
 
 #[test]
+fn a_session_with_a_key_of_the_environment_waits_once_its_provider_has_a_login() {
+    let w = world("env-key");
+    w.live(S1, 0, ASK, ANSWER);
+    credential(&w, "cred_new", true, 2);
+    assert_eq!(work(&w, &[]).len(), 0);
+    w.sql("DELETE FROM credential", []);
+    assert_eq!(work(&w, &[facts(&[])]).len(), 1);
+}
+
+#[test]
+fn a_reply_that_the_user_took_back_does_not_choose_the_provider() {
+    let w = world("taken-back");
+    w.live(S1, 0, ASK, ANSWER);
+    w.user(S1, "msg_other", START + 60_000, "and with this model?");
+    w.assistant(S1, "msg_other_a", START + 61_000, &[text("Yes.")], json!({"model": {"id": "x", "providerID": "other"}}));
+    w.change(S1, "revert", json!({"messageID": "msg_other"}).to_string());
+    assert_eq!(work(&w, &[facts(&[])])[0]["model"], json!({"providerID": "acme", "id": "made-up-model"}));
+}
+
+#[test]
+fn the_server_of_each_account_reads_only_its_own_sessions() {
+    let mut w = world("servers");
+    w.live(S1, 0, ASK, ANSWER);
+    let first = w.other_server();
+    w.session(S2);
+    w.live(S2, 0, ASK, ANSWER);
+    let held = fs::File::create(w.monot().join("extract").join(format!("lock-opencode-{}", fnv(&first.display().to_string())))).unwrap();
+    held.lock().unwrap();
+    assert_eq!(work(&w, &[facts(&[])]).len(), 1, "also while the worker of the other server runs");
+    assert!(w.entry(S2)["cursor"].as_u64() > Some(0) && w.entry(S1)["cursor"] == 0);
+    let old = "ses_00000000000000000000000004";
+    let second = std::mem::replace(&mut w.db, first);
+    w.session(old);
+    w.turn(old, 0, "PLANTED-OTHER-SERVER", &[text(ANSWER)]);
+    w.db = second;
+    let lines = w.hook("recall", S2, json!({"prompt": "monot import"}));
+    let input = lines.iter().find(|l| l["job"] == json!(["import", "--job"])).unwrap()["input"].clone();
+    assert_eq!(w.plugin(&["import", "--job", "--opencode"], &input, |call| panic!("{call}")).len(), 0);
+    assert_eq!(w.log_of("import")[0]["other_account"], 1, "{:?}", w.log_of("import"));
+}
+
+#[test]
+fn a_waiting_fork_leaves_the_queue_when_the_user_turns_monot_off_in_its_parent() {
+    let w = world("off-fork");
+    w.live(S1, 0, ASK, ANSWER);
+    w.session(FORK);
+    w.change(FORK, "fork_session_id", S1);
+    w.live(FORK, 1, ASK, ANSWER);
+    w.hook("off", S1, json!({}));
+    assert_eq!(w.entry(FORK)["cursor"], 0);
+    assert_eq!(work(&w, &[]).len(), 0);
+    assert_eq!(w.entry(FORK), Value::Null);
+}
+
+#[test]
+fn a_database_that_cannot_be_reached_now_keeps_its_place_in_the_queue() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world("unreachable");
+    w.live(S1, 0, ASK, ANSWER);
+    // Monot is off in another session.
+    w.write(&format!("off/{S2}"), "");
+    let dir = w.db.parent().unwrap();
+    let mode = |mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    let calls = work(&w, &[]).len();
+    mode(0o755);
+    assert_eq!((calls, &w.entry(S1)["cursor"]), (0, &json!(0)));
+}
+
+#[test]
 fn a_failed_call_is_a_strike_or_stops_the_run() {
     let cases = [
         ("model", json!({"error": "Model not found: acme/gone", "kind": "ModelNotFoundError"}), "strike", "opencode: Model not found"),
@@ -258,7 +328,7 @@ fn each_worker_takes_only_its_own_sessions_under_its_own_lock() {
         file.lock().unwrap();
         file
     };
-    let held = locked("lock-opencode");
+    let held = locked(&format!("lock-opencode-{}", fnv(&w.db.display().to_string())));
     assert_eq!(work(&w, &[]).len(), 0, "a second OpenCode worker does nothing");
     drop(held);
     let _held = (locked("lock"), locked("lock-codex"));
@@ -346,6 +416,39 @@ fn a_terminal_with_monot_only_in_opencode_is_sent_to_a_session_for_the_import() 
     let said = String::from_utf8(out.stdout).unwrap();
     assert!(said.starts_with("To import this repo's old OpenCode sessions, type monot import in an OpenCode session."), "{said}");
     assert!(!w.monot().exists(), "no import started");
+}
+
+#[test]
+fn the_import_of_codex_starts_from_a_terminal_also_with_monot_in_opencode() {
+    let w = World::new("import-codex");
+    w.install(false, true, true);
+    let said = w.run(&["import", "--codex"], "");
+    assert!(said.starts_with("Monot is reading this repo's old sessions in the background."), "{said}");
+}
+
+#[test]
+fn the_import_command_works_in_a_new_session_and_leaves_nothing_for_the_next_prompt() {
+    let w = world("import-new");
+    w.session(S2);
+    w.turn(S2, 0, "make the walrus dump flush twice", &[text(ANSWER)]);
+    w.change(S1, "model", json!({"id": "chosen-model", "providerID": "acme"}).to_string());
+    let lines = w.hook("recall", S1, json!({"prompt": "monot import", "command": true}));
+    assert!(notices(&lines).last().unwrap().starts_with("Monot is reading") && !texts(&lines).contains("Say only that"), "{lines:?}");
+    let input = lines.iter().find(|l| l["job"] == json!(["import", "--job"])).unwrap()["input"].clone();
+    let calls = w.plugin(&["import", "--job", "--opencode"], &input, |_| facts(&[]));
+    assert_eq!(calls[0]["model"], json!({"providerID": "acme", "id": "chosen-model"}));
+    assert!(prompt_of(&calls[0]).contains("make the walrus dump flush twice"));
+}
+
+#[test]
+fn the_answer_to_a_typed_import_is_no_part_of_the_turn_before_it() {
+    let w = world("import-after");
+    w.live(S1, 0, ASK, ANSWER);
+    let record = w.record("feat--x");
+    w.live(S1, 1, "monot import", "PLANTED-ACKNOWLEDGED");
+    assert_eq!(w.record("feat--x"), record);
+    let sent = work(&w, &[facts(&[])]);
+    assert!(prompt_of(&sent[0]).contains(ANSWER) && !prompt_of(&sent[0]).contains("PLANTED"), "{sent:?}");
 }
 
 #[test]

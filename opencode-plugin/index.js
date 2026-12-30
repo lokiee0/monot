@@ -95,10 +95,11 @@ export default {
     const recall = async (sessionID, input) => {
       ours.add(sessionID)
       compacted.delete(sessionID)
-      // The end of the last turn drops the memories that wait for its tool calls.
-      await captured.get(sessionID)
+      // The end of the last turn drops the memories that wait for its tool calls. What it told the user shows now.
+      const left = await captured.get(sessionID)
+      captured.delete(sessionID)
       const texts = await hook("recall", sessionID, input)
-      if (texts) return say(sessionID, texts)
+      if (texts) return say(sessionID, [...(left ?? []), ...texts])
       if (!toldOff) await say(sessionID, [{ text: OFF, description: OFF }])
       toldOff = true
     }
@@ -106,14 +107,18 @@ export default {
     await ctx.session.hook(
       "prompt",
       safe(async ({ sessionID, messageID, prompt }) => {
-        models.delete(sessionID)
+        // A prompt that still waits for its request shares its promise with this one.
+        if (models.get(sessionID)?.known) models.delete(sessionID)
         const count = (list) => list?.length ?? null
         const { text, files, agents } = prompt
         await recall(sessionID, { prompt: text, prompt_id: messageID, files: count(files), agents: count(agents) })
       }),
     )
     await ctx.session.hook("context", ({ sessionID, model }) => {
-      if (ours.has(sessionID)) modelOf(sessionID).resolve(`${model.providerID}/${model.id}`)
+      if (!ours.has(sessionID)) return
+      const next = modelOf(sessionID)
+      next.known = true
+      next.resolve(`${model.providerID}/${model.id}`)
     })
     await ctx.tool.hook(
       "execute.after",
@@ -152,7 +157,9 @@ export default {
         description: "Monot: off turns it off in this session, import saves the facts of old sessions",
         execute: safe(async ({ sessionID, prompt }) => {
           const asked = prompt.text.trim().toLowerCase()
-          if (asked === "import") return recall(sessionID, { prompt: "monot import" })
+          if (asked === "import") return recall(sessionID, { prompt: "monot import", command: true })
+          // The end of the last turn writes its record first.
+          await captured.get(sessionID)
           await say(sessionID, asked === "off" ? await hook("off", sessionID) : [{ text: USAGE, description: USAGE }])
         }),
       }),
@@ -161,9 +168,9 @@ export default {
     const stop = new AbortController()
     const follow = safe(async () => {
       for await (const { type, data } of ctx.event.subscribe({ signal: stop.signal })) {
-        if (!ours.has(data?.sessionID)) continue
         if (type === "session.execution.failed") capture(data.sessionID, "failed")
         if (type === "session.execution.interrupted") capture(data.sessionID, "interrupted")
+        // Also for a session whose last prompt came before the server started.
         if (type === "session.archived" || type === "session.deleted") hook("extract", data.sessionID)
       }
     })

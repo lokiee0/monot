@@ -215,7 +215,7 @@ fn user_command(args: &[&str]) -> Option<std::result::Result<String, String>> {
         }
         ["suggestions", ..] => Err(cli::SUGGESTIONS_HELP.into()),
         // Only the server of a session can make the model call, so a terminal cannot start this one.
-        ["import"] if opencode() || opencode::installed(&user_home()) && !codex::installed_in_claude_code(&user_home()) => Ok("To import this repo's old OpenCode sessions, type monot import in an OpenCode session. The import uses the model of that session.\n".into()),
+        ["import"] if opencode() || !codex() && opencode::installed(&user_home()) && !codex::installed_in_claude_code(&user_home()) => Ok("To import this repo's old OpenCode sessions, type monot import in an OpenCode session. The import uses the model of that session.\n".into()),
         ["import"] => extract::import::start(json!({"cwd": cwd()})).map(|text| text + "\n").map_err(|e| e.to_string()),
         ["import", "--job"] => return None,
         ["import", "--help" | "-h"] => Ok(extract::import::HELP.into()),
@@ -392,7 +392,7 @@ fn opencode_hook(args: &[&str], started: u128) -> Result<()> {
         // Also for a session that is deleted, which has no row left.
         (["extract"], _) => extract_hook()?,
         (["recall"], Some("unread")) => opencode_unread(&sid, &input)?,
-        (_, Some("too_old")) if first => tell("Monot needs OpenCode 2.7.0 or later. Update OpenCode to turn it on."),
+        (_, Some("too_old")) if first => tell(opencode::TOO_OLD),
         (_, Some(_)) => {}
         // The plugin runs `handoff` between two steps after a compaction, and `recall` for each prompt.
         (["recall" | "handoff"], None) => {
@@ -426,9 +426,11 @@ fn opencode_unread(sid: &str, input: &Value) -> Result<()> {
         return Ok(());
     }
     write_atomic(&marker, version)?;
-    emit(&json!({"systemMessage": format!(
-        "Monot cannot read the sessions of OpenCode {version}, so it is off in them. An update of Monot will fix this."
-    )}));
+    let line = match opencode::too_old(version) {
+        true => opencode::TOO_OLD.to_string(),
+        false => format!("Monot cannot read the sessions of OpenCode {version}, so it is off in them. An update of Monot will fix this."),
+    };
+    emit(&json!({"systemMessage": line}));
     Ok(())
 }
 
@@ -897,9 +899,13 @@ fn recall(started: u128) -> Result<()> {
     let sid = session_id(&input)?;
     let prompt = input["prompt"].as_str().unwrap_or("");
     if input["agent_id"].is_null() && extract::import::asked(prompt) {
+        let command = input["command"] == true;
         let reason = extract::import::start(input)?;
-        // OpenCode cannot keep a prompt from the model, so the model learns that there is nothing to do.
-        emit(&if opencode() {
+        // OpenCode cannot keep a prompt from the model, so the model learns that there is nothing to do. The command
+        // `/monot import` starts no turn, and there the model would read this with the next prompt.
+        emit(&if command {
+            json!({"systemMessage": reason})
+        } else if opencode() {
             json!({"systemMessage": reason, "hookSpecificOutput": {"additionalContext":
                 format!("The user asked Monot, not you, for this import, and Monot has answered: {reason} Say only that, in one sentence.")}})
         } else {
@@ -1458,12 +1464,15 @@ fn capture_job() -> Result<()> {
 /// `monot import` that a user typed is no turn of their work, but OpenCode cannot keep it from the model.
 fn opencode_turn(job: &Value, sid: &str, path: &str) -> Result<Option<turn::Turn>> {
     let turn = opencode::read(Path::new(path))?.turns.pop().map(|(t, _)| t);
+    if turn.as_ref().is_some_and(|t| extract::import::asked(&t.ask)) {
+        return Ok(None);
+    }
     if job["ended"] == "idle" && !turn.as_ref().is_some_and(|t| t.answered) {
         opencode_unread(sid, job)?;
     } else {
         let _ = fs::remove_file(home().join("opencode-unread"));
     }
-    Ok(turn.filter(|t| !extract::import::asked(&t.ask)))
+    Ok(turn)
 }
 
 fn capture_record(repo: Option<git::Repo>, head: String, sid: &str, turn: &turn::Turn, counts: bool) -> Result<()> {

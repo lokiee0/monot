@@ -76,16 +76,13 @@ pub fn transcripts(user_home: &Path) -> Vec<Session> {
     let mut out = vec![];
     if shown("") {
         claude_transcripts(user_home, &mut out);
+    }
+    if shown("opencode") && opencode_transcripts(&mut out) {
         // OpenCode can run Claude Code as a model provider, which then writes a second copy of the session.
-        if shown("opencode") && !opencode::databases().is_empty() {
-            out.retain(|s| mcp::last_place(&s.path).is_none_or(|line| line["entrypoint"] != "opencode"));
-        }
+        out.retain(|s| s.agent() != "" || mcp::last_place(&s.path).is_none_or(|line| line["entrypoint"] != "opencode"));
     }
     if shown("codex") {
         codex_transcripts(&codex_home, &mut out);
-    }
-    if shown("opencode") {
-        opencode_transcripts(&mut out);
     }
     out.sort_by(|a, b| (b.mtime, &b.path).cmp(&(a.mtime, &a.path)));
     out
@@ -123,11 +120,15 @@ fn codex_transcripts(codex_home: &Path, out: &mut Vec<Session>) {
     }
 }
 
-/// The sessions that a person or a script started: a subagent's and a side question are left out.
-fn opencode_transcripts(out: &mut Vec<Session>) {
-    for db in opencode::databases() {
+/// The sessions that a person or a script started: a subagent's and a side question are left out. Says whether these are
+/// the sessions of every database.
+fn opencode_transcripts(out: &mut Vec<Session>) -> bool {
+    let databases = opencode::databases();
+    let mut all = !databases.is_empty();
+    for db in databases {
         let found = opencode::list(&db).unwrap_or_else(|e| {
             crate::log(json!({"event": "error", "cmd": "history", "error": e.to_string()}));
+            all = false;
             vec![]
         });
         for head in found.into_iter().filter(|h| h.size > 0 && !h.inner()) {
@@ -135,6 +136,7 @@ fn opencode_transcripts(out: &mut Vec<Session>) {
             out.push(Session { id, path, codex: None, branches: vec![], mtime: head.last * 1_000_000, size: head.size as i64, opencode: Some(head) });
         }
     }
+    all
 }
 
 /// The queue entry names a session's repo even after its worktree is deleted. The fallback is the transcript's folder,

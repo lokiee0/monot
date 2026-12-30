@@ -1,7 +1,8 @@
-// Runs opencode-plugin/index.js with a made-up OpenCode: node plugin.mjs <session> <prompt>. It prints what the plugin did.
+// Runs opencode-plugin/index.js with a made-up OpenCode: node plugin.mjs <session> <prompt> [story]. It prints what the
+// plugin did.
 import plugin from "../../opencode-plugin/index.js"
 
-const [sessionID, text] = process.argv.slice(2)
+const [sessionID, text, story] = process.argv.slice(2)
 const hooks = {}
 const said = []
 const calls = []
@@ -53,8 +54,29 @@ const step = async (name, run) => {
   await run()
   steps[name] = said.slice(before)
 }
+const context = () => hooks.context({ sessionID, model: { providerID: "acme", id: "made-up-model" } })
+const finish = async () => {
+  await stop()
+  console.log(JSON.stringify({ steps, calls, unchanged: prompt.text === text, mcp: servers.get("monot"), command: command.name }))
+  process.exit()
+}
+if (story === "archived after a restart") {
+  emit("session.archived")
+  await until(() => calls.length)
+  await finish()
+}
+if (story === "two prompts") {
+  await step("first", () => hooks.prompt({ sessionID, messageID: "msg_p", prompt }))
+  await step("second", () => hooks.prompt({ sessionID, messageID: "msg_q", prompt: { text: `${text}, and the one after it` } }))
+  await context()
+  await until(() => calls.length > 1)
+  await hooks["experimental.idle"]({ sessionID, background: [] })
+  await step("third", () => hooks.prompt({ sessionID, messageID: "msg_r", prompt }))
+  await step("fourth", () => hooks.prompt({ sessionID, messageID: "msg_s", prompt }))
+  await finish()
+}
 await step("prompt", () => hooks.prompt({ sessionID, messageID: "msg_p", prompt }))
-await step("context", () => hooks.context({ sessionID, model: { providerID: "acme", id: "made-up-model" } }))
+await step("context", context)
 if (process.env.WAIT_PICK) await until(() => calls.length)
 // The pick job writes its file after the call.
 await new Promise((resolve) => setTimeout(resolve, 400))
@@ -67,5 +89,4 @@ emit("session.archived")
 if (process.env.WAIT_PICK) await until(() => calls.length > 1)
 await step("usage", () => command.execute({ sessionID, prompt: { text: " help " } }))
 await step("off", () => command.execute({ sessionID, prompt: { text: "off" } }))
-await stop()
-console.log(JSON.stringify({ steps, calls, unchanged: prompt.text === text, mcp: servers.get("monot"), command: command.name }))
+await finish()

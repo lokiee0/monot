@@ -268,7 +268,7 @@ fn find(identity: &str, current: &str, read: &HashMap<String, i64>, extracting: 
         }
         let folder = match (&session.codex, &session.opencode) {
             (Some(head), _) if codex::skip(Some(head)).is_none() => head.cwd.clone(),
-            (_, Some(head)) if !head.skipped() && !opencode::off(&session.path) => head.directory.clone(),
+            (_, Some(head)) if !head.skipped() => head.directory.clone(),
             (Some(_), _) | (_, Some(_)) => continue,
             _ => match mcp::last_place(&session.path).filter(|line| !scripted(line)) {
                 Some(line) => line["cwd"].as_str().unwrap_or("").to_string(),
@@ -282,7 +282,11 @@ fn find(identity: &str, current: &str, read: &HashMap<String, i64>, extracting: 
             Some(repo) if repo != identity => {}
             Some(_) => {
                 let kept = match &session.opencode {
-                    Some(head) => (head.other_account || own.is_some_and(|own| !opencode::same_provider(own, &head.model))).then_some("account"),
+                    Some(head) => {
+                        // Another database is that of a server with other logins.
+                        let same = session.path.parent() == Some(&opencode::database()) && !head.other_account;
+                        (!same || own.is_some_and(|own| !opencode::same_provider(own, &head.model))).then_some("account")
+                    }
                     None => crate::codex().then(|| kept_back(&session.path, &codex_home)).flatten(),
                 };
                 match kept {
@@ -502,10 +506,9 @@ fn import(repo: &git::Repo, input: &Value) -> Result<(Value, String), Fail> {
     let (identity, current) = (&repo.identity, input["session_id"].as_str().unwrap_or(""));
     let mut own = None;
     if crate::opencode() {
-        let transcript = Path::new(input["transcript_path"].as_str().unwrap_or(""));
-        let model = opencode::model_of(transcript).map_err(|_| {
-            Fail::Stop("it uses the model of this session, which has not answered yet with your current login".into())
-        })?;
+        let head = opencode::head(Path::new(input["transcript_path"].as_str().unwrap_or(""))).ok().flatten();
+        let model = head.and_then(|h| [h.chosen, h.model].into_iter().find(|m| !m.is_empty()));
+        let model = model.ok_or_else(|| Fail::Stop("OpenCode names no model for this session".into()))?;
         s.model = opencode::model_for(&s.model, &model);
         own = Some(model);
     }
