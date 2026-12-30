@@ -80,7 +80,7 @@ Areas and quiet text are `color-mix()` of ground and ink. `.on-ink` and `.code` 
 
 ## Landing page
 
-Sequence: nav, hero, logos of the coding agents, strip, `#how-it-works`, `#demo`, `#selective`, `#privacy`, `#evals`, `#dashboard`, `#compare`, `#faq`, `#install`, footer. The nav of the docs pages links to four of these, so keep the names. A text and picture split is 5 to 7.
+Sequence: nav, hero, strip, `#agents` with the logos of the coding agents, `#how-it-works`, `#demo`, `#selective`, `#privacy`, `#evals`, `#dashboard`, `#compare`, `#faq`, `#install`, footer. The nav of the docs pages links to four of these, so keep the names. A text and picture split is 5 to 7.
 
 - **Week.** The hero picture: three branches and two facts over five made-up days. Thin black lines are turns, and lime is what Monot carries from one session to the next. `main` has no record.
 - **Demo.** Three scenarios, with or without Monot. CSS `:has()` shows the chosen state, and the hidden one keeps its space, so a switch moves nothing. The state without Monot stays fair: the assistant can search Git and read its own notes.
