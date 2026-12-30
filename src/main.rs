@@ -1452,7 +1452,7 @@ fn capture_job() -> Result<()> {
     let repo = git::Repo::find(job["cwd"].as_str().unwrap_or(""));
     let head = repo.as_ref().map_or(Ok(None), git::Repo::branch);
     if let Some(repo) = &repo {
-        extract::enqueue(&sid, path, repo)?;
+        extract::enqueue(&sid, path, repo, turn.at)?;
         if !claude_code() {
             // End the last known branch even when Git failed. Otherwise history
             // attributes this turn to the preceding task.

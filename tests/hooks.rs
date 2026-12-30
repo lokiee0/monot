@@ -9520,6 +9520,27 @@ fn what_was_asked_after_a_resume_with_monot_0_is_never_extracted() {
 }
 
 #[test]
+fn a_session_that_started_with_monot_0_gives_its_first_turns_to_no_call() {
+    let (mut w, repo) = rules_world("hidden-start");
+    w.memory(&repo, "walrus-header", "decision", OLD, "The walrus export puts the header row first", "The header row comes first.");
+    let p = Provider::start(vec![answer(json!({"ids": []})), answer(json!({"facts": []}))]);
+    picks_on(&w, &p);
+    w.off = true;
+    w.hook(&["handoff"], "S1", json!({}));
+    transcript(&w, "S1", &[ago(5, user("a secret plan for the seal")), said("Two.", None)]);
+    w.off = false;
+    w.hook(&["handoff"], "S1", json!({"source": "resume"}));
+    let ask = "why does the walrus export drop the header row today";
+    prompt(&w, "S1", "p1", ask);
+    assert_eq!(pick_line(&w, "p1")["skip"], Value::Null);
+    w.turn("S1", &[ago(0, user(ask)), said("Because of the seal.", None)], "");
+    assert_eq!(extracted_to_end(&w, "S1")["hidden"], 1);
+    let sent = [input_of(&p, 0), input_of(&p, 1)];
+    assert!(sent[0].contains("walrus-header") && sent[1].contains("Because of the seal."), "{sent:?}");
+    assert!(sent.iter().all(|s| !s.contains("secret plan") && !s.contains("Two.")), "{sent:?}");
+}
+
+#[test]
 fn a_skipped_extraction_run_leaves_the_waiting_lines() {
     let (w, repo) = rules_world("waiting-skipped");
     let list = waiting_file(&repo, "- Use tabs (A, 2026-03-02)\n");

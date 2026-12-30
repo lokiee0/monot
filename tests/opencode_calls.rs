@@ -145,9 +145,13 @@ fn what_was_asked_while_the_server_ran_with_monot_0_is_never_read() {
     w.live(S1, 2, "third about the walrus", "Three.");
     w.set("MONOT", "");
     w.live(S1, 3, "fourth about the walrus", "Four.");
-    let sent = prompt_of(&work(&w, &[facts(&[])])[0]).to_string();
-    assert!(sent.contains("first about") && sent.contains("One.") && sent.contains("fourth about") && sent.contains("Four."), "{sent}");
-    assert!(!sent.contains("second about") && !sent.contains("Two.") && !sent.contains("third about"), "{sent}");
+    w.memory(&format!("repos/{APP}"), "walrus-flush", "gotcha", "The walrus dump needs a flush.", "It needs a flush.");
+    let calls = [work(&w, &[facts(&[])]), pick(&w, "acme/made-up-model", json!({"text": r#"{"ids": []}"#}))].concat();
+    assert_eq!(calls.len(), 2);
+    for sent in calls.iter().map(prompt_of) {
+        assert!(sent.contains("first about") && sent.contains("One.") && sent.contains("fourth about") && sent.contains("Four."), "{sent}");
+        assert!(!sent.contains("second about") && !sent.contains("Two.") && !sent.contains("third about"), "{sent}");
+    }
 }
 
 #[test]

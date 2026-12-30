@@ -94,6 +94,8 @@ struct State {
     read: HashMap<String, i64>,
     /// How many session starts of each repo showed the offer.
     offers: HashMap<String, u64>,
+    /// The sessions that ran with `MONOT=0`, or that the user turned Monot off in.
+    off: BTreeSet<String>,
 }
 
 fn dir() -> PathBuf {
@@ -142,7 +144,12 @@ pub fn take_message(identity: &str) -> Option<String> {
 pub fn leave_out(sid: &str) -> crate::Result<()> {
     change_state(|s| {
         s.read.insert(sid.to_string(), 0);
+        s.off.insert(sid.to_string());
     })
+}
+
+pub fn left_out(sid: &str) -> bool {
+    state().off.contains(sid)
 }
 
 pub fn asked(prompt: &str) -> bool {

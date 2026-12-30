@@ -96,7 +96,7 @@ opencode service restart
 rm ~/.local/bin/monot
 rm -rf "${MONOT_HOME:-$HOME/.monot}"      <span class="c"># every fact, handoff record and setting Monot wrote</span></code></pre></div>
 <ul><li>If the folder is a symlink, the command removes only the link. Delete the target folder too.</li><li>If you set <code>MONOT_HOME</code> only in <code>~/.claude/settings.json</code>, run <code>export MONOT_HOME=&lt;the same folder&gt;</code> first.</li><li>The command does not touch Claude Code's built-in memory. Monot never writes there.</li></ul>
-<p>If you resume an already-queued session with <code>MONOT=0</code>, an extraction worker can still send the turns from before that, but not the turns that you make with <code>MONOT=0</code>, also not after you resume the session without it.</p>
+<p>If you resume an already-queued session with <code>MONOT=0</code>, an extraction worker can still send the turns from before that. No extraction and no pick sends the turns that you make with <code>MONOT=0</code>, also not after you resume the session without it.</p>
 <h2 id="working-on-monot">Working on Monot</h2>
 <div class="code" data-copy-root><div class="code-bar"><span>sh</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code>cargo test                         <span class="c"># Runs the unit tests and the hook tests of the binary.</span>
 cargo build --release              <span class="c"># Builds target/release/monot, which the eval tests run.</span>

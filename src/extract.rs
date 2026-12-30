@@ -316,8 +316,9 @@ fn change_entry(path: &Path, change: impl FnOnce(&mut Entry)) -> crate::Result<(
 }
 
 /// Ticket 17: only the capture writer creates a session's entry, so a skipped session never enters the queue. A
-/// session outside a repo is never extracted (ticket 21): most of its facts would have no repo to go to.
-pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo) -> crate::Result<()> {
+/// session outside a repo is never extracted (ticket 21): most of its facts would have no repo to go to. `at` is the time
+/// of the prompt that brings the session here, and with `MONOT=0` none before it did.
+pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo, at: i64) -> crate::Result<()> {
     let path = entry_path(sid);
     if path.exists() || transcript.is_empty() {
         return Ok(());
@@ -333,6 +334,7 @@ pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo) -> crate::Result<(
                 .unwrap_or_default(),
             folder: repo.folder.display().to_string(),
             coding_agent: record::coding_agent().into(),
+            hidden: if import::left_out(sid) { vec![(0, at.max(1))] } else { vec![] },
             ..Default::default()
         },
     )
@@ -369,11 +371,15 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
 /// A session in the queue goes on with `MONOT=0`, or without it again. No worker reads what the user asks in between.
 pub fn hide(sid: &str, on: bool) -> crate::Result<()> {
     let path = entry_path(sid);
-    let open = |e: &Entry| e.hidden.last().is_some_and(|(_, until)| *until == i64::MAX);
-    if load(&path).is_none_or(|e| open(&e) == on) {
+    let done = |e: &Entry| e.hidden.last().is_some_and(|(_, until)| *until == i64::MAX) == on;
+    if load(&path).is_none_or(|e| done(&e)) {
         return Ok(());
     }
     change_entry(&path, |e| {
+        // Another hook of the session can do this first.
+        if done(e) {
+            return;
+        }
         // OpenCode has no hook for a session start, and its prompt hook can run after the time that the prompt gets.
         let head = e.opencode().then(|| opencode::head(Path::new(&e.transcript)).ok().flatten()).flatten();
         let at = head.map_or(crate::now_ms() as i64, |h| h.last + 1);
@@ -382,6 +388,23 @@ pub fn hide(sid: &str, on: bool) -> crate::Result<()> {
             None => e.hidden.push((at, i64::MAX)),
         }
     })
+}
+
+/// Takes out what the user asked while the session ran with `MONOT=0`, and says how many turns that were.
+fn leave_hidden(turns: &mut Vec<(Turn, usize)>, hidden: &[(i64, i64)]) -> usize {
+    let all = turns.len();
+    turns.retain(|(t, _)| !hidden.iter().any(|(from, until)| (*from..*until).contains(&t.at)));
+    all - turns.len()
+}
+
+/// The same for a pick, which can run before the session has a queue entry.
+pub fn leave_hidden_of(sid: &str, turns: &mut Vec<(Turn, usize)>) {
+    let hidden = match load(&entry_path(sid)) {
+        Some(e) => e.hidden,
+        None if import::left_out(sid) => vec![(0, i64::MAX)],
+        None => vec![],
+    };
+    leave_hidden(turns, &hidden);
 }
 
 /// Takes a session out of the queue, so no later worker reads it.
@@ -746,12 +769,11 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         return Err(Fail::Strike("no repo identity".into()));
     }
     let Source { mut turns, to, last_time } = if e.opencode() { read_rows(e)? } else { read_file(sid, e)? };
-    let all = turns.len();
-    turns.retain(|(t, _)| !e.hidden.iter().any(|(from, until)| (*from..*until).contains(&t.at)));
+    let hidden = leave_hidden(&mut turns, &e.hidden);
     let split = first_new(&turns, e.cursor);
     let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": to, "model": s.model});
-    if turns.len() < all {
-        detail["hidden"] = json!(all - turns.len());
+    if hidden > 0 {
+        detail["hidden"] = json!(hidden);
     }
     if turns[split..].iter().all(|(t, _)| !t.real) {
         // A Codex file that gives no turn at all may be one that Monot cannot read yet, so its cursor waits.
