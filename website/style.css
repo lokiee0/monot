@@ -99,6 +99,10 @@ h2 span { display: block; font-weight: 300; }
 @media (max-width: 1023px) { .bridge em { display: none; } .bridge > span { padding-inline: 12px; } .bridge b { font-size: 14px; } }
 @media (max-width: 767px) { .lane-2 b { font-size: 0; } .lane-2 b::after { content: "Record"; font-size: 14px; } .fact > span { font-size: 13px; padding-inline: 8px; } }
 
+/* the coding agents: each logo is the unchanged file of its owner, on a flat area */
+.agents { display: grid; gap: var(--gap); }
+.agents li { display: grid; place-items: center; height: 88px; background: var(--area); }
+@media (min-width: 768px) { .agents { grid-template-columns: repeat(3, 1fr); } }
 .strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding-block: 20px 0; font-weight: 500; font-size: 15px; }
 @media (min-width: 600px) { .strip { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 28px; } }
 

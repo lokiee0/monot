@@ -54,6 +54,7 @@ The layout follows https://unkey.dev, the colours https://brainsave.ai and the t
 - `index.html` is the landing page. `docs/*.html` are the docs pages. `style.css` and `site.js` serve every page.
 - The docs pages are the full reference, and you edit them by hand. Every page holds its own copy of the nav, the list of pages and the footer, so a change to one of them goes into all 13 files. Extra headings give each page its "On this page" list. The README is a short front page that links to them.
 - `assets/` holds copies of `monot-symbol.svg` and `favicon.svg`. The symbol is always black on a lime square. Browsers keep a tab icon for days, so when `favicon.svg` changes, raise the number in `favicon.svg?v=2` on every page. `favicon.ico` is the same icon for browsers that do not read an SVG icon. The wordmark, horizontal and stacked files in `assets/logo/` draw the name OpenRecall, the project's earlier name, so the site sets "monot" as live text beside the symbol.
+- `assets/agents/` holds the logos of the three coding agents, each the unchanged file of its owner: Claude Code from https://www.anthropic.com/press-kit, Codex from https://openai.com/brand/ and OpenCode from https://opencode.ai/brand. Never recolour, crop or redraw them. The Codex file has its clear space built in, and the OpenCode file keeps sharp edges only in steps of 39 by 7 pixels.
 - Every page loads gtag.js (Google Analytics, measurement ID G-XY8P7ZVPV5) from www.googletagmanager.com.
 
 ## Colour
@@ -79,7 +80,7 @@ Areas and quiet text are `color-mix()` of ground and ink. `.on-ink` and `.code` 
 
 ## Landing page
 
-Sequence: nav, hero, strip, `#how-it-works`, `#demo`, `#selective`, `#privacy`, `#evals`, `#dashboard`, `#compare`, `#faq`, `#install`, footer. The nav of the docs pages links to four of these, so keep the names. A text and picture split is 5 to 7.
+Sequence: nav, hero, logos of the coding agents, strip, `#how-it-works`, `#demo`, `#selective`, `#privacy`, `#evals`, `#dashboard`, `#compare`, `#faq`, `#install`, footer. The nav of the docs pages links to four of these, so keep the names. A text and picture split is 5 to 7.
 
 - **Week.** The hero picture: three branches and two facts over five made-up days. Thin black lines are turns, and lime is what Monot carries from one session to the next. `main` has no record.
 - **Demo.** Three scenarios, with or without Monot. CSS `:has()` shows the chosen state, and the hidden one keeps its space, so a switch moves nothing. The state without Monot stays fair: the assistant can search Git and read its own notes.
@@ -107,7 +108,7 @@ Sequence: nav, hero, strip, `#how-it-works`, `#demo`, `#selective`, `#privacy`, 
     --virtual-time-budget=5000 --screenshot=website/assets/og/home.png "file://$PWD/assets/og.html#home"
   ```
 - **Copy button.** The label changes to "Copied" for 2 seconds, and a polite live region says it. If the browser refuses the clipboard, the text is selected.
-- **Trademark line.** Every footer ends with "Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic, OpenAI or the makers of OpenCode."
+- **Trademark line.** Every footer ends with "Claude and Claude Code are trademarks of Anthropic, Codex is a trademark of OpenAI, and OpenCode is a trademark of Anomaly. Monot is not affiliated with or endorsed by Anthropic, OpenAI or Anomaly."
 
 ## Motion
 

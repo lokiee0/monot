@@ -258,7 +258,7 @@ class Site(unittest.TestCase):
             for part in ('<link rel="canonical" href="%s">' % url, '<meta property="og:url" content="%s">' % url,
                          '<meta name="theme-color" content="%s">' % ground, "gtag/js?id=G-XY8P7ZVPV5", "data-stars></span>",
                          '<a class="skip" href="#main">',
-                         "Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic, OpenAI or the makers of OpenCode."):
+                         "Claude and Claude Code are trademarks of Anthropic, Codex is a trademark of OpenAI, and OpenCode is a trademark of Anomaly. Monot is not affiliated with or endorsed by Anthropic, OpenAI or Anomaly."):
                 self.assertIn(part, page, path)
             self.assertIn("<loc>%s</loc>" % url, sitemap, "website/sitemap.xml")
             card = "assets/og/%s.png" % ("home" if path == PAGES[0] else "docs-" + os.path.basename(path)[:-5])
