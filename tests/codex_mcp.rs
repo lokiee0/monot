@@ -686,6 +686,34 @@ fn only_codex_gets_the_servers_one_line() {
     assert!(Mcp::claude(&w).initialized["instructions"].is_null());
 }
 
+#[test]
+fn codex_can_choose_monot_as_its_status_line() {
+    let w = World::new("footer");
+    let ui = |m: &mut Mcp| {
+        let tools = m.call("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
+        tools.iter().filter_map(|t| t.get("_meta").map(|meta| (t["name"].clone(), t["title"].clone(), meta["openai/ui"]["entrypoints"].clone()))).collect::<Vec<_>>()
+    };
+    let mut m = Mcp::codex(&w);
+    let uri = "ui://monot/footer";
+    assert_eq!(ui(&mut m), [(json!("stats"), json!("Monot"), json!([{"type": "statusline", "resourceUri": uri}]))]);
+    fs::create_dir_all(w.monot().join("status")).unwrap();
+    fs::write(w.monot().join("status/T1"), "recall 2 · saved 1 · 4 ms\n").unwrap();
+    let mut read = |id: &str, name: Value| {
+        let thread = json!({"id": id, "name": name, "workspace": {"cwd": w.home.join("app")}, "model": {"display_name": "GPT-6", "reasoning_level": "high"}});
+        let r = m.call("resources/read", json!({"uri": uri, "_meta": {"com.openai/codex-statusline-state": {"thread": thread}}}));
+        let line = &r["result"]["contents"][0];
+        assert_eq!((&line["uri"], &line["mimeType"]), (&json!(uri), &json!("application/json")), "{r}");
+        let tree: Value = serde_json::from_str(line["text"].as_str().unwrap()).unwrap();
+        tree["children"].as_array().unwrap().iter().map(|c| c["children"][0].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(read("T1", json!("Walrus export")), ["GPT-6 high", "~/app", "Monot recall 2 · saved 1 · 4 ms", "Walrus export"]);
+    assert_eq!(read("T2", Value::Null), ["GPT-6 high", "~/app"], "a session without a prompt");
+    assert_eq!(read("../status/T1", Value::Null), ["GPT-6 high", "~/app"], "no ID of a session");
+    assert_eq!(m.call("resources/read", json!({"uri": "ui://other"}))["error"]["message"], "Monot has no such resource");
+    let mut claude = Mcp::claude(&w);
+    assert!(ui(&mut claude).is_empty() && claude.initialized["capabilities"].get("resources").is_none(), "{}", claude.initialized);
+}
+
 /// The list's line, the search hit and the read of a Codex session with this one prompt.
 fn shown(w: &World, id: &str, prompt: &str) -> [String; 3] {
     w.codex(id, json!({}), &[prompt], 0);
