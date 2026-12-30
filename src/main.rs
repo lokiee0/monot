@@ -291,7 +291,7 @@ fn codex_hook(args: &[&str], started: u128) {
         println!("{out}");
         return;
     }
-    let result = codex_skipped().and_then(|skipped| match (skipped, args) {
+    let result = codex_skipped(args).and_then(|skipped| match (skipped, args) {
         (true, _) => Ok(()),
         (_, ["habits"]) => habits(),
         (_, ["recall"]) => recall(started),
@@ -313,11 +313,14 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_default()
 }
 
-fn codex_skipped() -> Result<bool> {
+fn codex_skipped(args: &[&str]) -> Result<bool> {
     if monot_off() {
         return Ok(true);
     }
-    Ok(codex::skip(first_line(&read_input()?, true).as_ref()).is_some())
+    let input = read_input()?;
+    // A subagent's transcript is skipped, but its hook names the session that it works for, whose rules it gets.
+    let subagent = args == ["deliver"] && !input["agent_id"].is_null();
+    Ok(!subagent && codex::skip(first_line(&input, true).as_ref()).is_some())
 }
 
 /// The first line of the session's transcript. A path whose first line cannot be read writes a log line when `tell`.

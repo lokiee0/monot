@@ -739,6 +739,22 @@ fn codex_gets_a_left_out_rule_from_a_shell_command_and_from_a_patch() {
     let both = text(call("apply_patch", patch));
     assert!(both.contains(&format!("({APP}/patched)")) && both.contains(&format!("({APP}/moved)")), "{both}");
 
+    // A subagent never saw the start list, so it gets also a rule that is there. Its hook names the main session.
+    rule("listed", 6, 1, "when: file:web/**\n", "Rule listed");
+    let main = w.session("00000000-0000-7000-8000-00000000000e", true);
+    w.run(&["habits", "--codex"], &main.input(&w, json!({"source": "startup"})));
+    let sub = w.session("00000000-0000-7000-8000-00000000000f", true);
+    let first = fs::read_to_string(&sub.path).unwrap();
+    fs::write(&sub.path, first.replace("\"source\":\"cli\"", "\"source\":{\"subagent\":{\"thread_spawn\":{}}}")).unwrap();
+    let read = |agent: Value| {
+        let extra = json!({"session_id": main.sid, "agent_id": agent, "hook_event_name": "PostToolUse", "turn_id": "turn-1", "tool_name": "Bash", "tool_input": {"command": "cat ../web/a.js"}});
+        w.run(&["deliver", "--codex"], &sub.input(&w, extra))
+    };
+    let given = text(read(json!(sub.sid)));
+    assert!(given.contains(&format!("({APP}/shell)")) && given.contains(&format!("({APP}/listed)")), "{given}");
+    assert_eq!(read(json!(sub.sid)), "", "each rule comes once to each subagent");
+    assert_eq!(read(Value::Null), "", "a review or other work of Codex itself");
+
     // A fork starts without its own start list, so it takes the rule file of its parent.
     let fork = w.session(D, true);
     assert!(!w.home.join(".monot/sessions").join(format!("{D}.rules")).exists());
