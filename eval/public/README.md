@@ -44,6 +44,14 @@ The hooks are those of `codex-plugin/hooks/hooks.json`: the replay runs their `m
 
 `--codex --no-picks` needs only Python 3 and the binary. The published Codex numbers are in [RESULTS-codex.md](RESULTS-codex.md) and [result-codex.json](result-codex.json).
 
+## As OpenCode sessions
+
+```
+python3 eval/public.py --binary "$(command -v monot)" --opencode --no-picks
+```
+
+This writes each made-up session as rows of a scratch OpenCode database, with the tables of `tests/opencode/schema.sql`, and runs the `monot` commands of `opencode-plugin/index.js`. It needs `--no-picks`, because only a running OpenCode server makes the model call of a pick. It writes no result file. The counts are those of `--codex --no-picks` on the same binary, and `eval/test_opencode_public.py` checks that.
+
 ## Published results
 
 [RESULTS.md](RESULTS.md) is the table of one run in Claude Code with picks on the maintainer's machine, and [result.json](result.json) holds the same numbers. Both give the date, the binary's version, the model and the platform.

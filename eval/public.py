@@ -2,7 +2,8 @@
 """The public eval set (eval/public/) replayed through the monot binary the way a default install behaves: the gate,
 the picks and the habit list.
 
-    python3 eval/public.py [--binary PATH] [--json OUT] [--no-picks] [--codex] [--crowd N] [--cases OUT]
+    python3 eval/public.py [--binary PATH] [--json OUT] [--no-picks] [--codex | --opencode] [--crowd N]
+                          [--cases OUT]
 
 Prints precision, false injections, carry-over and the recall hook's latency as a Markdown table, each with its count,
 for the gate alone and for the default install; --json also writes them as one JSON object. A pick needs a model, so
@@ -14,6 +15,10 @@ denominator.
 --codex writes each made-up session as a Codex transcript in a scratch CODEX_HOME and runs the hooks with --codex. A
 pick then calls the `codex` of this machine, on the account that it is logged in to, and the numbers go to
 RESULTS-codex.md and result-codex.json in eval/public/.
+
+--opencode writes each made-up session as rows of a scratch OpenCode database and runs the hooks that opencode-plugin/
+runs. It needs --no-picks, because only a running OpenCode server makes the model call of a pick. It writes no file in
+eval/public/.
 
 --crowd N adds the first N memories of eval/public/crowd/<repo>.json, which are useful for no case, to each repo's scope.
 A run with a crowd changes no file in eval/public/. --cases OUT writes one JSON line per case with its labels and what
@@ -170,6 +175,69 @@ def as_codex(sessions, folder, account=None):
     return out
 
 
+def opencode_part(name, args, output, call, at):
+    """The part of one tool call of the set, in the names and fields of OpenCode's own tools."""
+    path = args.get("file_path")
+    if name == "Bash":
+        tool, sent, done = "shell", dict(command=args["command"]), dict(exit=0)
+    elif name == "Read":
+        tool, sent, done = "read", dict(path=path), {}
+    elif name in ("Edit", "Write"):
+        old, new = args.get("old_string", ""), args.get("new_string", args.get("content", ""))
+        tool = name.lower()
+        sent = dict(path=path, oldString=old, newString=new) if name == "Edit" else dict(path=path, content=new)
+        done = dict(files=[dict(file=path, patch="@@ -1 +1 @@\n-%s\n+%s\n" % (old, new), status="modified", additions=1, deletions=1)])
+    else:
+        sys.exit("--opencode has no OpenCode form for the tool %s" % name)
+    state = dict(status="completed", input=sent, content=[dict(type="text", text=output)], metadata=done)
+    return dict(type="tool", id=call, name=tool, executed=False, state=state, time=dict(created=at, ran=at, completed=at))
+
+
+def opencode_rows(s):
+    """The rows of session `s` in OpenCode's database, and its turns, each with the index of its first row. A task
+    notification is the synthetic message that wakes a session when its background work ends."""
+    raw = harness.read(s["path"])
+    outputs = {}
+    for o in raw:
+        content = o["message"]["content"]
+        for b in content if isinstance(content, list) else []:
+            if b.get("type") == "tool_result":
+                r = o.get("toolUseResult")
+                outputs[b["tool_use_id"]] = r.get("stdout", "") if isinstance(r, dict) else r if isinstance(r, str) else ""
+    rows, turns, starts = [], [], {t["line"]: t for t in s["turns"]}
+
+    def add(kind, name, at, data, **extra):
+        rows.append(dict(type=kind, id="%s-%s" % (s["sid"], name), at=at, data=dict(data, time=dict(created=at)), **extra))
+
+    for n, o in enumerate(raw):
+        at, t = int(harness.ts_of(o["timestamp"]).timestamp() * 1000), starts.get(n)
+        if t:
+            if turns:
+                add("idle", "i%d" % n, at - 1, dict(outcome="succeeded"))
+            turns.append(dict(t, line=len(rows)))
+            add("user" if t["real"] else "synthetic", "t%d" % (len(turns) - 1), at, dict(text=t["ask"]))
+        elif o["type"] == "assistant":
+            parts = [dict(type="text", text=b["text"]) if b["type"] == "text"
+                     else opencode_part(b["name"], b["input"], outputs.get(b["id"], ""), b["id"], at)
+                     for b in o["message"]["content"] if b["type"] in ("text", "tool_use")]
+            add("assistant", "a%d" % n, at, dict(agent="build", content=[], finish="stop", cost=0,
+                                                 model=dict(id=o["message"].get("model") or "made-up", providerID="made-up")), parts=parts)
+            rows[-1]["data"]["time"]["completed"] = at
+    return rows, turns
+
+
+def as_opencode(sessions, folder):
+    """The sessions of `load`, each as a file in `folder` with one row of OpenCode's database on each line."""
+    out = []
+    for s in sessions:
+        rows, turns = opencode_rows(s)
+        path = os.path.join(folder, s["sid"] + ".jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(row) + "\n" for row in rows)
+        out.append(dict(s, path=path, turns=turns, end_line=len(rows), real=[t for t in turns if t["real"]]))
+    return out
+
+
 def scope_of(address):
     """The repo whose sessions can recall the memory at a set address, None for a global memory."""
     parts = address.split("/")
@@ -293,7 +361,7 @@ def codex_plan(binary, env, auth):
     return calls
 
 
-def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepare=None, check_delivery=False):
+def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepare=None, check_delivery=False, opencode=False):
     """Every session through `harness.replay`, in time order, in one scratch home with no update check and no
     extraction. A memory is in the home from its `source` date on, and one without a date from the start, at the
     address the binary gives it there. Each stand-in folder holds the files of trees/<repo>/, so the rot check has a
@@ -307,7 +375,8 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepa
     tool call gets no `deliver`, so its pick is dropped, as in a live session.
 
     With `codex` the sessions are those of `as_codex` and the hooks are Codex's; a default install then reaches a model
-    through the user's own `codex` (`codex_plan`).
+    through the user's own `codex` (`codex_plan`). With `opencode` the sessions are those of `as_opencode`, and there are
+    no picks.
 
     Returns `got`, the set addresses that reached Claude on each prompt by (session, turn) and by origin (gate, pick);
     `habits`, the habit list of each session; the handoff record `pushes` that `harness.replay` read; `pushed`, the
@@ -322,8 +391,8 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepa
         log = os.path.join(orhome, "log", "monot.jsonl")
         if not planted:  # the first call
             os.makedirs(orhome, exist_ok=True)
-            if codex:
-                # The set holds Claude Code memory files, which a Codex session reads only with Monot in Claude Code too.
+            if codex or opencode:
+                # The set holds Claude Code memory files, which another agent's session reads only with Monot in Claude Code too.
                 plugins = os.path.join(env["HOME"], ".claude", "plugins", "installed_plugins.json")
                 os.makedirs(os.path.dirname(plugins), exist_ok=True)
                 with open(plugins, "w") as fh:
@@ -373,7 +442,7 @@ def replay(binary, memories, sessions, root=SET, picks=False, codex=False, prepa
     harness.HOME, tempfile.tempdir = HOME, scratch_dir()
     try:
         pushes, timings, events, _ = harness.replay(binary, sessions, picks=picks, before=before, codex=codex,
-                                                   contexts=contexts)
+                                                   contexts=contexts, opencode=opencode)
     finally:
         harness.HOME, tempfile.tempdir = keep
     got, order = {}, sorted(marks.items(), key=lambda mark: mark[1])
@@ -547,7 +616,7 @@ def table(n):
             v["latency"]["p50_ms"], v["latency"]["p95_ms"], v["latency"]["prompts"]),
         "Binary errors": str(v["binary_errors"]),
     }
-    codex = n.get("coding_agent") == "codex"
+    agent = {"codex": "Codex", "opencode": "OpenCode"}.get(n.get("coding_agent"))
     what = {
         "Precision": "memories that reached Claude at a prompt and are labeled useful for the case, of all that reached it",
         "False injections": "memories that reached a case labeled \"nothing should be injected\", of all that reached Claude",
@@ -572,14 +641,14 @@ def table(n):
            % (unclean(n), "" if unclean(n) == 1 else "s", listed(p["errors"])), ""] if unclean(n) else []
     text = "\n".join(bad + [
         "Monot %s on the public eval set%s, run on %s (UTC) on %s, %s."
-        % (n["version"], " as Codex sessions" if codex else "", n["date"], n["platform"],
+        % (n["version"], " as %s sessions" % agent if agent else "", n["date"], n["platform"],
            "picks by %s" % p["model"] if p["ran"] else "no picks"),
         "", "The set: %d repos, %d sessions, %d memories, %d cases, %d handoff pairs%s."
         % (s["repos"], s["sessions"], s["memories"], s["cases"], s["handoff_pairs"],
            ", and %d crowd memories in each repo" % s["crowd"] if s.get("crowd") else ""),
         "", "| Number | Gate alone | Default install: gate, picks and habit list | What is counted |", "|---|---|---|---|"]
         + ["| %s | %s | %s | %s |" % (k, gate[k], default[k], what[k]) for k in gate] + ["", picks])
-    return text.replace("Claude", "Codex") if codex else text
+    return text.replace("Claude", agent) if agent else text
 
 
 def main(argv=None, root=SET):
@@ -590,12 +659,15 @@ def main(argv=None, root=SET):
     p.add_argument("--codex", action="store_true",
                    help="replay the set as Codex sessions; picks call your own `codex`, and the numbers go to "
                         "RESULTS-codex.md and result-codex.json in eval/public/")
+    p.add_argument("--opencode", action="store_true", help="replay the set as OpenCode sessions; needs --no-picks")
     p.add_argument("--crowd", metavar="N", type=int, default=0,
                    help="add the first N crowd memories (0 to %d) to each repo" % CROWD_MAX)
     p.add_argument("--cases", metavar="OUT", help="also write one JSON line per case to OUT")
     args = p.parse_args(argv)
     if not 0 <= args.crowd <= CROWD_MAX:
         p.error("--crowd takes 0 to %d" % CROWD_MAX)
+    if args.opencode and (args.codex or not args.no_picks):
+        p.error("--opencode takes --no-picks and no --codex: only a running OpenCode server makes the model call of a pick")
     binary = os.path.abspath(args.binary)
     if not os.path.isfile(binary):
         sys.exit('no binary at %s; run cargo build --release --locked, or pass an installed one: --binary "$(command -v monot)"' % binary)
@@ -605,16 +677,18 @@ def main(argv=None, root=SET):
         if args.codex:
             args.json = args.json or (None if args.crowd else os.path.join(root, "result-codex.json"))
             sessions = as_codex(sessions, folder, None if args.no_picks else codex_account(codex_auth()))
+        elif args.opencode:
+            sessions = as_opencode(sessions, folder)
         crowd = crowd_memories(root, args.crowd, sessions[0]["first"], os.path.join(folder, "crowd"))
         placed = {**memories, **crowd}
         default, began = None, time.time()
         if not args.no_picks:
             default = replay(binary, placed, sessions, root, picks=True, codex=args.codex)
         seconds = round(time.time() - began)
-        gate = replay(binary, placed, sessions, root, codex=args.codex)
+        gate = replay(binary, placed, sessions, root, codex=args.codex, opencode=args.opencode)
         n = numbers(version, memories, sessions, gate, default, seconds, args.crowd)
-    if args.codex:
-        n["coding_agent"] = "codex"
+    if args.codex or args.opencode:
+        n["coding_agent"] = "codex" if args.codex else "opencode"
     print(table(n))
     if unclean(n):
         sys.exit("%d pick job(s) did not end cleanly%s" % (unclean(n), "; wrote no file to %s" % args.json if args.json else ""))

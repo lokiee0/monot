@@ -50,8 +50,8 @@ install_monot() {
         *":$bin:"*) ;;
         *)
             case "${SHELL##*/}" in
-                fish) echo '~/.local/bin is not on your PATH, so Claude Code and your terminal cannot find monot (Codex finds it anyway). Run this once in fish and open a new terminal: fish_add_path ~/.local/bin' ;;
-                *) echo '~/.local/bin is not on your PATH, so Claude Code and your terminal cannot find monot (Codex finds it anyway). Add this line to ~/.zshrc or ~/.bashrc and open a new terminal: export PATH="$HOME/.local/bin:$PATH"' ;;
+                fish) echo '~/.local/bin is not on your PATH, so Claude Code and your terminal cannot find monot (Codex and OpenCode find it anyway). Run this once in fish and open a new terminal: fish_add_path ~/.local/bin' ;;
+                *) echo '~/.local/bin is not on your PATH, so Claude Code and your terminal cannot find monot (Codex and OpenCode find it anyway). Add this line to ~/.zshrc or ~/.bashrc and open a new terminal: export PATH="$HOME/.local/bin:$PATH"' ;;
             esac
             ;;
     esac

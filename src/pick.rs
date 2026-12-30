@@ -1,11 +1,10 @@
 use crate::extract::{self, Fail, Settings};
-use crate::{codex, git, index, scan, turn};
+use crate::{codex, git, index, opencode, scan, turn};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 /// The memory list's cap in a request. With `REST_CHARS`, a request is at most 60,000 characters.
@@ -50,12 +49,7 @@ pub fn start(input: &Value, s: &Value, toml: &str, head: Option<&str>) -> crate:
     }
     let mut job = input.clone();
     job["monot_head"] = json!(head);
-    crate::detach(&["pick", "--job"], Stdio::piped())?
-        .stdin
-        .take()
-        .ok_or("no stdin")?
-        .write_all(job.to_string().as_bytes())?;
-    Ok(())
+    crate::detach(&["pick", "--job"], Some(&job))
 }
 
 /// `monot pick --job`: at most one job at a time for one prompt (issue #56). `.running` marks the job until its result
@@ -104,7 +98,11 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         line["skip"] = json!(why);
         return Ok(None);
     }
-    let settings = Settings::load(&home)?;
+    let mut settings = Settings::load(&home)?;
+    if crate::opencode() {
+        // The plugin names the model of the request that this prompt starts, so the text goes where the session's goes.
+        settings.model = opencode::model_for(&settings.model, input["model"].as_str().unwrap_or(""));
+    }
     let prompt = input["prompt"].as_str().unwrap_or("");
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
     let (ix, scopes) = index::open_for(&home, &crate::user_home(), repo.as_ref())?;
@@ -163,6 +161,11 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
         s["picks"] = json!(picks + 1);
         crate::save_session(sid, &s)?;
     }
+    // The user can turn Monot off while the prompt waits in OpenCode's queue, and until the call.
+    if crate::opencode() && opencode::off(Path::new(input["transcript_path"].as_str().unwrap_or("")))? {
+        line["skip"] = json!("off");
+        return Ok(None);
+    }
     let body = json!({
         "model": settings.model,
         "messages": [{"role": "system", "content": extract::system(if sent > 0 { SYSTEM_FILE } else { SYSTEM })},
@@ -176,6 +179,10 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     line["tokens_in"] = json!(usage.tokens_in);
     line["tokens_out"] = json!(usage.tokens_out);
     line["cost"] = json!(usage.cost);
+    if crate::opencode() {
+        // No token count says that this call was made.
+        line["provider"] = json!("opencode");
+    }
     let content = content.map_err(|(Fail::Strike(e) | Fail::Stop(e))| e)?;
     let reply: Value = serde_json::from_str(&content).map_err(|_| "invalid json")?;
     let ids = reply["ids"].as_array().ok_or("invalid json")?;
@@ -203,6 +210,10 @@ fn turns(input: &Value, prompt: &str) -> Vec<turn::Turn> {
     if crate::codex() {
         let data = codex::read(path).map(|j| j.data).unwrap_or_default();
         return earlier(codex::turns(&data), &codex::marked(prompt));
+    }
+    if crate::opencode() {
+        let turns = opencode::read(path).map(|s| s.turns).unwrap_or_default();
+        return earlier(turns, &codex::marked(prompt));
     }
     earlier(turn::turns(&fs::read(path).unwrap_or_default()), prompt)
 }
@@ -380,7 +391,7 @@ pub fn deliver(started: u128) -> crate::Result<()> {
     let given = [rules.as_ref(), pick.as_ref().ok().and_then(Option::as_ref), grep.as_ref().ok().and_then(Option::as_ref)];
     let texts: Vec<&str> = given.iter().flatten().map(|(text, _)| text.as_str()).collect();
     if !texts.is_empty() {
-        println!("{}", json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": texts.join("\n")}}));
+        crate::emit(&json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": texts.join("\n")}}));
     }
     for (_, line) in given.into_iter().flatten() {
         let mut line = line.clone();
@@ -501,7 +512,7 @@ fn claim(running: &Path, sid: &str) -> crate::Result<bool> {
     Ok(fs::File::create_new(running).is_ok())
 }
 
-/// Codex hook input has no `prompt_id`; its `turn_id` names the prompt's turn.
+/// Codex hook input has no `prompt_id`; its `turn_id` names the prompt's turn. In OpenCode it is the id of the prompt's row.
 pub(crate) fn prompt_id(input: &Value) -> Option<&str> {
     let key = if crate::codex() {
         "turn_id"

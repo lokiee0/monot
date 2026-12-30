@@ -20,6 +20,7 @@ what its replay reads; FOLDER is under ~/.monot/eval/ and SINCE and UNTIL are IS
 A replay case (spec 3.12) runs N times, each on a fresh scratch home, and prints each pass question's share of runs;
 its layout is in ~/.monot/eval/replay/README.md.
 """
+import contextlib
 import glob
 import json
 import math
@@ -27,6 +28,7 @@ import os
 import random
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -427,17 +429,52 @@ def moved(text, subs):
     return text
 
 
-def copy_turns(s, st, upto, subs):
-    """Appends the transcript's lines up to line `upto` to the session's copy, with real paths moved into the world."""
-    with open(s["path"], "rb") as src, open(st["copy"], "ab") as dst:
+def next_lines(s, st, upto, subs):
+    """The transcript's lines from the last call up to line `upto`, with real paths moved into the world."""
+    with open(s["path"], "rb") as src:
         src.seek(st["pos"])
         while st["done"] < upto:
             line = src.readline()
             if not line:
                 break
-            dst.write(moved(line.decode("utf-8", "replace"), subs).encode("utf-8"))
+            yield moved(line.decode("utf-8", "replace"), subs)
             st["done"] += 1
         st["pos"] = src.tell()
+
+
+def copy_turns(s, st, upto, subs):
+    """Appends the transcript's lines up to line `upto` to the session's copy, with real paths moved into the world."""
+    with open(st["copy"], "ab") as dst:
+        for line in next_lines(s, st, upto, subs):
+            dst.write(line.encode("utf-8"))
+
+
+@contextlib.contextmanager
+def opencode_database(env):
+    """The scratch OpenCode database of `env`, with the tables of the recorded version."""
+    path = env["OPENCODE_DB"]
+    new = not os.path.exists(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    db = sqlite3.connect(path)
+    try:
+        if new:
+            with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "opencode", "schema.sql")) as fh:
+                db.executescript(fh.read())
+        yield db
+        db.commit()
+    finally:
+        db.close()
+
+
+def copy_rows(env, s, st, upto, subs):
+    """`copy_turns` for an OpenCode session: each line is a row of the database, with the parts of an assistant's step."""
+    with opencode_database(env) as db:
+        for line in next_lines(s, st, upto, subs):
+            row = json.loads(line)
+            db.execute("INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (row["id"], "ses_" + s["sid"], row["type"], st["done"] + 1, row["at"], row["at"], json.dumps(row["data"])))
+            db.executemany("INSERT INTO session_part (message_id, session_id, ordinal, type, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           [(row["id"], "ses_" + s["sid"], n, part["type"], row["at"], row["at"], json.dumps(part)) for n, part in enumerate(row.get("parts", []))])
 
 
 def scratch():
@@ -449,6 +486,10 @@ def scratch():
     return tmp
 
 
+# The oldest OpenCode that Monot runs in, whose tables tests/opencode/ holds.
+OPENCODE_VERSION = "2.7.0"
+
+
 def rollout(env, s):
     """Where the transcript of the replayed Codex session `s` is in the scratch CODEX_HOME of `env`."""
     return os.path.join(env["CODEX_HOME"], "sessions", s["first"].strftime("%Y/%m/%d"),
@@ -457,7 +498,18 @@ def rollout(env, s):
 
 def run_hook(binary, env, folder, args, payload, check=False):
     """What one hook prints when its coding agent runs it in `folder`. An `env` with a CODEX_HOME is Codex's: `--codex`,
-    or `coding_agent` in a capture job's input, and `turn_id` in place of `prompt_id`. Else it is Claude Code's."""
+    or `coding_agent` in a capture job's input, and `turn_id` in place of `prompt_id`. One with an OPENCODE_DB is
+    OpenCode's: the line that opencode-plugin/ sends, and the last text of the answer, which is the one of the recall.
+    Else it is Claude Code's."""
+    if "OPENCODE_DB" in env:
+        line = dict({k: v for k, v in payload.items() if k in ("prompt", "prompt_id")}, version=OPENCODE_VERSION,
+                    session_id="ses_" + payload["session_id"])
+        if args[0] == "capture":
+            line["ended"] = "idle"
+        out = subprocess.run((binary, args[0], "--opencode"), input=json.dumps(line).encode() + b"\n", env=env,
+                             capture_output=True, check=check).stdout
+        texts = [x["text"] for x in map(json.loads, out.splitlines()) if "text" in x]
+        return json.dumps(dict(hookSpecificOutput=dict(additionalContext=texts[-1]))).encode() if texts else b""
     if "CODEX_HOME" not in env:
         env = dict(env, CLAUDE_PROJECT_DIR=folder)
     else:
@@ -470,7 +522,7 @@ def run_hook(binary, env, folder, args, payload, check=False):
                           capture_output=True, check=check).stdout
 
 
-def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False, contexts=None):
+def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False, contexts=None, opencode=False):
     """Every session's hooks through the binary in time order, in a stand-in world (ticket 16): a scratch home, one
     stand-in folder per worktree whose `.git` holds the origin URL, HEAD and refs, and each transcript copied turn by
     turn with its folder and home moved into the world. Returns what each session was pushed (real prompt number, text,
@@ -479,12 +531,15 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
     on each prompt, against a provider that cannot answer (spec 5.4). `before(env, folder, at, kind, s, i)` runs ahead
     of each hook, so a caller can change the world as its time passes: `env` is what the binary runs in, `folder` the
     session's stand-in folder, `at` the hook's time, and `kind` 0 for the start of session `s`, 1 for the prompt of
-    its turn `i`, 2 for that turn's end. With `codex` the sessions are Codex transcripts and the hooks are Codex's."""
+    its turn `i`, 2 for that turn's end. With `codex` the sessions are Codex transcripts and the hooks are Codex's.
+    With `opencode` they are rows of an OpenCode database, and the first prompt does the work of a session start."""
     tmp = scratch()
     home = os.path.join(tmp, "home")
     # MONOT_UPDATE=0: the handoff hook of a release build would otherwise start the update job, which can replace `binary`.
     env = dict(HOME=home, MONOT_HOME=os.path.join(home, ".monot"), PATH="/usr/bin:/bin", MONOT_UPDATE="0",
-               **(dict(CODEX_HOME=os.path.join(home, ".codex")) if codex else dict(CLAUDE_CODE_ENTRYPOINT="cli")))
+               **(dict(CODEX_HOME=os.path.join(home, ".codex")) if codex
+                  else dict(OPENCODE_DB=os.path.join(home, ".local", "share", "opencode", "opencode.db")) if opencode
+                  else dict(CLAUDE_CODE_ENTRYPOINT="cli")))
     if picks:
         pick_home(env["MONOT_HOME"], 'provider = "claude-code"\nmodel = "made-up"\n')
 
@@ -556,6 +611,11 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
                 out = run_hook(binary, env, w["folder"], args, dict(payload, session_id=sid))
                 return out.decode("utf-8", "replace"), (time.perf_counter() - began) * 1000
 
+            if opencode and kind == 0:
+                with opencode_database(env) as db:
+                    at_ms = int(at.timestamp() * 1000)
+                    db.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated) VALUES (?, 'p', 's', ?, ?, ?, ?)",
+                               ("ses_" + sid, w["folder"], OPENCODE_VERSION, at_ms, at_ms))
             if kind == 0:
                 earlier = state.get(after.get(sid))
                 if earlier and earlier["branch"]:
@@ -564,15 +624,18 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
                         with open(record) as fh:
                             snaps[sid] = fh.read()
                 st["branch"] = s["turns"][0]["branch_start"] if s["turns"] else None
-                call("handoff", hook_event_name="SessionStart", source="startup")
+                if not opencode:
+                    call("handoff", hook_event_name="SessionStart", source="startup")
                 continue
             t = s["turns"][i]
             if kind == 1:
                 st["prompts"] += t["real"]
-                if t["builtin"]:
+                # Work that ends in the background wakes an OpenCode session without a prompt.
+                if t["builtin"] or opencode and not t["real"]:
                     continue
                 out, ms = call("recall", hook_event_name="UserPromptSubmit", prompt=moved(t["ask"], w["subs"]),
-                               **(dict(prompt_id="t%d" % i, transcript_path=st["copy"]) if picks or codex else {}))
+                               **(dict(prompt_id="t%d" % i, transcript_path=st["copy"]) if picks or codex else
+                                  dict(prompt_id="%s-t%d" % (sid, i)) if opencode else {}))
                 timings += [ms] if t["real"] else []
                 text = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out.strip() else ""
                 if contexts is not None:
@@ -587,13 +650,21 @@ def replay(binary, sessions, snapshot=(), picks=False, before=None, codex=False,
                 continue
             if not t["groups"]:
                 continue
-            copy_turns(s, st, s["turns"][i + 1]["line"] if i + 1 < len(s["turns"]) else s["end_line"], w["subs"])
+            upto = s["turns"][i + 1]["line"] if i + 1 < len(s["turns"]) else s["end_line"]
+            if opencode:
+                copy_rows(env, s, st, upto, w["subs"])
+                call("capture")
+                st["branch"] = t["branch_end"] or st["branch"]
+                continue
+            copy_turns(s, st, upto, w["subs"])
             texts = [x for g in t["groups"] for x in g["text"]]
             call("capture", "--job", hook_event_name="Stop", stop_hook_active=False, transcript_path=st["copy"],
                  transcript_len=os.path.getsize(st["copy"]), last_assistant_message=texts[-1] if texts else "")
             st["branch"] = t["branch_end"] or st["branch"]
         log = os.path.join(env["MONOT_HOME"], "log", "monot.jsonl")
         events = read(log) if os.path.exists(log) else []
+        for e in events if opencode else []:
+            e["session"] = e.get("session", "").removeprefix("ses_")  # every id of OpenCode starts so, and none of the set
         routes = defaultdict(list)
         for e in events:
             if e.get("event") == "pushed":

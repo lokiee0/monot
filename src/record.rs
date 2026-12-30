@@ -33,7 +33,7 @@ pub struct Record {
     pub updated_at: String,
     /// When the last answer was written. `updated_at` also moves on a partial merge: it is the retirement clock.
     pub answered_at: String,
-    /// The coding agent that wrote the last answer: `codex`, or empty for Claude Code.
+    /// The coding agent that wrote the last answer: `codex`, `opencode`, or empty for Claude Code.
     pub answered_by: String,
     pub goal: String,
     /// `## ` sections the writer does not own, written by a person; kept word for word.
@@ -468,9 +468,13 @@ fn request(ask: &str) -> Option<&str> {
     (own_line && !above.contains(crate::codex::REQUEST) && !typed.is_empty()).then_some(typed)
 }
 
-/// The session's coding agent, as `answered_by` names it.
-fn coding_agent() -> &'static str {
-    if crate::codex() { "codex" } else { "" }
+/// The session's coding agent, as `answered_by`, the queue and the log name it. Empty for Claude Code.
+pub(crate) fn coding_agent() -> &'static str {
+    match (crate::codex(), crate::opencode()) {
+        (true, _) => "codex",
+        (_, true) => "opencode",
+        _ => "",
+    }
 }
 
 /// `path` stands in `text` with no path character before it, and neither a path character nor a `.` that goes on

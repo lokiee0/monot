@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use crate::{codex, extract, git, index, pick, rules};
 
 /// Where the coding agents keep their transcripts.
-const STORES: [&str; 3] = [
+const STORES: [&str; 4] = [
+    "opencode/opencode.db",
     ".claude/projects",
     ".codex/sessions",
     ".codex/archived_sessions",

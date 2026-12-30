@@ -3,8 +3,6 @@
 use super::*;
 use crate::{history, mcp};
 use std::collections::BTreeSet;
-use std::io::Write;
-use std::process::Stdio;
 
 pub const HELP: &str = "\
 Usage: monot import [--codex]
@@ -14,7 +12,8 @@ read, and saves their lasting facts as memories. It reads your prompts, Claude's
 messages and the names of the changed files, newest first, in one model call on your plan.
 It runs in the background. The next prompt or session in this repo shows what it saved.
 Run it again to go further back. --codex reads the old Codex sessions with Codex.
-In a session you can type monot import as a prompt.
+In a session you can type monot import as a prompt. For the old OpenCode sessions, type it
+in an OpenCode session, whose model then reads them.
 ";
 
 /// At 2.0 to 2.6 characters a token, the list takes at most 150,000 tokens.
@@ -115,9 +114,12 @@ fn change_state(change: impl FnOnce(&mut State)) -> crate::Result<()> {
     Ok(crate::write_atomic(&dir().join("state.json"), &serde_json::to_string(&state)?)?)
 }
 
-/// Claude Code and Codex each import their own sessions, so each has its own offers and message for a repo.
+/// Each coding agent imports its own sessions, so each has its own offers and message for a repo.
 fn key(identity: &str) -> String {
-    if crate::codex() { format!("{identity} codex") } else { identity.to_string() }
+    match record::coding_agent() {
+        "" => identity.to_string(),
+        agent => format!("{identity} {agent}"),
+    }
 }
 
 fn lock_file(identity: &str) -> std::io::Result<fs::File> {
@@ -136,7 +138,7 @@ pub fn take_message(identity: &str) -> Option<String> {
     Some(text)
 }
 
-/// Keeps a session that ran with `MONOT=0` out of every import.
+/// Keeps a session where the user turned Monot off out of every import.
 pub fn leave_out(sid: &str) -> crate::Result<()> {
     change_state(|s| {
         s.read.insert(sid.to_string(), 0);
@@ -166,14 +168,10 @@ pub fn start(mut input: Value) -> crate::Result<String> {
         return Ok("Monot is already importing this repo's old sessions. Your next prompt after it is done shows what it saved.".into());
     }
     drop(lock);
-    if crate::codex() {
-        input["coding_agent"] = json!("codex");
+    if !crate::claude_code() {
+        input["coding_agent"] = json!(record::coding_agent());
     }
-    crate::detach(&["import", "--job"], Stdio::piped())?
-        .stdin
-        .take()
-        .ok_or("no stdin")?
-        .write_all(input.to_string().as_bytes())?;
+    crate::detach(&["import", "--job"], Some(&input))?;
     change_state(|s| {
         s.offers.insert(key(&repo.identity), OFFERS);
     })?;
@@ -195,7 +193,7 @@ pub fn offer(input: &Value) -> crate::Result<Option<String>> {
     }
     // Counted before the scan: a scan that outlasts Codex's hook limit of 5 s must not come back at every start.
     change_state(|s| *s.offers.entry(key.clone()).or_default() += 1)?;
-    let n = find(&repo.identity, input["session_id"].as_str().unwrap_or(""), &state.read, true).old.len();
+    let n = find(&repo.identity, input["session_id"].as_str().unwrap_or(""), &state.read, true, None).old.len();
     if n == 0 {
         change_state(|s| {
             s.offers.insert(key, OFFERS);
@@ -224,7 +222,7 @@ pub fn job() -> crate::Result<()> {
         return Ok(());
     }
     let started = crate::now_ms();
-    let text = match import(&repo, input["session_id"].as_str().unwrap_or("")) {
+    let text = match import(&repo, &input) {
         Ok((mut line, text)) => {
             line["ms"] = json!(crate::now_ms() - started);
             crate::log(line);
@@ -252,25 +250,27 @@ struct Found {
     old: Vec<Old>,
     /// Sessions of any repo whose folder is gone, so that nothing says which repo they belong to.
     no_folder: usize,
-    /// This repo's Codex sessions that another account made.
+    /// This repo's Codex or OpenCode sessions that another account made, or that another provider answered.
     other_account: usize,
 }
 
-/// This coding agent's sessions of the repo that a person started and that no worker or import has read whole.
-fn find(identity: &str, current: &str, read: &HashMap<String, i64>, extracting: bool) -> Found {
+/// This coding agent's sessions of the repo that a person started and that no worker or import has read whole. `own` is
+/// the model of the OpenCode session that imports: the text of old sessions goes to no other provider than theirs.
+fn find(identity: &str, current: &str, read: &HashMap<String, i64>, extracting: bool, own: Option<&str>) -> Found {
     let (home, user_home) = (crate::home(), crate::user_home());
     let codex_home = codex::home(&user_home);
     let (mut folders, mut parents) = (HashMap::new(), HashMap::new());
     let mut found = Found::default();
     for session in history::transcripts(&user_home) {
         let queued = load(&entry_path(&session.id)).is_some_and(|e| e.cursor > 0 || extracting && !e.failed);
-        if session.codex.is_some() != crate::codex() || session.id == current || read.get(&session.id) == Some(&0) || queued {
+        if session.agent() != record::coding_agent() || session.id == current || read.get(&session.id) == Some(&0) || queued {
             continue;
         }
-        let folder = match &session.codex {
-            Some(head) if codex::skip(Some(head)).is_none() => head.cwd.clone(),
-            Some(_) => continue,
-            None => match mcp::last_place(&session.path).filter(|line| !scripted(line)) {
+        let folder = match (&session.codex, &session.opencode) {
+            (Some(head), _) if codex::skip(Some(head)).is_none() => head.cwd.clone(),
+            (_, Some(head)) if !head.skipped() => head.directory.clone(),
+            (Some(_), _) | (_, Some(_)) => continue,
+            _ => match mcp::last_place(&session.path).filter(|line| !scripted(line)) {
                 Some(line) => line["cwd"].as_str().unwrap_or("").to_string(),
                 None => continue,
             },
@@ -280,19 +280,30 @@ fn find(identity: &str, current: &str, read: &HashMap<String, i64>, extracting: 
             .or_else(|| gone.then(|| beside(Path::new(&folder), &mut parents)).flatten());
         match repo {
             Some(repo) if repo != identity => {}
-            Some(_) => match crate::codex().then(|| kept_back(&session.path, &codex_home)).flatten() {
-                None => found.old.push(Old { session, folder }),
-                Some(why) => found.other_account += usize::from(why == "account"),
-            },
+            Some(_) => {
+                let kept = match &session.opencode {
+                    Some(head) => {
+                        // Another database is that of a server with other logins.
+                        let same = session.path.parent() == Some(&opencode::database()) && !head.other_account;
+                        (!same || own.is_some_and(|own| !opencode::same_provider(own, &head.model))).then_some("account")
+                    }
+                    None => crate::codex().then(|| kept_back(&session.path, &codex_home)).flatten(),
+                };
+                match kept {
+                    None => found.old.push(Old { session, folder }),
+                    Some(why) => found.other_account += usize::from(why == "account"),
+                }
+            }
             None => found.no_folder += usize::from(gone),
         }
     }
     found
 }
 
-/// The sessions that `session_skipped` skips, by what their transcript says.
+/// The sessions that `session_skipped` skips, by what their transcript says, and Claude Code's copy of a session that
+/// Monot imports in OpenCode.
 fn scripted(line: &Value) -> bool {
-    line["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk-"))
+    line["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk-") || e == "opencode" && opencode::installed(&crate::user_home()))
         || line["cwd"].as_str().is_some_and(|c| c.starts_with("/private/tmp/claude-") || c.starts_with("/tmp/claude-"))
 }
 
@@ -425,8 +436,9 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
     let mut newest: Vec<(i64, &Old)> = old
         .iter()
         .map(|o| {
-            let clock = match (&o.session.codex, fs::metadata(&o.session.path)) {
-                (None, Ok(meta)) => quiet_clock(&o.session.path, &meta),
+            let clock = match (&o.session.codex, &o.session.opencode, fs::metadata(&o.session.path)) {
+                (_, Some(head), _) => head.last,
+                (None, _, Ok(meta)) => quiet_clock(&o.session.path, &meta),
                 _ => codex_quiet_clock(&o.session.path),
             };
             (clock, o)
@@ -442,9 +454,10 @@ fn list(old: &[Old], read: &HashMap<String, i64>, cap: usize, scanner: &scan::Sc
         let sid = &o.session.id;
         // Also one that cannot be read, or every later import would call it left.
         out.read.insert(sid.clone(), 0);
-        let turns = match &o.session.codex {
-            Some(_) => codex::read(&o.session.path).map(|j| codex::turns(&j.data)),
-            None => fs::read(&o.session.path).map(|data| turn::turns(&data)),
+        let turns = match (&o.session.codex, &o.session.opencode) {
+            (Some(_), _) => codex::read(&o.session.path).map(|j| codex::turns(&j.data)),
+            (_, Some(_)) => opencode::read(&o.session.path).map(|s| s.turns).map_err(std::io::Error::other),
+            _ => fs::read(&o.session.path).map(|data| turn::turns(&data)),
         };
         let turns = match turns {
             Ok(turns) => turns,
@@ -488,13 +501,24 @@ fn imported(content: &str) -> Option<Vec<Numbered>> {
     facts.iter().all(|(_, v)| labelled(v)).then_some(facts)
 }
 
-fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
+fn import(repo: &git::Repo, input: &Value) -> Result<(Value, String), Fail> {
     let mut s = Settings::load(&crate::home()).map_err(Fail::Stop)?;
-    let identity = &repo.identity;
+    let (identity, current) = (&repo.identity, input["session_id"].as_str().unwrap_or(""));
+    let mut own = None;
+    if crate::opencode() {
+        let head = opencode::head(Path::new(input["transcript_path"].as_str().unwrap_or(""))).ok().flatten();
+        let model = head.and_then(|h| [h.chosen, h.model].into_iter().find(|m| !m.is_empty()));
+        let model = model.ok_or_else(|| Fail::Stop("OpenCode names no model for this session".into()))?;
+        s.model = opencode::model_for(&s.model, &model);
+        own = Some(model);
+    }
     let before = state().read;
-    let found = find(identity, current, &before, s.extract);
+    let found = find(identity, current, &before, s.extract, own.as_deref());
     let scanner = scan::Scanner::new();
-    let List { rows, own, read } = list(&found.old, &before, LIST_CHARS, &scanner);
+    let List { mut rows, own, read } = list(&found.old, &before, LIST_CHARS, &scanner);
+    // The user can turn Monot off in an old session while this reads the sessions, and while the model answers.
+    let off = |r: &Row| crate::opencode() && opencode::off(&opencode::transcript_of(&r.sid)).unwrap_or(true);
+    rows.retain(|r| !off(r));
     let left = found.old.iter().filter(|o| read.get(&o.session.id) != Some(&0)).count();
     let sessions = rows.iter().map(|r| &r.sid).collect::<HashSet<_>>().len();
     let mut line = json!({"event": "import", "sessions": sessions, "entries": rows.len(), "left": left,
@@ -518,6 +542,9 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
         s.tries = 2;
         line["proposed"] = json!(proposed.len());
 
+        // The wait for this lock can take minutes, so it comes before the check of each session below.
+        let one_run = fs::File::create(crate::home().join("extract/run.lock"))?;
+        one_run.lock()?;
         let mut screen = Screen::default();
         let today = &record::iso(crate::now_secs())[..10];
         let mut facts = vec![];
@@ -525,6 +552,9 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
             // The newest entry about a fact dates it; one without a usable number counts as the oldest.
             let named = || lines.iter().filter_map(|n| rows.get(n.checked_sub(1)?));
             let row = named().max_by_key(|r| r.at).unwrap_or(oldest);
+            if named().chain([row]).any(off) {
+                continue;
+            }
             let handed: Vec<_> = named().flat_map(|r| r.handed.iter().cloned()).collect();
             let Some(mut f) = screen.fact(v, &own, &scanner).filter(|_| screen.adopted(v, &own, &handed)) else { continue };
             if f.kind == "state" && index::expires_from((row.at / 1000) as u64).as_str() <= today {
@@ -540,8 +570,6 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
             folder: repo.folder.display().to_string(),
             ..Default::default()
         };
-        let one_run = fs::File::create(crate::home().join("extract/run.lock"))?;
-        one_run.lock()?;
         let (ix, scopes) = open_index(&e)?;
         line = store(Run {
             sid: "import",
@@ -583,7 +611,10 @@ fn import(repo: &git::Repo, current: &str) -> Result<(Value, String), Fail> {
         );
     }
     if found.other_account > 0 {
-        text += &format!(" It left out {}, because another account made them.", counted(found.other_account, "Codex session"));
+        text += &match crate::opencode() {
+            true => format!(" It left out {} that used another provider or login than this session.", counted(found.other_account, "OpenCode session")),
+            false => format!(" It left out {}, because another account made them.", counted(found.other_account, "Codex session")),
+        };
     }
     Ok((line, text))
 }

@@ -1,0 +1,27 @@
+{
+  "name": "@rajnandan1/monot",
+  "version": "1.0.0",
+  "description": "Memory across sessions: a new session knows the decisions, preferences and open work of earlier ones",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "memory",
+    "handoff"
+  ],
+  "homepage": "https://monot.dev/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rajnandan1/monot.git"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Raj Nandan Sharma",
+    "url": "https://github.com/rajnandan1"
+  },
+  "private": true,
+  "type": "module",
+  "exports": "./opencode-plugin/index.js",
+  "files": [
+    "opencode-plugin/"
+  ]
+}

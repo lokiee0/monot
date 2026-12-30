@@ -1,7 +1,7 @@
 use crate::index::{self, Candidate, Memory, Rank};
 use crate::turn::{self, Event, Turn};
 use crate::update::RunError;
-use crate::{codex, git, record, scan};
+use crate::{codex, git, opencode, record, scan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::OnceCell;
@@ -191,10 +191,8 @@ const CODEX_ADDS: [(&str, &str); 5] = [
 ];
 
 pub(crate) fn system(text: &str) -> String {
-    if !crate::codex() {
-        return text.to_string();
-    }
-    format!("{AGENTS_RULE}\n\n{}", crate::said(text))
+    let said = crate::said(text);
+    if crate::codex() { format!("{AGENTS_RULE}\n\n{said}") } else { said }
 }
 
 fn extract_system() -> String {
@@ -220,20 +218,20 @@ struct Entry {
     /// The main checkout, whose built-in memory files are dedupe candidates; the worktree may be gone by then.
     main: String,
     folder: String,
-    /// Bytes of the transcript already extracted.
+    /// Bytes of the transcript already extracted; of an OpenCode session, `opencode::Meta::size` at the last run.
     cursor: u64,
     /// The transcript's size at the run that found only wake-up turns past the cursor.
     held: u64,
     ended: bool,
     strikes: u32,
     failed: bool,
-    /// `codex` for a Codex session; a missing field means Claude Code.
+    /// `codex` or `opencode`; a missing field means Claude Code.
     #[serde(skip_serializing_if = "String::is_empty")]
     coding_agent: String,
     /// The bytes of a Codex session that come from older files, which going back left behind.
     #[serde(skip_serializing_if = "is_zero")]
     inherited: u64,
-    /// A Codex session's branch at the end of its turns: the prompt time in ms and the branch, one pair for each change.
+    /// The branch of a Codex or OpenCode session at the end of its turns: the prompt time in ms and the branch, one pair for each change.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     branches: Vec<(i64, String)>,
 }
@@ -246,6 +244,15 @@ impl Entry {
     fn codex(&self) -> bool {
         self.coding_agent == "codex"
     }
+
+    fn opencode(&self) -> bool {
+        self.coding_agent == "opencode"
+    }
+
+    /// The user turned Monot off in the OpenCode session, or nothing can say that they did not.
+    fn off(&self) -> bool {
+        self.opencode() && opencode::off(Path::new(&self.transcript)).unwrap_or(true)
+    }
 }
 
 fn entry_path(sid: &str) -> PathBuf {
@@ -256,7 +263,7 @@ pub fn identity_of(home: &Path, sid: &str) -> Option<String> {
     load(&home.join("extract").join(format!("{sid}.json"))).map(|e| e.identity).filter(|i| !i.is_empty())
 }
 
-/// A Codex session's `branches` list, empty for a session with no queue entry.
+/// A Codex or OpenCode session's `branches` list, empty for a session with no queue entry.
 pub fn branches_of(home: &Path, sid: &str) -> Vec<(i64, String)> {
     load(&home.join("extract").join(format!("{sid}.json")))
         .map(|e| e.branches)
@@ -322,18 +329,14 @@ pub fn enqueue(sid: &str, transcript: &str, repo: &git::Repo) -> crate::Result<(
                 .map(|m| m.display().to_string())
                 .unwrap_or_default(),
             folder: repo.folder.display().to_string(),
-            coding_agent: if crate::codex() {
-                "codex".into()
-            } else {
-                String::new()
-            },
+            coding_agent: record::coding_agent().into(),
             ..Default::default()
         },
     )
 }
 
-/// A Codex Stop: the entry follows the file that the hook names, with the cursor no later than the bytes kept from
-/// older files, and notes the branch at the end of the turn when it changed.
+/// A Stop of Codex or OpenCode: the entry follows the file that the hook names, with the cursor no later than the bytes
+/// kept from older files, and notes the branch at the end of the turn when it changed.
 pub fn follow(
     sid: &str,
     transcript: &str,
@@ -360,6 +363,15 @@ pub fn mark_ended(sid: &str, ended: bool) -> crate::Result<()> {
     change_entry(&entry_path(sid), |e| e.ended = ended)
 }
 
+/// Takes a session out of the queue, so no later worker reads it.
+pub fn drop_entry(sid: &str) -> crate::Result<()> {
+    let _lock = settings_lock(&crate::home())?;
+    match fs::remove_file(entry_path(sid)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Whether the session's end is known. A live server whose session has ended outlived a `/clear`.
 pub fn ended(sid: &str) -> bool {
     let text = fs::read_to_string(entry_path(sid)).unwrap_or_default();
@@ -371,8 +383,12 @@ pub fn ended(sid: &str) -> bool {
 pub fn work() -> crate::Result<()> {
     let dir = crate::home().join("extract");
     crate::create_private_dir(&dir)?;
-    let codex = crate::codex();
-    let lock = fs::File::create(dir.join(if codex { "lock-codex" } else { "lock" }))?;
+    let lock = fs::File::create(dir.join(match record::coding_agent() {
+        "" => "lock".to_string(),
+        // The server of each account works on its own sessions.
+        "opencode" => format!("lock-opencode-{}", crate::fnv(&opencode::database().display().to_string())),
+        agent => format!("lock-{agent}"),
+    }))?;
     if lock.try_lock().is_err() {
         return Ok(());
     }
@@ -391,38 +407,59 @@ pub fn work() -> crate::Result<()> {
     let ours = file_id(&exe);
     let one_run = fs::File::create(dir.join("run.lock"))?;
     let (mut other_account, mut told) = (0, false);
+    let mut stops: HashMap<String, u32> = HashMap::new();
     loop {
         if file_id(&exe) != ours {
             crate::log(json!({"event": "extract", "stop": "new binary"}));
             drop(lock);
-            crate::detach(&["extract", "--job"], std::process::Stdio::null())?;
-            return Ok(());
+            return crate::detach(&["extract", "--job"], None);
         }
         let (due, waiting) = next_due(&dir, &tried);
         let Some((path, sid, mut e, size)) = due else {
             if other_account > 0 && !std::mem::replace(&mut told, true) {
                 crate::log(json!({"event": "extract", "skip": "account", "sessions": other_account}));
             }
-            if !(waiting && poll) {
+            // After a stop this ends too, and the worker of the next hook tries that model again.
+            if !(waiting && poll) || !stops.is_empty() {
                 break;
             }
-            std::thread::sleep(POLL);
+            if !crate::opencode() {
+                std::thread::sleep(POLL);
+            } else if !opencode::wait(POLL) {
+                break;
+            }
             continue;
         };
         tried.insert(sid.clone(), size);
-        let kept = codex
-            .then(|| kept_back(Path::new(&e.transcript), &codex::home(&crate::user_home())))
-            .flatten();
-        if kept == Some("account") {
-            other_account += 1;
+        let mut own_model = None;
+        let kept = match record::coding_agent() {
+            "codex" => kept_back(Path::new(&e.transcript), &codex::home(&crate::user_home())),
+            "opencode" => opencode::model_of(Path::new(&e.transcript)).map(|own| own_model = Some(own)).err(),
+            _ => None,
+        };
+        if let Some("account" | "no model") = kept {
+            other_account += u64::from(kept == Some("account"));
             continue;
         }
-        let Ok(settings) = settings() else { break };
+        let Ok(mut settings) = settings() else { break };
+        if let Some(own) = &own_model {
+            settings.model = opencode::model_for(&settings.model, own);
+        }
+        // One stop can be the fault of the session's text, so a second session tries the model too.
+        if stops.get(&settings.model) >= Some(&2) {
+            continue;
+        }
         let started = crate::now_ms();
         let run = match kept {
             Some(why) => Ok(json!({"event": "extract", "session": sid, "from": e.cursor, "to": size, "skip": why})),
             None => {
                 one_run.lock()?;
+                // The wait can take minutes, and the user can turn Monot off or change the login in that time.
+                if e.off() || e.opencode() && opencode::model_of(Path::new(&e.transcript)).ok() != own_model {
+                    one_run.unlock()?;
+                    tried.remove(&sid);
+                    continue;
+                }
                 let run = extract(&sid, &e, &settings, scanner.get_or_init(scan::Scanner::new));
                 one_run.unlock()?;
                 run
@@ -446,6 +483,11 @@ pub fn work() -> crate::Result<()> {
             }
             Err(Fail::Stop(why)) => {
                 crate::log(json!({"event": "extract", "session": sid, "stop": why}));
+                // Each OpenCode session has its own model, so one that fails must not keep the others waiting.
+                if crate::opencode() && opencode::wait(Duration::ZERO) {
+                    *stops.entry(settings.model).or_default() += 1;
+                    continue;
+                }
                 break;
             }
         }
@@ -458,9 +500,14 @@ pub fn work() -> crate::Result<()> {
         if stored {
             one_run.lock()?;
             // Read after the wait for the lock: the person may have turned extraction off in the meantime.
-            if let Ok(now) = Settings::load(&crate::home())
+            if let Ok(mut now) = Settings::load(&crate::home())
                 && now.extract
-                && let Err(err) = store_waiting(&e, &now, scanner.get_or_init(scan::Scanner::new))
+                && let Err(err) = {
+                    if let Some(own) = &own_model {
+                        now.model = opencode::model_for(&now.model, own);
+                    }
+                    store_waiting(&e, &now, scanner.get_or_init(scan::Scanner::new))
+                }
             {
                 crate::log(json!({"event": "waiting_rules", "repo": e.identity, "error": err.to_string()}));
             }
@@ -505,13 +552,14 @@ fn next_due(
         if path.extension().is_none_or(|x| x != "json") {
             continue;
         }
-        let Some(e) = load(&path).filter(|e| !e.failed && e.codex() == crate::codex()) else {
+        let Some(e) = load(&path).filter(|e| !e.failed && e.coding_agent == record::coding_agent()) else {
             continue;
         };
         let transcript = Path::new(&e.transcript);
-        let (size, meta) = if e.codex() {
+        let (mut file, mut head) = (None, None);
+        let size = if e.codex() {
             match codex::size(transcript, e.inherited) {
-                Some(size) => (size, None),
+                Some(size) => size,
                 None => {
                     if codex::locate(transcript).is_none() {
                         let _ = fs::remove_file(&path);
@@ -519,9 +567,27 @@ fn next_due(
                     continue;
                 }
             }
+        } else if e.opencode() {
+            // The server that runs this worker makes the calls, with its own logins.
+            if transcript.parent() != Some(&opencode::database()) {
+                continue;
+            }
+            match opencode::head(transcript).and_then(|h| Ok((h, opencode::off(transcript)?))) {
+                Ok((Some(h), false)) => head.insert(h).size,
+                Err(e) if !opencode::gone(transcript) => {
+                    // The database can be back at the next look.
+                    waiting |= !opencode::unknown(&e);
+                    continue;
+                }
+                // The user deleted the session, or turned Monot off in the one that this fork comes from.
+                _ => {
+                    let _ = fs::remove_file(&path);
+                    continue;
+                }
+            }
         } else {
             match fs::metadata(transcript) {
-                Ok(m) => (m.len(), Some(m)),
+                Ok(m) => file.insert(m).len(),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     let _ = fs::remove_file(&path);
                     continue;
@@ -533,11 +599,13 @@ fn next_due(
             continue;
         }
         waiting = true;
-        let clock = match &meta {
-            Some(meta) => quiet_clock(transcript, meta),
-            None => codex_quiet_clock(transcript),
+        let clock = match (&file, &head) {
+            (Some(meta), _) => quiet_clock(transcript, meta),
+            (_, Some(head)) => head.last,
+            _ => codex_quiet_clock(transcript),
         };
-        if e.ended || crate::now_ms() as i64 - clock >= QUIET.as_millis() as i64 {
+        // OpenCode has no end of a session, but its user can archive one.
+        if e.ended || head.is_some_and(|h| h.archived) || crate::now_ms() as i64 - clock >= QUIET.as_millis() as i64 {
             due.push((clock, path, sid, e, size));
         }
     }
@@ -656,28 +724,9 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
     if !plain {
         return Err(Fail::Strike("no repo identity".into()));
     }
-    let unread = |err: std::io::Error| Fail::Strike(format!("transcript: {err}"));
-    let mut data = if e.codex() {
-        let joined = codex::read(Path::new(&e.transcript)).map_err(unread)?;
-        if joined.missing {
-            crate::log(
-                json!({"event": "older_file_missing", "session": sid, "transcript": e.transcript}),
-            );
-        }
-        joined.data
-    } else {
-        fs::read(&e.transcript).map_err(unread)?
-    };
-    data.truncate(data.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1));
-    let turns = if e.codex() {
-        let mut turns = codex::turns(&data);
-        codex::on_branches(&mut turns, &e.branches);
-        turns
-    } else {
-        turn::turns(&data)
-    };
+    let Source { turns, to, last_time } = if e.opencode() { read_rows(e)? } else { read_file(sid, e)? };
     let split = first_new(&turns, e.cursor);
-    let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": data.len(), "model": s.model});
+    let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": to, "model": s.model});
     if turns[split..].iter().all(|(t, _)| !t.real) {
         // A Codex file that gives no turn at all may be one that Monot cannot read yet, so its cursor waits.
         if split < turns.len() || e.codex() && turns.is_empty() {
@@ -688,18 +737,22 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         detail["linked"] = json!(0);
         return Ok(detail);
     }
-    let (text, marked) = if crate::codex() {
-        cut(&turns, split, CODEX_TEXT_BYTES).ok_or_else(|| Fail::Strike("context length".into()))?
-    } else {
-        condense(&turns, split, 0)
+    let max = match record::coding_agent() {
+        "codex" => CODEX_TEXT_BYTES,
+        "opencode" => OPENCODE_TEXT_BYTES,
+        _ => usize::MAX,
     };
+    let (text, marked) = cut(&turns, split, max).ok_or_else(|| Fail::Strike("context length".into()))?;
     let (text, hits) = scanner.redact(&text);
     for rule in hits {
         crate::log(
             json!({"event": "redacted", "session": sid, "rule": rule, "section": "extract"}),
         );
     }
-    let date = session_date(&e.transcript);
+    let date = match last_time(to).filter(|_| e.opencode()) {
+        Some(ms) => record::iso((ms / 1000) as u64)[..10].to_string(),
+        None => session_date(&e.transcript),
+    };
     let note = if marked {
         format!(
             "The part before the line \"{MARK}\" was already extracted in an earlier run. Read it as context only. \
@@ -722,7 +775,6 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         extracted,
     )?;
 
-    let last_time: fn(&[u8]) -> Option<i64> = if e.codex() { codex::last_time } else { turn::last_time };
     let mut screen = Screen::default();
     let own = own_words(&turns);
     // Every turn, as `own_words`: the model gets the earlier prompts too, and may quote one that applies only now.
@@ -744,10 +796,10 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
                     .and_then(|n| turns.get(n))
                     .filter(|(t, _)| read(t) && t.at > 0)
             };
-            let seen = turn_of("seen").filter(|_| f.kind == "state").and_then(|(_, end)| last_time(&data[..*end]));
+            let seen = turn_of("seen").filter(|_| f.kind == "state").and_then(|(_, end)| last_time(*end));
             Some(Fact {
                 turn: turn_of("turn").map_or_else(String::new, |(t, _)| format!("{sid} {}", record::iso_ms(t.at as u128))),
-                stated: turn_of("turn").and_then(|(_, end)| last_time(&data[..*end])).or(first),
+                stated: turn_of("turn").and_then(|(_, end)| last_time(*end)).or(first),
                 seen,
                 ..f
             })
@@ -762,7 +814,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         .any(|ev| matches!(ev, Event::Tool(name, _) if name.strip_prefix(OWN_TOOL) == Some("remember")));
     let since = match e.cursor {
         0 => Some(0),
-        cursor => data.get(..cursor as usize).and_then(last_time),
+        cursor => last_time(cursor as usize),
     };
     let today = &record::iso(crate::now_secs())[..10];
     if remembers && let Some(since) = since {
@@ -779,12 +831,52 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
             Some((c, note))
         })
         .collect();
-    let ended = last_time(&data).map_or(now, |ms| ms as u128);
+    let ended = last_time(to).map_or(now, |ms| ms as u128);
     detail["proposed"] = json!(proposed.len());
     let detail = store(Run { sid, e, s, scanner, ix, scopes, ended, facts, given, flagged, screen, usage, detail, waiting: None })?;
     let n = |key: &str| detail[key].as_u64().unwrap_or(0);
     crate::count(sid, "saved", n("new") + n("replaced") + n("reconciled"));
     Ok(detail)
+}
+
+/// What a run reads of one session.
+struct Source {
+    turns: Vec<(Turn, usize)>,
+    /// The cursor after the run.
+    to: usize,
+    /// When the session's last content before a cursor ended.
+    last_time: Box<dyn Fn(usize) -> Option<i64>>,
+}
+
+fn read_file(sid: &str, e: &Entry) -> Result<Source, Fail> {
+    let unread = |err: std::io::Error| Fail::Strike(format!("transcript: {err}"));
+    let mut data = if e.codex() {
+        let joined = codex::read(Path::new(&e.transcript)).map_err(unread)?;
+        if joined.missing {
+            crate::log(
+                json!({"event": "older_file_missing", "session": sid, "transcript": e.transcript}),
+            );
+        }
+        joined.data
+    } else {
+        fs::read(&e.transcript).map_err(unread)?
+    };
+    data.truncate(data.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1));
+    let (turns, last_time): (_, fn(&[u8]) -> Option<i64>) = if e.codex() {
+        let mut turns = codex::turns(&data);
+        codex::on_branches(&mut turns, &e.branches);
+        (turns, codex::last_time)
+    } else {
+        (turn::turns(&data), turn::last_time)
+    };
+    Ok(Source { turns, to: data.len(), last_time: Box::new(move |end| data.get(..end).and_then(last_time)) })
+}
+
+fn read_rows(e: &Entry) -> Result<Source, Fail> {
+    let mut session = opencode::read(Path::new(&e.transcript))?;
+    let mut turns = std::mem::take(&mut session.turns);
+    codex::on_branches(&mut turns, &e.branches);
+    Ok(Source { turns, to: session.size(), last_time: Box::new(move |end| session.last_time(end)) })
 }
 
 /// The facts of a run and all that the dedupe call and the writes need.
@@ -952,7 +1044,9 @@ fn store(run: Run) -> Result<Value, Fail> {
         || !(facts.is_empty() || given.is_empty() && rules.is_empty())
         || !flagged.is_empty()
         || waiting.is_some() && !facts.is_empty();
-    let mut decided = if compared {
+    // A model call can take minutes, and the user can turn Monot off in that time. The waiting lines are of other sessions.
+    let mut off = waiting.is_none() && e.off();
+    let mut decided = if compared && !off {
         let correcting = has_global && !rules.is_empty();
         let with_rules = has_rule || correcting;
         let mut text = if imported { import::merge_system(with_rules, waiting.is_some()) } else { merge_system(!flagged.is_empty(), with_rules) };
@@ -973,6 +1067,12 @@ fn store(run: Run) -> Result<Value, Fail> {
 
     // Held to the end of the run: every check below reads a memory that no other process changes before the write.
     let _lock = memory_lock(&home).map_err(Fail::Stop)?;
+    off = off || waiting.is_none() && e.off();
+    if off {
+        detail["skip"] = json!("off");
+        detail["to"] = json!(e.cursor);
+        return Ok(detail);
+    }
     // A waiting line that left the file during the call was dropped by the person, so it becomes no rule.
     let gone: HashSet<usize> = waiting.as_ref().map_or_else(HashSet::new, |(list, lines)| {
         let left = fs::read_to_string(list).unwrap_or_default();
@@ -1520,6 +1620,9 @@ fn condense(turns: &[(Turn, usize)], split: usize, first: usize) -> (String, boo
 
 /// `codex exec` refuses more than 1,048,576 characters.
 const CODEX_TEXT_BYTES: usize = 700_000;
+/// About 150,000 tokens, for the model of an OpenCode session.
+// shortcut: one cap for every model; ask OpenCode for the model's own limit when sessions strike with "context length"
+const OPENCODE_TEXT_BYTES: usize = 400_000;
 
 /// `condense` without as many of the oldest already read turns as make the text fit in `max` bytes; None when the new
 /// turns alone pass it.
@@ -2146,8 +2249,12 @@ fn skip_queued(dir: &Path) -> std::io::Result<()> {
             continue;
         }
         let Some(mut e) = load(&path) else { continue };
-        let Ok(meta) = fs::metadata(&e.transcript) else { continue };
-        e.cursor = e.cursor.max(meta.len());
+        let size = match e.opencode() {
+            true => opencode::head(Path::new(&e.transcript)).ok().flatten().map(|h| h.size),
+            false => fs::metadata(&e.transcript).ok().map(|m| m.len()),
+        };
+        let Some(size) = size else { continue };
+        e.cursor = e.cursor.max(size);
         if let Err(err) = save(&path, &e) {
             saved = saved.and(Err(std::io::Error::other(format!("{}: {err}", path.display()))));
         }
@@ -2220,6 +2327,8 @@ impl Settings {
         // A file from before 0.16.0 names an API endpoint and no provider, and its model ID is the API's.
         let model = match (value("provider"), value("base_url")) {
             _ if crate::codex() => value("codex_model").unwrap_or_else(|| CODEX_MODEL.into()),
+            // Empty for the model of the session itself.
+            _ if crate::opencode() => value("opencode_model").unwrap_or_default(),
             (None, Some(_)) => PLAN_MODEL.into(),
             _ => value("model").unwrap_or_else(|| PLAN_MODEL.into()),
         };
@@ -2239,7 +2348,7 @@ impl Settings {
 
 #[derive(Default)]
 pub struct Usage {
-    /// "plan": the Plan provider is the only provider.
+    /// "plan", or "opencode" for a call through OpenCode, which does not say what it used.
     provider: String,
     pub tokens_in: u64,
     pub tokens_out: u64,
@@ -2288,8 +2397,20 @@ fn ask<T>(
     Err(Fail::Strike("invalid json".into()))
 }
 
-/// One call through the program of the session's coding agent: `claude -p` or `codex exec`.
+/// One call through the program of the session's coding agent: `claude -p`, `codex exec` or the OpenCode server.
 pub fn post(s: &Settings, body: &Value, usage: &mut Usage) -> Result<String, Fail> {
+    if crate::opencode() {
+        usage.provider = "opencode".into();
+        let text = |i: usize| body["messages"][i]["content"].as_str().unwrap_or("");
+        let format = &body["response_format"]["json_schema"];
+        // Only the pick's system text does not end with its schema, which OpenCode has no field for.
+        let schema = match format["name"] == "pick" {
+            true => format!("\n\nAnswer with one JSON object and nothing else, matching this JSON schema:\n{}", format["schema"]),
+            false => String::new(),
+        };
+        let reply = opencode::call(&s.model, &format!("{}{schema}\n\n{}", text(0), text(1)), s.deadline)?;
+        return Ok(unfenced(&reply).into());
+    }
     let dir = crate::home().join("extract");
     crate::create_private_dir(&dir)?;
     if crate::codex() {

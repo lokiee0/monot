@@ -2437,3 +2437,51 @@ fn a_filter_finds_the_lines_of_a_coding_agent_that_no_line_shows() {
         assert!(got.contains(kept) && !got.contains(left), "{got}");
     }
 }
+
+#[test]
+fn an_opencode_session_is_due_once_archived_and_waits_for_its_login() {
+    let mut r = Reader::new("opencode-queue");
+    // Built in memory, because the binary opens OpenCode's database in one place only.
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(include_str!("../../tests/opencode/schema.sql")).unwrap();
+    conn.execute_batch("CREATE TABLE project (id text PRIMARY KEY); INSERT INTO project VALUES ('p');
+        INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated)
+        VALUES ('old', 'acme', '', '{}', 0, 1, 1), ('new', 'acme', '', '{}', 1, 2, 2)").unwrap();
+    let recent = r.now - 60_000;
+    for (sid, archived, login) in [("ses_archived", Some(recent), "new"), ("ses_open", None, "new"), ("ses_login", Some(recent), "old")] {
+        conn.execute("INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated, time_archived)
+            VALUES (?1, 'p', 's', '/w', '2.7.0', ?2, ?2, ?3)", rusqlite::params![sid, recent, archived]).unwrap();
+        for (seq, kind, data) in [
+            (1, "user", json!({"text": "Count the heron."})),
+            (2, "assistant", json!({"credentialID": login, "model": {"providerID": "acme", "id": "m"}, "time": {"created": recent, "completed": recent}})),
+        ] {
+            conn.execute("INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+                rusqlite::params![format!("{sid}{seq}"), sid, kind, seq, recent, data.to_string()]).unwrap();
+        }
+        queued(&r, sid, &r.path("opencode.db").join(sid), json!({"coding_agent": "opencode", "ended": false}));
+    }
+    conn.execute("VACUUM INTO ?1", [r.path("opencode.db").to_str().unwrap()]).unwrap();
+    r.put("opencode-unread", "2.9.0\n");
+    r.tick(0);
+    assert_eq!(r.dash.due, [recent], "the open one is still in its quiet half hour");
+    let (_, warns, text) = r.dash.health()[1].clone();
+    let want = "1 OpenCode session waits: it did not run under the login that OpenCode uses now for its model provider · cannot read the sessions of OpenCode 2.9.0";
+    assert!(warns && text.ends_with(want), "{text}");
+}
+
+#[test]
+fn the_feed_and_the_extraction_check_read_the_lines_of_opencode() {
+    let mut d = state();
+    let of = |mut v: Value| {
+        v["coding_agent"] = json!("opencode");
+        v
+    };
+    add(&mut d, "14:09:40", APP, of(json!({"event": "extract", "session": "ses_1", "stop": "opencode: made-up limit"})));
+    add(&mut d, "14:10:00", APP, of(json!({"event": "unread", "session": "ses_2", "opencode_version": "2.9.0"})));
+    add(&mut d, "14:23:40", "", json!({"event": "extract", "session": A, "to": 20, "proposed": 0}));
+    assert!(d.health()[1].2.ends_with("OpenCode stopped 15 min ago: opencode: made-up limit"), "{}", d.health()[1].2);
+    d.tab = Tab::Live;
+    d.filter = "opencode".into();
+    let got = screen(&mut d, 160, 36);
+    assert!(got.contains("cannot read this session of OpenCode 2.9.0") && got.contains("/opencode · 2 of 3"), "{got}");
+}

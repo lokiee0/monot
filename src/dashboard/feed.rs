@@ -3,6 +3,7 @@ use super::ui::{
     fit, keyed, panel, short_name, span, spread,
 };
 use super::{Dash, Entry, injected, last_part};
+use crate::doctor::waiting_line;
 use crate::{extract, stats};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -98,10 +99,10 @@ impl Item<'_> {
             .map(|a| a.join(" "))
             .join(" ");
         // No row shows the coding agent; the filter finds it.
-        let agent = match (e.v["coding_agent"] == "codex", sid.is_empty()) {
-            (true, _) => "codex",
-            (false, false) => "claude code",
-            (false, true) => "",
+        let agent = match e.v["coding_agent"].as_str() {
+            Some(agent) => agent,
+            None if sid.is_empty() => "",
+            None => "claude code",
         };
         let parts = [
             agent,
@@ -448,17 +449,17 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
                     Tone::Dim,
                 )
             } else if v["skip"] == "account" {
-                line("extract", waiting(n("sessions")), Tone::Dim)
+                line("extract", waiting_line(text("coding_agent"), n("sessions")), Tone::Dim)
             } else {
                 line("extract", run_detail(v), Tone::Plain)
             }
         }
         "unread" => line(
             "error",
-            format!(
-                "cannot read this session of Codex {}",
-                text("codex_version")
-            ),
+            match v["opencode_version"].as_str() {
+                Some(version) => format!("cannot read this session of OpenCode {version}"),
+                None => format!("cannot read this session of Codex {}", text("codex_version")),
+            },
             Tone::Red,
         ),
         "update" if v["result"] == "updated" => Item {
@@ -479,19 +480,6 @@ fn item<'a>(group: &[&'a Entry], picked: &HashMap<u64, Vec<&'a str>>) -> Option<
         },
         _ => return None,
     })
-}
-
-/// The words of `monot doctor` for Codex sessions that wait for their account.
-pub(super) fn waiting(n: u64) -> String {
-    match n {
-        1 => {
-            "1 Codex session waits: it did not run under the ChatGPT account that is signed in now"
-                .into()
-        }
-        n => format!(
-            "{n} Codex sessions wait: they did not run under the ChatGPT account that is signed in now"
-        ),
-    }
 }
 
 fn run_detail(v: &Value) -> String {

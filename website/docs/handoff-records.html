@@ -54,7 +54,7 @@
     <details class="side-mobile"><summary>Docs menu: Handoff records</summary><nav class="side" aria-label="Docs menu"><div class="side-group"><p>Start</p><a href="index.html">Introduction</a><a href="install.html">Install</a><a href="dashboard.html">Dashboard</a></div><div class="side-group"><p>How it works</p><a href="handoff-records.html" aria-current="page">Handoff records</a><a href="recall.html">Recalled memories</a><a href="mcp-tools.html">MCP tools</a><a href="extraction-and-picks.html">Extraction and picks</a></div><div class="side-group"><p>Guides</p><a href="claude-code-memory-comparison.html">Auto memory vs Monot</a><a href="branch-memory.html">Branches &amp; fresh sessions</a><a href="privacy-and-tokens.html">Privacy &amp; tokens</a><a href="faq.html">FAQ</a></div><div class="side-group"><p>Configure</p><a href="configuration.html">Configuration</a></div><div class="side-group"><p>More</p><a href="reference.html">Reference</a></div></nav></details>
     <article>
       <h1 id="handoff-records">Handoff records</h1>
-      <p class="doc-lede">Monot keeps a handoff record for each task branch. When it identifies the task in a new session, it sends the record to Claude Code or Codex.</p>
+      <p class="doc-lede">Monot keeps a handoff record for each task branch. When it identifies the task in a new session, it sends the record to Claude Code, Codex or OpenCode.</p>
 <p>A record holds the task goal, identifiers, last request and last answer. Monot keeps no record for <code>main</code> or <code>master</code>. After each turn (one prompt and the assistant's full answer), Monot updates the record in the background.</p>
 <div class="code" data-copy-root><div class="code-bar"><span>text</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># branch abc-12-empty-rows of github.com/acme/exporter</span>
 ~/.monot/repos/github.com/acme/exporter/handoffs/abc-12-empty-rows.md
@@ -103,7 +103,7 @@
       <a href="https://github.com/rajnandan1/monot">GitHub</a><a href="https://github.com/rajnandan1/monot/releases">Releases</a><a href="https://github.com/rajnandan1/monot/issues">Report a bug</a><a href="https://github.com/sponsors/rajnandan1">Sponsor</a>
     </nav>
   </div>
-  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic or OpenAI.</p>
+  <p class="small"><a href="https://github.com/rajnandan1/monot/blob/main/LICENSE">MIT license</a>. <a href="../llms.txt">llms.txt</a>. Claude and Claude Code are trademarks of Anthropic, and Codex is a trademark of OpenAI. Monot is not affiliated with or endorsed by Anthropic, OpenAI or the makers of OpenCode.</p>
 </div></footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </body>

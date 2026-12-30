@@ -4122,13 +4122,18 @@ fn extracted_to_end(w: &World, sid: &str) -> Value {
     w.hook(&["extract"], sid, json!({}));
     let len = fs::metadata(w.root.join(format!("{sid}.jsonl"))).unwrap().len();
     let started = Instant::now();
-    loop {
+    for n in 1.. {
         if let Some(line) = log_of(w, "extract").into_iter().find(|e| e["session"] == sid && e["to"] == len) {
             return line;
         }
         assert!(started.elapsed() < Duration::from_secs(20), "no extract line of {sid} to byte {len}");
         std::thread::sleep(Duration::from_millis(50));
+        // The worker of the turn's end can hold the lock while this one starts, and with `MONOT_POLL=0` neither comes back.
+        if n % 40 == 0 {
+            w.hook(&["extract"], sid, json!({}));
+        }
     }
+    unreachable!()
 }
 
 fn dedupe_lines(w: &World, action: &str) -> Vec<Value> {
@@ -7964,15 +7969,15 @@ fn the_history_tool_waits_for_the_process_that_makes_the_history_cache() {
 }
 
 #[test]
-fn the_history_tool_describes_the_sessions_of_both_coding_agents() {
+fn the_history_tool_describes_the_sessions_of_each_coding_agent() {
     let w = World::new("mcp-history-description");
     let mut m = Mcp::start(&w);
     let tools = m.call("tools/list", json!({}));
     m.close();
     let history = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "history").unwrap();
     let text = history["description"].as_str().unwrap();
-    assert!(text.contains("A session marked (Codex) ran in Codex, every other one in Claude Code; both are here when Monot is installed in both."), "{text}");
-    assert_eq!(text.chars().count(), 1358);
+    assert!(text.contains("A session marked (Codex) or (OpenCode) ran there, every other one in Claude Code; those of each one with Monot are here."), "{text}");
+    assert_eq!(text.chars().count(), 1359);
 }
 
 #[test]
@@ -9838,6 +9843,23 @@ fn no_waiting_line_is_sent_once_extraction_is_off() {
     worker_done(&w);
     assert_eq!(p.requests().len(), 1);
     assert_eq!(fs::read_to_string(&list).unwrap(), "- Use tabs (A, 2026-02-02)\n");
+}
+
+#[test]
+fn the_waiting_lines_go_to_the_model_that_the_settings_name_by_then() {
+    let (w, repo) = rules_world("waiting-model");
+    waiting_file(&repo, "- Use tabs (A, 2026-02-02)\n");
+    let settings = w.home.join(".monot/extract.toml");
+    let replies = vec![answer(json!({"facts": []})), answer(json!({"decisions": []}))];
+    let p = Provider::start_with(replies, move |i| {
+        if i == 0 {
+            fs::write(&settings, "model = \"claude-made-up\"\n").unwrap();
+        }
+    });
+    extraction_on(&w, &p);
+    one_session(&w, "S1", "carry on");
+    assert_eq!(batch_lines(&w, 1)[0]["model"], "claude-made-up");
+    worker_done(&w);
 }
 
 #[test]

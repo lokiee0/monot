@@ -1,5 +1,5 @@
 use crate::mcp::{Kind, copy_name, file_of, replaced_copies};
-use crate::{codex, git, index};
+use crate::{codex, git, index, opencode};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -196,14 +196,15 @@ fn codex_reads_claude_md(codex_home: &Path) -> bool {
 }
 
 /// The files that a suggested line goes into: for each coding agent that has Monot, the one it reads in `folder`.
-/// `codex_home` is the Codex home when Monot is installed in Codex.
-fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> Vec<PathBuf> {
+/// `other` is Some when Monot is installed in Codex or OpenCode, and says whether that one reads `CLAUDE.md` where no
+/// `AGENTS.md` is.
+fn instruction_files(folder: &Path, claude: bool, other: Option<bool>) -> Vec<PathBuf> {
     let agents = folder.join("AGENTS.md");
     let root = folder.join("CLAUDE.md");
     let dot = folder.join(".claude/CLAUDE.md");
     // Any of the three CLAUDE files hides AGENTS.md from Claude Code: https://code.claude.com/docs/en/memory#agents-md
     let hidden = folder.join("CLAUDE.local.md").exists();
-    let Some(codex_home) = codex_home else {
+    let Some(reads_claude_md) = other else {
         let lone = !hidden && !root.exists() && !dot.exists();
         return vec![if lone { agents } else { root }];
     };
@@ -211,7 +212,7 @@ fn instruction_files(folder: &Path, claude: bool, codex_home: Option<&Path>) -> 
     if own.is_some_and(|own| includes(own, &agents)) {
         return vec![agents];
     }
-    let theirs = if !agents.exists() && root.exists() && codex_reads_claude_md(codex_home) {
+    let theirs = if !agents.exists() && root.exists() && reads_claude_md {
         &root
     } else {
         &agents
@@ -304,11 +305,12 @@ pub fn suggestions_in(
     let waiting = entries.get(k).copied();
     let out = if flag == "--apply" {
         let claude = user_home.is_some_and(codex::installed_in_claude_code);
-        let codex_home = user_home
-            .map(codex::home)
-            .filter(|h| codex::installed_in_codex(h));
+        let in_codex = user_home.map(codex::home).filter(|h| codex::installed_in_codex(h));
+        let in_codex = in_codex.map(|h| codex_reads_claude_md(&h));
+        // OpenCode always reads it, and a new AGENTS.md beside it would hide it from OpenCode.
+        let other = user_home.is_some_and(opencode::installed).then_some(true).or(in_codex);
         // Every file is read before the first is written, so a file that cannot be read leaves all of them as they were.
-        let docs = instruction_files(&repo.folder, claude, codex_home.as_deref())
+        let docs = instruction_files(&repo.folder, claude, other)
             .into_iter()
             .map(|file| {
                 let target = fs::canonicalize(&file).unwrap_or(file);
@@ -327,6 +329,9 @@ pub fn suggestions_in(
         for (target, doc) in docs {
             crate::write_atomic(&target, &doc).map_err(|e| e.to_string())?;
             added += &format!("Added to {}: {line}\n", target.display());
+        }
+        if in_codex == Some(false) && !repo.folder.join("AGENTS.md").exists() {
+            added += "Codex does not read CLAUDE.md yet. To let it, add this line to its config.toml: project_doc_fallback_filenames = [\"CLAUDE.md\"]\n";
         }
         added
     } else {
@@ -359,7 +364,7 @@ mod tests {
         std::fs::write(folder.join("CLAUDE.local.md"), "").unwrap();
         let (claude, agents) = (folder.join("CLAUDE.md"), folder.join("AGENTS.md"));
         assert_eq!(super::instruction_files(&folder, true, None), std::slice::from_ref(&claude));
-        assert_eq!(super::instruction_files(&folder, true, Some(&folder.join("codex"))), [claude, agents]);
+        assert_eq!(super::instruction_files(&folder, true, Some(false)), [claude, agents]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

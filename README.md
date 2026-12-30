@@ -6,7 +6,7 @@
 
 **New session. Same train of thought.**
 
-Monot carries the goal, ticket, PR, commands and lessons from a Git branch into a fresh Claude Code or Codex session — without retyping them.
+Monot carries the goal, ticket, PR, commands and lessons from a Git branch into a fresh Claude Code, Codex or OpenCode session — without retyping them.
 
 Unlike resume, which continues an old conversation, Monot gives a fresh session branch-specific context.
 
@@ -20,7 +20,7 @@ Unlike resume, which continues an old conversation, Monot gives a fresh session 
 
 About the name: from Assamese *mon* (মন, mind) + locative *-ot* — *monot* (মনত) means "in mind", the root of everyday phrases for remembering (*monot rakha*).
 
-Monot is a branch-aware memory plugin for Claude Code and Codex, the two coding agents that it supports, shipped as one Rust binary (`monot`). Codex here means the CLI and the desktop app on your own machine, not Codex cloud. Monot remembers what you were building, what you tried, and where you left off, so a fresh session gets the context of your Git branch back with your prompt. A task is one feature branch of one repo; `main` and `master` are never tasks.
+Monot is a branch-aware memory plugin for Claude Code, Codex and OpenCode, the three coding agents that it supports, shipped as one Rust binary (`monot`). Codex here means the CLI and the desktop app on your own machine, not Codex cloud. Monot remembers what you were building, what you tried, and where you left off, so a fresh session gets the context of your Git branch back with your prompt. A task is one feature branch of one repo; `main` and `master` are never tasks.
 
 Without Monot, opening a fresh context window (all the text the assistant sees at one time) means re-typing the ticket, PR number, commands, and debugging lessons. `claude --resume` helps when you want to continue an old conversation: it restores that session's history, or its compacted summary and the messages after it. In Codex, `codex resume` continues one. Monot helps when you want a fresh one. It works alongside `CLAUDE.md`, `AGENTS.md` and Claude Code's built-in auto memory (indexing built-in topic files read-only). It does not read Codex's own memories.
 
@@ -67,7 +67,7 @@ Prebuilt release binaries support **macOS on Apple silicon** (`Darwin arm64`) an
 curl -fsSL https://raw.githubusercontent.com/rajnandan1/monot/main/install.sh | sh
 ```
 
-The script verifies the release's SHA-256 hash and needs no Rust. Claude Code and your terminal need `~/.local/bin` on your `PATH` (in fish, run `fish_add_path ~/.local/bin` once); Codex finds `monot` anyway, because the Codex plugin's hook lines put `~/.local/bin` on `PATH` themselves. Then add the plugin to the coding agent that you use. If you use both, run both blocks.
+The script verifies the release's SHA-256 hash and needs no Rust. Claude Code and your terminal need `~/.local/bin` on your `PATH` (in fish, run `fish_add_path ~/.local/bin` once); Codex and OpenCode find `monot` anyway, because their plugins put `~/.local/bin` on `PATH` themselves. Then add the plugin to the coding agent that you use. If you use more than one, run the block of each.
 
 ### Claude Code
 
@@ -90,9 +90,20 @@ codex plugin add monot@monot
 
 Then start `codex` and choose **Trust all and continue**, or **Review hooks** to read them first. In the Codex desktop app, open **Settings > Coding > Hooks** and choose **Trust all**. Codex runs a plugin's hooks only after this step (hook approval). **Trust all and continue** also approves waiting hooks of other tools. Monot needs Codex 0.157.0 or later.
 
+### OpenCode
+
+```sh
+opencode plugin add github:rajnandan1/monot#main
+
+# Load the plugin into the OpenCode server. This stops the sessions that run now.
+opencode service restart
+```
+
+Monot needs OpenCode 2.7.0 or later.
+
 ### Check the install
 
-Extraction (facts saved after a session) and picks (one more memory that a model chooses) are on by default, in Claude Code and in Codex. They call the model through your existing `claude` or `codex` login (local storage is not offline processing, and no separate API key is not zero tokens): see [What leaves your machine](#what-leaves-your-machine) for exact disclosures and off switches.
+Extraction (facts saved after a session) and picks (one more memory that a model chooses) are on by default. They call the model through your existing `claude` or `codex` login, or, for an OpenCode session, through OpenCode with the model of that session (local storage is not offline processing, and no separate API key is not zero tokens): see [What leaves your machine](#what-leaves-your-machine) for exact disclosures and off switches.
 
 Start a new session, then run this in your own terminal, in a Git repo. Inside a coding agent's sandbox, some lines read `skip`.
 
@@ -102,11 +113,11 @@ monot doctor
 
 It prints one line per check: `ok`, `fail`, or `skip` (the check could not run). Each `fail` line ends with the fix. To watch Monot live, run `monot dashboard` in your own terminal ([dashboard docs](https://monot.dev/docs/dashboard.html)); to inspect added context tokens and Monot's own model tokens, run `monot stats`.
 
-Monot updates its binary and its Claude Code plugin in the background at most once every 24 hours. Codex updates its plugin itself when it starts. The [install docs](https://monot.dev/docs/install.html) cover updates, troubleshooting, and a pasteable prompt that lets your coding agent run the install for you.
+Monot updates its binary and its Claude Code plugin in the background at most once every 24 hours. Codex updates its plugin itself when it starts. For OpenCode, run `opencode plugin update`. The [install docs](https://monot.dev/docs/install.html) cover updates, troubleshooting, and a pasteable prompt that lets your coding agent run the install for you.
 
 ### Build from source
 
-You need Rust. Run this command, then the two plugin commands of your coding agent from above. A source build never updates itself.
+You need Rust. Run this command, then the plugin commands of your coding agent from above. A source build never updates itself.
 
 ```sh
 cargo install --locked --git https://github.com/rajnandan1/monot --root ~/.local
@@ -121,11 +132,13 @@ The assistant's answer never waits for a model call from Monot. Four parts of Mo
 - The update check asks github.com for the latest release when a session starts, at most once in 24 hours. It sends no prompt, memory or session text. To turn it off, put `update = false` in `~/.monot/extract.toml`. `MONOT_UPDATE=0` still works too.
 - The GitHub check is off by default, and you turn it on for each repo. It asks GitHub, through your own `gh` login, whether the issues and pull requests of that repo that your memories name are open or closed. It sends the repo and the number, and no prompt, memory or session text. To turn it on, list the repo in `~/.monot/extract.toml`, such as `github = "github.com/acme/exporter"`. To turn it off, remove the repo from that line. The [configuration docs](https://monot.dev/docs/configuration.html#github-check) say which issue numbers it looks up.
 
-Codex sessions go to OpenAI through your own `codex` program, and Claude Code sessions go to Anthropic through your own `claude` program. Monot's background calls never send a session to the other company. If you install Monot in both, the two share what it knows. A memory from a Claude Code session can appear in a Codex session, and the reverse, and extraction compares new facts with every stored memory of the repo. The `history` tool searches the sessions of both, so when the assistant looks up earlier work, turns of a Claude Code session can reach OpenAI and turns of a Codex session can reach Anthropic, after the secret scan. To keep them apart, install Monot in only one of the two: it then never reads the sessions of the other one.
+Codex sessions go to OpenAI through your own `codex` program, and Claude Code sessions go to Anthropic through your own `claude` program. An OpenCode session goes through the OpenCode server to the model provider that the session used last. Monot's background calls never send a session to another company. If you install Monot in more than one, they share what it knows. A memory from a Claude Code session can appear in a Codex session, and the reverse, and extraction compares new facts with every stored memory of the repo. The `history` tool searches the sessions of each, so when the assistant looks up earlier work, turns of a Claude Code session can reach OpenAI and turns of a Codex session can reach Anthropic, after the secret scan. In the same way, turns of each can reach the model provider of an OpenCode session. To keep them apart, install Monot in only one of them: it then never reads the sessions of the others.
 
 For Codex sessions, with a ChatGPT plan, the calls count against your plan's limits. With an API key login, they are billed as API usage. The text of your global `AGENTS.md` goes along with each call. A Codex session that uses another model provider, such as a local model, gets no extraction and no picks.
 
 Before each call, Monot compares the session's account with the account id in Codex's `auth.json`, and makes no call for a session of another account. If Codex keeps your login in the system keychain, Monot cannot compare the accounts, so it makes the call.
+
+For OpenCode sessions, the login of the session's model provider pays, as for the session itself. OpenCode does not report the tokens of these calls, so `monot stats` shows only how many there were. A session whose model provider has another login now gets no extraction. The free models that OpenCode offers without a login refuse these calls, so a session on one gets no extraction and no picks.
 
 Before Monot sends session text or a document, it replaces each secret it finds with `[REDACTED:<rule-id>]`. It finds secrets with the rules of gitleaks, a secret scanner, and with a rule of its own for passwords in URLs, and for passwords and tokens in `NAME=value`. A secret that no rule matches is sent as it is. Extraction and picks need no API key. For Claude Code sessions, if your `claude` program is logged in with a Claude plan, their calls count against the usage limits of your plan, and `monot stats` shows the tokens they used. If it is logged in with an Anthropic Console account, the calls are billed as API usage. Nothing else leaves your machine.
 
@@ -137,10 +150,11 @@ To disable Monot for one session:
 
 - **Claude Code**: start it with `MONOT=0 claude`.
 - **Codex**: start it with `MONOT=0 codex --no-daemon` (without `--no-daemon`, Monot stays on when Codex's background server already runs, and otherwise turns off for every later session of that server). At your first prompt you see "Monot is off in this session, because Codex was started with MONOT=0." If you do not see that line, Monot is on. The desktop app has no switch for one chat.
+- **OpenCode**: type `/monot off` in the session. Monot stays off in that session and in its forks, and you cannot turn it on again there. One OpenCode server runs all your sessions, so `MONOT=0` on that server turns Monot off for each of them.
 
-Monot then adds no memory or handoff record to the context, writes no handoff record, starts no pick and does not queue the session for extraction. The MCP tools, which let the assistant read, store, delete and flag memories, show daily counts and search past sessions, still answer when the assistant calls them.
+Monot then adds no memory or handoff record to the context, writes no handoff record, starts no pick and does not queue the session for extraction. The MCP tools, which let the assistant read, store, delete and flag memories, show daily counts and search past sessions, still answer when the assistant calls them, but not after `/monot off`. After `/monot off`, other sessions also do not find that session with `history`. After `MONOT=0`, they still find it.
 
-To remove Monot completely, run the block for your coding agent. If you use Monot in both and keep one, run only the `plugin` commands of the one you remove, because both share the binary and the folder. The last command deletes the whole folder that `MONOT_HOME` names in your shell, else `~/.monot`. It deletes every memory, handoff record and setting that Monot wrote there, and also any other file in that folder. You cannot undo it. So look into the folder before you run the command. If you set `MONOT_HOME` only in the `env` key of `~/.claude/settings.json`, your shell does not see it, so run `export MONOT_HOME=<the same folder>` first.
+To remove Monot completely, run the block for your coding agent. If you use Monot in more than one and keep one, run only the `plugin` commands of the one you remove, because they share the binary and the folder. The last command deletes the whole folder that `MONOT_HOME` names in your shell, else `~/.monot`. It deletes every memory, handoff record and setting that Monot wrote there, and also any other file in that folder. You cannot undo it. So look into the folder before you run the command. If you set `MONOT_HOME` only in the `env` key of `~/.claude/settings.json`, your shell does not see it, so run `export MONOT_HOME=<the same folder>` first.
 
 Claude Code:
 
@@ -155,6 +169,15 @@ Codex:
 ```sh
 codex plugin remove monot@monot
 codex plugin marketplace remove monot      # without this, Codex still fetches the repo when it starts
+rm ~/.local/bin/monot
+rm -rf "${MONOT_HOME:-$HOME/.monot}"      # every fact, handoff record and setting Monot wrote
+```
+
+OpenCode:
+
+```sh
+opencode plugin remove github:rajnandan1/monot#main
+opencode service restart
 rm ~/.local/bin/monot
 rm -rf "${MONOT_HOME:-$HOME/.monot}"      # every fact, handoff record and setting Monot wrote
 ```

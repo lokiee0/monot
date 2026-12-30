@@ -11,9 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -387,12 +386,7 @@ pub fn start(input: &Value) -> crate::Result<()> {
     if repo_of(input).is_none() {
         return Ok(());
     }
-    crate::detach(&["github", "--job"], Stdio::piped())?
-        .stdin
-        .take()
-        .ok_or("no stdin")?
-        .write_all(json!({"cwd": input["cwd"], "coding_agent": input["coding_agent"]}).to_string().as_bytes())?;
-    Ok(())
+    crate::detach(&["github", "--job"], Some(&json!({"cwd": input["cwd"], "coding_agent": input["coding_agent"]})))
 }
 
 fn repo_of(input: &Value) -> Option<git::Repo> {

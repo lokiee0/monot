@@ -1,4 +1,4 @@
-use crate::{codex, extract, git, index, mcp, record, scan, turn};
+use crate::{codex, extract, git, index, mcp, opencode, record, scan, turn};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::json;
 use std::collections::HashMap;
@@ -24,8 +24,10 @@ const TURN_BITS: u32 = 20;
 pub struct Session {
     pub id: String,
     pub path: PathBuf,
-    /// The first line of a Codex transcript; None for a Claude Code one.
+    /// The first line of a Codex transcript; None for every other one.
     pub codex: Option<codex::Meta>,
+    /// What OpenCode's database says of the session; None for every other one.
+    pub opencode: Option<opencode::Meta>,
     branches: Vec<(i64, String)>,
     pub mtime: i64,
     size: i64,
@@ -40,7 +42,16 @@ impl Session {
 
     fn new(id: String, path: PathBuf, file: &fs::Metadata, codex: Option<codex::Meta>) -> Session {
         let changed = file.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-        Session { id, path, codex, branches: vec![], mtime: changed.map_or(0, |d| d.as_nanos() as i64), size: file.len() as i64 }
+        Session { id, path, codex, opencode: None, branches: vec![], mtime: changed.map_or(0, |d| d.as_nanos() as i64), size: file.len() as i64 }
+    }
+
+    /// The session's coding agent, as `record::coding_agent` names it.
+    pub fn agent(&self) -> &'static str {
+        match (&self.codex, &self.opencode) {
+            (Some(_), _) => "codex",
+            (_, Some(_)) => "opencode",
+            _ => "",
+        }
     }
 }
 
@@ -52,15 +63,27 @@ struct Row {
     closing: Option<std::ops::Range<usize>>,
 }
 
-/// The sessions of the coding agent that asks, and the other one's when Monot is installed in both, the last changed first.
+/// The sessions of the coding agent that asks, and each other one's when Monot is installed in both, the last changed first.
 pub fn transcripts(user_home: &Path) -> Vec<Session> {
     let codex_home = codex::home(user_home);
-    let both = codex::installed_in_claude_code(user_home) && codex::installed_in_codex(&codex_home);
+    let installed = |agent: &str| match agent {
+        "codex" => codex::installed_in_codex(&codex_home),
+        "opencode" => opencode::installed(user_home),
+        _ => codex::installed_in_claude_code(user_home),
+    };
+    let here = record::coding_agent();
+    let shown = |agent: &str| agent == here || installed(here) && installed(agent);
     let mut out = vec![];
-    if both || !crate::codex() {
+    if shown("") {
         claude_transcripts(user_home, &mut out);
     }
-    if both || crate::codex() {
+    // OpenCode can run Claude Code as a model provider, which then writes a second copy of the session. A copy does not say
+    // whether Monot is off in the session.
+    let all = shown("opencode") && opencode_transcripts(&mut out);
+    if all || opencode::off_somewhere() {
+        out.retain(|s| s.agent() != "" || mcp::last_place(&s.path).is_none_or(|line| line["entrypoint"] != "opencode"));
+    }
+    if shown("codex") {
         codex_transcripts(&codex_home, &mut out);
     }
     out.sort_by(|a, b| (b.mtime, &b.path).cmp(&(a.mtime, &a.path)));
@@ -99,14 +122,34 @@ fn codex_transcripts(codex_home: &Path, out: &mut Vec<Session>) {
     }
 }
 
+/// The sessions that a person or a script started: a subagent's and a side question are left out. Says whether these are
+/// the sessions of every database.
+fn opencode_transcripts(out: &mut Vec<Session>) -> bool {
+    let databases = opencode::databases();
+    let mut all = !databases.is_empty();
+    for db in databases {
+        let found = opencode::list(&db).unwrap_or_else(|e| {
+            crate::log(json!({"event": "error", "cmd": "history", "error": e.to_string()}));
+            all = false;
+            vec![]
+        });
+        for head in found.into_iter().filter(|h| h.size > 0 && !h.inner()) {
+            let (id, path) = (head.id.clone(), db.join(&head.id));
+            out.push(Session { id, path, codex: None, branches: vec![], mtime: head.last * 1_000_000, size: head.size as i64, opencode: Some(head) });
+        }
+    }
+    all
+}
+
 /// The queue entry names a session's repo even after its worktree is deleted. The fallback is the transcript's folder,
-/// the last one of Claude Code and the first one of Codex, and then the remote that Codex wrote down.
+/// the last one of Claude Code and OpenCode and the first one of Codex, and then the remote that Codex wrote down.
 pub fn identity_of(home: &Path, s: &Session, folders: &mut HashMap<String, Option<String>>) -> Option<String> {
     extract::identity_of(home, &s.id)
         .or_else(|| {
-            let cwd = match &s.codex {
-                Some(head) => Some(head.cwd.clone()).filter(|c| !c.is_empty())?,
-                None => mcp::last_cwd(&s.path)?,
+            let cwd = match (&s.codex, &s.opencode) {
+                (Some(head), _) => Some(head.cwd.clone()).filter(|c| !c.is_empty())?,
+                (_, Some(head)) => head.directory.clone(),
+                _ => mcp::last_cwd(&s.path)?,
             };
             let find = || git::Repo::find(&cwd).map(|r| r.identity);
             folders.entry(cwd.clone()).or_insert_with(find).clone()
@@ -186,7 +229,7 @@ impl Cache {
                 }
             };
             if identity.is_none_or(|i| i == of) {
-                if s.codex.is_some() {
+                if s.agent() != "" {
                     s.branches = extract::branches_of(home, &s.id);
                 }
                 out.push(s);
@@ -200,7 +243,7 @@ impl Cache {
     }
 
     /// A Claude Code transcript only grows, so every turn before its last one is final and the next call reads on from
-    /// there. A changed Codex transcript is read whole: going back starts another file.
+    /// there. A changed Codex or OpenCode session is read whole: going back starts another file, or deletes rows.
     // ken: the first call for a scope parses its transcripts whole, 7.5 s for 9.2 GB of every repo here; index in a job if that wait is reported.
     pub fn index(&mut self, sessions: &[Session]) -> rusqlite::Result<()> {
         let state: HashMap<String, (i64, i64, i64, i64, i64)> = self
@@ -212,7 +255,7 @@ impl Cache {
             .iter()
             .filter_map(|s| {
                 let (id, mtime, size, offset, done) = *state.get(s.path.to_string_lossy().as_ref())?;
-                let grown = s.codex.is_none() && s.size >= size;
+                let grown = s.agent() == "" && s.size >= size;
                 (mtime != s.mtime || size != s.size).then_some((s, id, if grown { offset } else { 0 }, if grown { done } else { 0 }))
             })
             .collect();
@@ -397,19 +440,26 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
 }
 
 fn mark(path: &Path) -> &'static str {
-    if codex::session_of(path).is_some() { " (Codex)" } else { "" }
+    match (codex::session_of(path), opencode::split(path)) {
+        (Some(_), _) => " (Codex)",
+        (_, Some(_)) => " (OpenCode)",
+        _ => "",
+    }
 }
 
-/// The turns from `offset` on. A Codex transcript is always read from its start, over all its files.
+/// The turns from `offset` on. A Codex or OpenCode session is always read from its start, the first over all its files.
 fn turns_of(s: &Session, offset: u64) -> std::io::Result<Vec<(turn::Turn, usize)>> {
-    if s.codex.is_none() {
-        return Ok(turn::turns(&tail(&s.path, offset)?));
-    }
-    let joined = codex::read(&s.path)?;
-    if joined.missing {
-        crate::log(json!({"event": "missing", "cmd": "history", "session": s.id}));
-    }
-    let mut turns = codex::turns(&joined.data);
+    let mut turns = match s.agent() {
+        "codex" => {
+            let joined = codex::read(&s.path)?;
+            if joined.missing {
+                crate::log(json!({"event": "missing", "cmd": "history", "session": s.id}));
+            }
+            codex::turns(&joined.data)
+        }
+        "opencode" => opencode::read(&s.path).map_err(std::io::Error::other)?.turns,
+        _ => return Ok(turn::turns(&tail(&s.path, offset)?)),
+    };
     codex::on_branches(&mut turns, &s.branches);
     for (turn, _) in &mut turns {
         turn.ask = codex::unmarked(&turn.ask);
@@ -447,9 +497,9 @@ pub fn list<'a>(sessions: impl Iterator<Item = &'a Session>, k: usize) -> Vec<St
         })
     };
     let line = |s: &Session| {
-        let t = match s.codex {
-            Some(_) => first(turns_of(s, 0).ok()?)?,
-            None => claude_first(&s.path)?,
+        let t = match s.agent() {
+            "" => claude_first(&s.path)?,
+            _ => first(turns_of(s, 0).ok()?)?,
         };
         let ask = &t.ask[s.codex.as_ref().map_or(0, |_| codex::request_at(&t.ask))..];
         let prompt: String = index::squash(&scanner.redact(ask).0).chars().take(PROMPT_CHARS).collect();
@@ -471,7 +521,10 @@ pub fn prune(home: &Path) -> rusqlite::Result<()> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
     for (id, path) in files {
-        if matches!(Path::new(&path).try_exists(), Ok(false)) {
+        let path = Path::new(&path);
+        // An OpenCode session's path goes on past the database file, so its own check decides.
+        let gone = if opencode::split(path).is_some() { opencode::gone(path) } else { matches!(path.try_exists(), Ok(false)) };
+        if gone {
             drop_file(&tx, id)?;
         }
     }
