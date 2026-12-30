@@ -17,10 +17,12 @@ export default {
         onCleanup(() => clearInterval(timer))
         const line = createMemo(() => {
           tick()
+          // The ID comes from the server, which can run on another machine.
+          if (!/^\w+$/.test(input.sessionID)) return ""
           try {
             return readFileSync(join(STATUS, input.sessionID), "utf8").trim()
           } catch {
-            // No session, or one without a prompt yet.
+            // A session without a prompt yet.
             return ""
           }
         })
