@@ -135,8 +135,8 @@ const FLAG_RULE: &str = "Flags come after the new facts and are numbered after t
 
 const RULE_RULE: &str = "A preference of this repository is a standing rule, and one subject has one rule. When a new rule is about the same subject as a stored one, replace the stored one, also when they disagree, and do not write a second one. A replacement keeps the task or repository limit of the stored rule when the new rule changes only what to use or for how long.";
 
-/// Follows `RULE_RULE` when a new global preference names no wider scope and the repo has rules.
-const CORRECTION_RULE: &str = "A fact marked global reaches every repository, and its Quote line holds the person's words. When such a fact only corrects or repeats a rule of this repository, and its quote names no wider scope, it belongs to that rule: replace that rule, or skip the fact when the rule already states it, and change no memory whose address starts with global/ for it. Words about duration, such as \"from now on\", name no wider scope. A quote can name a wider scope in other words, such as \"in all of my repositories\". For such a fact, do not replace that rule: decide the fact as new, and add a reconcile decision for that rule. A fact marked global on another subject is decided as any other.";
+/// Follows `RULE_RULE` when there is a new global preference and the repo has rules.
+const CORRECTION_RULE: &str = "A fact marked global reaches every repository, and its Quote line holds the person's words. When such a fact only corrects or repeats a rule of this repository, and its quote names no wider scope, it belongs to that rule: replace that rule, or skip the fact when the rule already states it, and change no memory whose address starts with global/ for it. Words about duration, such as \"from now on\", name no wider scope. A fact marked global on another subject is decided as any other. When the quote of a fact marked global names a wider scope, such as \"in every repository\", the fact is a global rule and not a second rule of this repository: decide it against the memories whose address starts with global/ first. Replace the one on the same subject, skip the fact when one already states it, and decide it as new when there is none, also when a rule of this repository states it. Then add a reconcile decision for each rule of this repository that the fact contradicts, and give that rule no replace. The rules on newer and flagged memories still apply, and a fact on a new subject needs no reconcile.";
 
 /// Follows `RULE_RULE` in the call for the lines of an earlier version's suggestions file.
 const WAITING_RULE: &str = "A rule that holds only for one ticket, release or date is a skip with an empty address. The new facts are listed newest first: when two or more of them are about the same subject, decide the first one as new or replace, and give each later one a skip with an empty address.";
@@ -910,11 +910,12 @@ fn store(run: Run) -> Result<Value, Fail> {
     };
     let new_rule = |f: &Fact| f.kind == "preference" && !f.global && f.remembered.is_none();
     let has_rule = facts.iter().any(new_rule);
+    let new_global = |f: &Fact| f.kind == "preference" && f.global && f.remembered.is_none();
+    let has_global = facts.iter().any(new_global);
     // A global preference whose quote names no wider scope: it can be a correction of a rule of this repo.
-    let unwidened = |f: &Fact| f.kind == "preference" && f.global && f.remembered.is_none() && !widened(&words(&f.said));
-    let has_unwidened = facts.iter().any(unwidened);
+    let unwidened = |f: &Fact| new_global(f) && !widened(&words(&f.said));
     // Every preference of the repo, so the call can see a rule on the same subject that no search would find.
-    let rules: Vec<Candidate> = if has_rule || has_unwidened {
+    let rules: Vec<Candidate> = if has_rule || has_global {
         let live = |c: &Candidate| c.expires.is_empty() || c.expires.as_str() > today;
         ix.all(&scopes)?.into_iter().filter(|c| c.kind == "preference" && c.address.starts_with(&own) && live(c)).collect()
     } else {
@@ -950,7 +951,7 @@ fn store(run: Run) -> Result<Value, Fail> {
         || !flagged.is_empty()
         || waiting.is_some() && !facts.is_empty();
     let mut decided = if compared {
-        let correcting = has_unwidened && !rules.is_empty();
+        let correcting = has_global && !rules.is_empty();
         let with_rules = has_rule || correcting;
         let mut text = if imported { import::merge_system(with_rules, waiting.is_some()) } else { merge_system(!flagged.is_empty(), with_rules) };
         if correcting {
@@ -1085,12 +1086,19 @@ fn store(run: Run) -> Result<Value, Fail> {
             decided.push(Decision { action: "replace".into(), ..held });
         }
     }
+    // Whether a decision's memory is newer than its fact, of all that the call was shown for it.
+    let stale = |f: &Fact, d: &Decision| {
+        let mut shown = found[d.fact].iter().chain(&given).chain(&rules).chain(flagged.iter().map(|(c, _)| c));
+        shown.any(|c| c.address == d.address && older(Some(f), d, c))
+    };
     // A quote that names a wider scope makes a rule for every repo, which a replace of a rule of this repo would keep here.
-    // So the call's text only rewrites that rule, and the fact is written as new in global/.
-    let wide = |f: &Fact| f.kind == "preference" && f.global && widened(&words(&f.said));
+    // So the call's text only rewrites that rule, and the fact is written as new in global/. A stale one stays refused.
+    let wide = |f: &Fact| new_global(f) && widened(&words(&f.said));
+    let mut converted: HashSet<String> = HashSet::new();
     for d in decided.iter_mut().filter(|d| d.action == "replace" && rule_text(&d.address).is_some()) {
-        if facts.get(d.fact).is_some_and(wide) {
+        if facts.get(d.fact).is_some_and(|f| wide(f) && !stale(f, d)) {
             d.action = "reconcile".into();
+            converted.insert(d.address.clone());
         }
     }
     // A rule that `remember` wrote in this run is protected. A preference that the model gave as its replacement is
@@ -1252,6 +1260,11 @@ fn store(run: Run) -> Result<Value, Fail> {
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
             }
+            // The rewrite that holds this fact stays in this repo, so the fact is written for every repo too.
+            Some(d) if d.action == "skip" && converted.contains(&d.address) && wide(f) && !stale(f, d) => {
+                line["address"] = json!(new_fact(f, &mut line)?);
+                "new"
+            }
             Some(d) if d.action == "skip" => {
                 line["address"] = json!(d.address);
                 if held.contains(&i) {
@@ -1261,7 +1274,7 @@ fn store(run: Run) -> Result<Value, Fail> {
                 }
                 "skip"
             }
-            Some(d) if d.action == "replace" && cands.iter().chain(&given).chain(&rules).chain(flagged.iter().map(|(c, _)| c)).any(|c| c.address == d.address && older(Some(f), d, c)) => {
+            Some(d) if d.action == "replace" && stale(f, d) => {
                 line["why"] = json!("older");
                 line["address"] = json!(d.address);
                 "skip"
