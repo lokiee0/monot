@@ -106,7 +106,7 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     let prompt = input["prompt"].as_str().unwrap_or("");
     let repo = git::Repo::find(input["cwd"].as_str().unwrap_or(""));
     let (ix, scopes) = index::open_for(&home, &crate::user_home(), repo.as_ref())?;
-    let turns = turns(input, prompt);
+    let turns = turns(input, sid, prompt);
     let scanner = scan::Scanner::new();
     let folder = repo.as_ref().map_or_else(
         || PathBuf::from(input["cwd"].as_str().unwrap_or("")),
@@ -203,19 +203,21 @@ fn recall_line(c: &index::Candidate) -> String {
     index::line(c, index::MAX_CHARS - index::FRAME.chars().count() - 1)
 }
 
-/// The session's turns, task notifications aside, oldest first, without the transcript's copy of the prompt.
-fn turns(input: &Value, prompt: &str) -> Vec<turn::Turn> {
+/// The session's turns, task notifications and those made with `MONOT=0` aside, oldest first, without the transcript's
+/// copy of the prompt.
+fn turns(input: &Value, sid: &str, prompt: &str) -> Vec<turn::Turn> {
     let path = Path::new(input["transcript_path"].as_str().unwrap_or(""));
     // ken: parses the whole transcript (p90 5 MB); read it from the end if pick ms grows with transcript size.
-    if crate::codex() {
+    let (mut turns, ask) = if crate::codex() {
         let data = codex::read(path).map(|j| j.data).unwrap_or_default();
-        return earlier(codex::turns(&data), &codex::marked(prompt));
-    }
-    if crate::opencode() {
-        let turns = opencode::read(path).map(|s| s.turns).unwrap_or_default();
-        return earlier(turns, &codex::marked(prompt));
-    }
-    earlier(turn::turns(&fs::read(path).unwrap_or_default()), prompt)
+        (codex::turns(&data), codex::marked(prompt))
+    } else if crate::opencode() {
+        (opencode::read(path).map(|s| s.turns).unwrap_or_default(), codex::marked(prompt))
+    } else {
+        (turn::turns(&fs::read(path).unwrap_or_default()), prompt.to_string())
+    };
+    extract::leave_hidden(sid, &mut turns);
+    earlier(turns, &ask)
 }
 
 /// The turns before the prompt: the transcript may already hold the prompt as its last turn's ask.
