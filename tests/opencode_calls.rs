@@ -247,6 +247,25 @@ fn a_waiting_fork_leaves_the_queue_when_the_user_turns_monot_off_in_its_parent()
 }
 
 #[test]
+fn a_session_that_is_turned_off_while_its_worker_or_its_pick_waits_goes_to_no_model() {
+    let w = world("off-waiting");
+    w.live(S1, 0, ASK, ANSWER);
+    let run = fs::File::create(w.monot().join("extract/run.lock")).unwrap();
+    run.lock().unwrap();
+    std::thread::scope(|s| {
+        let worker = s.spawn(|| work(&w, &[]).len());
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!worker.is_finished(), "the worker waits for the run of another one");
+        w.hook("off", S1, json!({}));
+        run.unlock().unwrap();
+        assert_eq!(worker.join().unwrap(), 0);
+    });
+    w.memory(&format!("repos/{APP}"), "walrus-dump", "gotcha", "The walrus dump waits for a flush", "Flush it.");
+    assert_eq!(pick(&w, "acme/made-up-model", json!({"text": r#"{"ids": []}"#})).len(), 0);
+    assert_eq!(w.log_of("pick")[0]["skip"], "off");
+}
+
+#[test]
 fn a_database_that_cannot_be_reached_now_keeps_its_place_in_the_queue() {
     use std::os::unix::fs::PermissionsExt;
     let w = world("unreachable");

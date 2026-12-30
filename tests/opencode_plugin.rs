@@ -67,16 +67,17 @@ fn a_session_that_is_archived_after_a_restart_is_read_without_a_new_prompt() {
 }
 
 #[test]
-fn two_waiting_prompts_each_get_their_pick_and_the_end_of_a_turn_can_tell_the_user_something() {
+fn each_prompt_of_a_request_gets_its_pick_and_the_end_of_a_turn_can_tell_the_user_something() {
     let w = World::new("plugin-two");
     symlink(env!("CARGO_BIN_EXE_monot"), program(&w)).unwrap();
     w.memory(&format!("repos/{APP}"), "walrus-dump", "gotcha", "The walrus dump waits for a flush", "Flush it.");
     w.session(S1);
     // A turn that ended well and shows no answer.
     w.user(S1, "msg_p", now(), ASK);
-    let did = drive(&w, "two prompts");
+    let did = drive(&w, "three prompts");
     let calls = did["calls"].as_array().unwrap();
-    assert_eq!(calls.len(), 2, "{did}");
+    assert_eq!(calls.len(), 2, "a prompt that OpenCode rejected goes to no model: {did}");
+    assert!(!did["calls"].to_string().contains("REJECTED"), "{did}");
     assert!(calls.iter().all(|c| c["model"] == json!({"providerID": "acme", "id": "made-up-model"})), "{did}");
     let told = |name: &str| did["steps"][name].to_string().contains("Monot cannot read the sessions of OpenCode 2.7.0");
     assert_eq!((told("second"), told("third"), told("fourth")), (false, true, false), "{did}");

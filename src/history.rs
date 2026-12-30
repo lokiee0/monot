@@ -77,8 +77,9 @@ pub fn transcripts(user_home: &Path) -> Vec<Session> {
     if shown("") {
         claude_transcripts(user_home, &mut out);
     }
-    if shown("opencode") && opencode_transcripts(&mut out) {
-        // OpenCode can run Claude Code as a model provider, which then writes a second copy of the session.
+    // OpenCode can run Claude Code as a model provider, which then writes a second copy of the session. A copy does not say
+    // whether Monot is off in the session.
+    if shown("opencode") && (opencode_transcripts(&mut out) || opencode::off_somewhere()) {
         out.retain(|s| s.agent() != "" || mcp::last_place(&s.path).is_none_or(|line| line["entrypoint"] != "opencode"));
     }
     if shown("codex") {

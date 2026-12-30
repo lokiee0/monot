@@ -100,6 +100,11 @@ fn pick(input: &Value, sid: &str, line: &mut Value) -> crate::Result<Option<Valu
     }
     let mut settings = Settings::load(&home)?;
     if crate::opencode() {
+        // The prompt can wait in OpenCode's queue while the user turns Monot off.
+        if opencode::off(Path::new(input["transcript_path"].as_str().unwrap_or("")))? {
+            line["skip"] = json!("off");
+            return Ok(None);
+        }
         // The plugin names the model of the request that this prompt starts, so the text goes where the session's goes.
         settings.model = opencode::model_for(&settings.model, input["model"].as_str().unwrap_or(""));
     }

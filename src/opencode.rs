@@ -119,8 +119,9 @@ pub fn installed(user_home: &Path) -> bool {
         let text = fs::read_to_string(config.join("opencode").join(name)).unwrap_or_default();
         let text = COMMENT.replace_all(&text, "$1");
         let settings: Value = serde_json::from_str(&COMMA.replace_all(&text, "$1$2")).unwrap_or_default();
-        let listed = |p: &Value| p.as_str().or(p["package"].as_str()).is_some_and(|p| !p.starts_with('-') && p.contains("rajnandan1/monot"));
-        settings["plugins"].as_array().is_some_and(|all| all.iter().any(listed))
+        let listed = |p: &Value| p.as_str().or(p["package"].as_str()).or(p[0].as_str()).is_some_and(|p| !p.starts_with('-') && p.contains("rajnandan1/monot"));
+        // OpenCode also reads the names and the shape of its version 1: `plugin`, and `[package, options]`.
+        ["plugins", "plugin"].iter().any(|key| settings[key].as_array().is_some_and(|all| all.iter().any(listed)))
     })
 }
 
@@ -179,7 +180,7 @@ fn metas(conn: &Connection, sid: Option<&str>) -> rusqlite::Result<Vec<Meta>> {
 pub fn list(db: &Path) -> rusqlite::Result<Vec<Meta>> {
     let mut all = metas(&open(db)?, None)?;
     let from: HashMap<String, Option<String>> = all.iter().map(|h| (h.id.clone(), h.from())).collect();
-    all.retain(|h| !turned_off(&h.id, |sid| Ok(from.get(sid).cloned().flatten())));
+    all.retain(|h| !turned_off(&h.id, |sid| Ok(from.get(sid).cloned().flatten())).unwrap_or(true));
     Ok(all)
 }
 
@@ -204,6 +205,8 @@ pub struct Session {
     pub turns: Vec<(Turn, usize)>,
     /// The cursor after each content row, and when that row ended.
     ends: Vec<(usize, i64)>,
+    /// The last prompt has no step, or its last step wrote tokens and holds nothing: a shape that Monot does not know.
+    pub blank: bool,
 }
 
 impl Session {
@@ -233,7 +236,7 @@ pub fn read(transcript: &Path) -> rusqlite::Result<Session> {
         "SELECT m.seq, m.type, m.id, m.time_created, m.data FROM {SESSIONS} JOIN session_message m ON {OWN}
          WHERE s.id = ?1 AND (m.type IN ('synthetic', 'idle') OR {CONTENT}) ORDER BY m.seq"
     );
-    let mut out = Session { turns: vec![], ends: vec![] };
+    let mut out = Session { turns: vec![], ends: vec![], blank: false };
     // A text that no person typed wakes an idle session, as an automation or the end of a subagent's work does.
     let (mut idle, mut woken) = (true, None);
     let mut rows = conn.prepare(&sql)?;
@@ -250,6 +253,7 @@ pub fn read(transcript: &Path) -> rusqlite::Result<Session> {
             }
             "user" => {
                 (idle, woken) = (false, None);
+                out.blank = true;
                 let prompt = text(&data["text"]);
                 let turn = Turn {
                     ask: codex::marked(&prompt),
@@ -266,6 +270,8 @@ pub fn read(transcript: &Path) -> rusqlite::Result<Session> {
             }
             _ => {
                 idle = false;
+                let held = parts.contains_key(&id) || data["content"].as_array().is_some_and(|c| !c.is_empty());
+                out.blank = !held && data["tokens"]["output"].as_u64() > Some(0);
                 out.turns.extend(woken.take().map(|turn| (turn, end)));
                 out.ends.push((end, data["time"]["completed"].as_i64().unwrap_or(at)));
                 let Some((turn, turn_end)) = out.turns.last_mut() else { continue };
@@ -360,23 +366,28 @@ pub fn model_for(set: &str, own: &str) -> String {
     if !set.is_empty() && same_provider(set, own) { set } else { own }.to_string()
 }
 
-/// Whether the user turned Monot off with `/monot off` in the session, or in one that it comes from.
-pub fn off(transcript: &Path) -> bool {
-    split(transcript).is_some_and(|(db, sid)| turned_off(sid, |sid| Ok(head(&db.join(sid))?.and_then(|h| h.from()))))
+/// The user turned Monot off in some session.
+pub fn off_somewhere() -> bool {
+    crate::home().join("off").is_dir()
 }
 
-/// `from` gives the session that one comes from. When it cannot, that session may be off, so this one counts as off.
-fn turned_off(sid: &str, from: impl Fn(&str) -> rusqlite::Result<Option<String>>) -> bool {
-    let off = crate::home().join("off");
-    let mut next = off.is_dir().then(|| sid.to_string());
+/// Whether the user turned Monot off with `/monot off` in the session, or in one that it comes from. A caller that would
+/// use the session takes an error as off, because the session that cannot be read may be the one that is off.
+pub fn off(transcript: &Path) -> rusqlite::Result<bool> {
+    let Some((db, sid)) = split(transcript) else { return Ok(false) };
+    turned_off(sid, |sid| Ok(head(&db.join(sid))?.and_then(|h| h.from())))
+}
+
+/// `from` gives the session that one comes from.
+fn turned_off(sid: &str, from: impl Fn(&str) -> rusqlite::Result<Option<String>>) -> rusqlite::Result<bool> {
+    let mut next = off_somewhere().then(|| sid.to_string());
     while let Some(sid) = next {
-        if crate::plain(&sid) && off.join(&sid).exists() {
-            return true;
+        if crate::plain(&sid) && crate::home().join("off").join(&sid).exists() {
+            return Ok(true);
         }
-        let Ok(up) = from(&sid) else { return true };
-        next = up;
+        next = from(&sid)?;
     }
-    false
+    Ok(false)
 }
 
 pub fn turn_off(sid: &str) -> crate::Result<()> {
@@ -403,14 +414,17 @@ pub fn input() -> crate::Result<Value> {
     let head = match head(&transcript) {
         Ok(Some(head)) => head,
         other => {
+            let error = other.err();
             input["skip"] = json!("unread");
-            input["error"] = json!(other.err().map(|e| e.to_string()));
+            // Such as a lock or a permission, which says nothing of the version.
+            input["passing"] = json!(error.as_ref().is_some_and(|e| !unknown(e)));
+            input["error"] = json!(error.map(|e| e.to_string()));
             return Ok(input);
         }
     };
     // `opencode run` sends an empty file list and no agent list, and the terminal app never does.
     let typed = input["prompt"].is_string() && !(input["files"] == 0 && input["agents"].is_null());
-    let skip = if off(&transcript) {
+    let skip = if off(&transcript).unwrap_or(true) {
         Some("off")
     } else if head.inner() || !head.typed && !typed {
         Some("session")

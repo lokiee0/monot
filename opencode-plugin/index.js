@@ -28,16 +28,9 @@ export default {
     const captured = new Map()
     const compacted = new Set()
     let toldOff = false
-    // The model of each session's next request, known once OpenCode builds that request.
-    const models = new Map()
-    const modelOf = (sid) => {
-      if (!models.has(sid)) {
-        let resolve
-        const promise = new Promise((done) => (resolve = done))
-        models.set(sid, { promise, resolve })
-      }
-      return models.get(sid)
-    }
+    // The picks that wait for the first request with their prompt, which names the model. A prompt that OpenCode
+    // rejects is in no request, so its pick never runs.
+    const waiting = new Map()
 
     // The user's own login makes the call, and monot gets the text or the reason.
     const generate = async ({ id, model, prompt }) => {
@@ -78,7 +71,7 @@ export default {
       })
 
     const job = async (args, input) => {
-      if (args[0] === "pick") input.model = await modelOf(input.session_id).promise
+      if (args[0] === "pick") input.model = await new Promise((resolve) => waiting.set(input.prompt_id, resolve))
       await monot(args, input)
     }
 
@@ -107,18 +100,16 @@ export default {
     await ctx.session.hook(
       "prompt",
       safe(async ({ sessionID, messageID, prompt }) => {
-        // A prompt that still waits for its request shares its promise with this one.
-        if (models.get(sessionID)?.known) models.delete(sessionID)
         const count = (list) => list?.length ?? null
         const { text, files, agents } = prompt
         await recall(sessionID, { prompt: text, prompt_id: messageID, files: count(files), agents: count(agents) })
       }),
     )
-    await ctx.session.hook("context", ({ sessionID, model }) => {
-      if (!ours.has(sessionID)) return
-      const next = modelOf(sessionID)
-      next.known = true
-      next.resolve(`${model.providerID}/${model.id}`)
+    await ctx.session.hook("context", ({ model, messages }) => {
+      for (const { id } of messages) {
+        waiting.get(id)?.(`${model.providerID}/${model.id}`)
+        waiting.delete(id)
+      }
     })
     await ctx.tool.hook(
       "execute.after",

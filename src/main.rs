@@ -371,7 +371,7 @@ fn opencode_hook(args: &[&str], started: u128) -> Result<()> {
     let (skip, first) = (input["skip"].as_str(), input["source"] == "startup" && args == ["recall"]);
     let tell = |line: &str| emit(&json!({"systemMessage": line}));
     match (args, skip) {
-        _ if monot_off() => {
+        _ if monot_off() && args != ["off"] => {
             if args == ["recall"] {
                 leave_out();
             }
@@ -422,6 +422,9 @@ fn opencode_unread(sid: &str, input: &Value) -> Result<()> {
     let version = input["version"].as_str().unwrap_or("");
     log(json!({"event": "unread", "session": sid, "opencode_version": version, "error": input["error"]}));
     let marker = home().join("opencode-unread");
+    if input["passing"] == true {
+        return Ok(());
+    }
     if fs::read_to_string(&marker).is_ok_and(|told| told.trim() == version) {
         return Ok(());
     }
@@ -1460,14 +1463,16 @@ fn capture_job() -> Result<()> {
     result
 }
 
-/// The last turn of an OpenCode session. A turn that ended well and shows no answer is one that Monot cannot read. The
-/// `monot import` that a user typed is no turn of their work, but OpenCode cannot keep it from the model.
+/// The last turn of an OpenCode session, None after `/monot off`. The `monot import` that a user typed is no turn of their
+/// work, but OpenCode cannot keep it from the model.
 fn opencode_turn(job: &Value, sid: &str, path: &str) -> Result<Option<turn::Turn>> {
-    let turn = opencode::read(Path::new(path))?.turns.pop().map(|(t, _)| t);
-    if turn.as_ref().is_some_and(|t| extract::import::asked(&t.ask)) {
+    let mut session = opencode::read(Path::new(path))?;
+    let turn = session.turns.pop().map(|(t, _)| t);
+    // The user can turn Monot off while this reads a long session.
+    if turn.as_ref().is_some_and(|t| extract::import::asked(&t.ask)) || opencode::off(Path::new(path))? {
         return Ok(None);
     }
-    if job["ended"] == "idle" && !turn.as_ref().is_some_and(|t| t.answered) {
+    if job["ended"] == "idle" && session.blank {
         opencode_unread(sid, job)?;
     } else {
         let _ = fs::remove_file(home().join("opencode-unread"));

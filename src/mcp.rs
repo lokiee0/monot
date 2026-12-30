@@ -723,7 +723,7 @@ impl ServerHandler for Server {
         {
             server.session = session.to_string();
         }
-        if crate::opencode() && opencode::off(&opencode::transcript_of(&server.session)) {
+        if crate::opencode() && opencode::off(&opencode::transcript_of(&server.session)).unwrap_or(true) {
             let off = "Monot is off in this session, so it answers nothing here. Go on without it.";
             return Ok(CallToolResponse::Complete(CallToolResult::error(vec![ContentBlock::text(off)])));
         }

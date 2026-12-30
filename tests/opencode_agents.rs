@@ -46,6 +46,9 @@ fn the_copy_of_claude_code_stays_when_monot_cannot_read_opencodes_sessions() {
     w.sql("ALTER TABLE session_message RENAME TO session_event", []);
     let list = Mcp::start(&w, &["mcp"]).tool("", "history", json!({}));
     assert!(list.starts_with("cccccccc-0000-4000-8000-000000000001 "), "{list}");
+    // The copy may be that of a session where Monot is off.
+    w.write(&format!("off/{S2}"), "");
+    assert_eq!(Mcp::start(&w, &["mcp"]).tool("", "history", json!({})), "No session has a transcript.");
 }
 
 #[test]
@@ -55,6 +58,7 @@ fn only_a_plugin_entry_of_opencodes_settings_says_that_monot_is_in_it() {
         ("{\n  // \"none\"\n  \"$schema\": \"https://opencode.ai/config.json\", /* one */\n  \"plugins\": [\"a\", {\"package\": \"github:rajnandan1/monot\"}, ], // two\n}", true),
         ("{\"plugins\": [\"a\" /* , \"github:rajnandan1/monot\" */]} // github:rajnandan1/monot was here", false),
         (r#"{"plugins": ["-github:rajnandan1/monot"]}"#, false),
+        (r#"{"plugin": ["a", ["github:rajnandan1/monot", {}]]}"#, true),
         (r#"{"plugins": [], "instructions": ["https://github.com/rajnandan1/monot"]}"#, false),
     ];
     for (n, (settings, installed)) in cases.into_iter().enumerate() {

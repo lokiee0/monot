@@ -4122,13 +4122,18 @@ fn extracted_to_end(w: &World, sid: &str) -> Value {
     w.hook(&["extract"], sid, json!({}));
     let len = fs::metadata(w.root.join(format!("{sid}.jsonl"))).unwrap().len();
     let started = Instant::now();
-    loop {
+    for n in 1.. {
         if let Some(line) = log_of(w, "extract").into_iter().find(|e| e["session"] == sid && e["to"] == len) {
             return line;
         }
         assert!(started.elapsed() < Duration::from_secs(20), "no extract line of {sid} to byte {len}");
         std::thread::sleep(Duration::from_millis(50));
+        // The worker of the turn's end can hold the lock while this one starts, and with `MONOT_POLL=0` neither comes back.
+        if n % 40 == 0 {
+            w.hook(&["extract"], sid, json!({}));
+        }
     }
+    unreachable!()
 }
 
 fn dedupe_lines(w: &World, action: &str) -> Vec<Value> {

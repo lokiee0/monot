@@ -109,6 +109,10 @@ fn only_a_turn_that_ended_well_without_an_answer_counts_as_unread_and_a_readable
         w.hook("capture", S1, json!({"ended": ended}));
         assert_eq!(w.read("opencode-unread"), "", "{ended}");
     }
+    // A model that wrote nothing.
+    w.assistant(S1, "msg_0", START + 500, &[], json!({"tokens": {"input": 60, "output": 0}}));
+    w.hook("capture", S1, json!({"ended": "idle"}));
+    assert_eq!(w.read("opencode-unread"), "");
     // Rows of a later OpenCode whose content is in another place.
     w.assistant(S1, "msg_2", START + 1000, &[], json!({}));
     let told = w.hook("capture", S1, json!({"ended": "idle"}));

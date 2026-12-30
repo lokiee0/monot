@@ -435,14 +435,21 @@ pub fn work() -> crate::Result<()> {
             continue;
         }
         let Ok(mut settings) = settings() else { break };
-        if let Some(own) = own_model {
-            settings.model = opencode::model_for(&settings.model, &own);
+        if let Some(own) = &own_model {
+            settings.model = opencode::model_for(&settings.model, own);
         }
         let started = crate::now_ms();
         let run = match kept {
             Some(why) => Ok(json!({"event": "extract", "session": sid, "from": e.cursor, "to": size, "skip": why})),
             None => {
                 one_run.lock()?;
+                // The wait can take minutes, and the user can turn Monot off or change the login in that time.
+                let path = Path::new(&e.transcript);
+                if e.opencode() && (opencode::off(path).unwrap_or(true) || opencode::model_of(path).ok() != own_model) {
+                    one_run.unlock()?;
+                    tried.remove(&sid);
+                    continue;
+                }
                 let run = extract(&sid, &e, &settings, scanner.get_or_init(scan::Scanner::new));
                 one_run.unlock()?;
                 run
@@ -546,12 +553,15 @@ fn next_due(
             }
             head = opencode::head(transcript).ok().flatten();
             match &head {
-                // A fork can be in the queue when the user turns Monot off in the session that it comes from.
-                Some(_) if opencode::off(transcript) => {
-                    let _ = fs::remove_file(&path);
-                    continue;
-                }
-                Some(head) => head.size,
+                Some(head) => match opencode::off(transcript) {
+                    Ok(false) => head.size,
+                    // A fork can be in the queue when the user turns Monot off in the session that it comes from.
+                    Ok(true) => {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    Err(_) => continue,
+                },
                 None => {
                     if opencode::gone(transcript) {
                         let _ = fs::remove_file(&path);

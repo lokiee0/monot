@@ -171,6 +171,28 @@ fn a_session_that_monot_cannot_read_is_told_once_for_each_version_and_logged_eac
 }
 
 #[test]
+fn a_database_that_cannot_be_opened_now_says_nothing_of_the_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("unread-now");
+    w.session(S1);
+    let mode = |mode| std::fs::set_permissions(w.db.parent().unwrap(), std::fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    let lines = w.prompt(S1, "msg_1", ASK);
+    mode(0o755);
+    assert_eq!((lines, w.log_of("unread").len(), w.read("opencode-unread")), (vec![], 1, String::new()));
+}
+
+#[test]
+fn a_session_can_be_turned_off_while_the_whole_server_is_off() {
+    let mut w = planted("off-twice");
+    w.session(S1);
+    w.set("MONOT", "0");
+    assert_eq!(notices(&w.hook("off", S1, json!({}))), [SESSION_OFF]);
+    w.set("MONOT", "");
+    assert_eq!(w.prompt(S1, "msg_1", ASK), Vec::<Value>::new());
+}
+
+#[test]
 fn a_broken_input_ends_well_and_logs_the_error() {
     let w = World::new("errors");
     for input in ["not json\n", "", "{\"session_id\": \"../x\"}\n"] {
