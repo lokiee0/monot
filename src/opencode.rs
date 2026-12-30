@@ -406,6 +406,15 @@ pub fn transcript_of(sid: &str) -> PathBuf {
     database().join(sid)
 }
 
+/// The session that a subagent works for, also when another subagent started it.
+fn main_of(sub: &Meta) -> Option<Meta> {
+    let mut main = head(&transcript_of(sub.parent.as_ref()?)).ok()??;
+    while let Some(parent) = &main.parent {
+        main = head(&transcript_of(parent)).ok()??;
+    }
+    Some(main)
+}
+
 /// A hook's or a job's input. The plugin sends what only it knows, and a hook's input gets the rest from the database,
 /// with `skip` when Monot does nothing in the session.
 pub fn input() -> crate::Result<Value> {
@@ -431,9 +440,12 @@ pub fn input() -> crate::Result<Value> {
     };
     // `opencode run` sends an empty file list and no agent list, and the terminal app never does.
     let typed = input["prompt"].is_string() && !(input["files"] == 0 && input["agents"].is_null());
+    // A tool call of a subagent brings the rules of the session that it works for.
+    let main = input["tool"].is_string().then(|| main_of(&head)).flatten();
+    let whose = main.as_ref().unwrap_or(&head);
     let skip = if off(&transcript).unwrap_or(true) {
         Some("off")
-    } else if head.inner() || !head.typed && !typed {
+    } else if whose.inner() || !whose.typed && !typed {
         Some("session")
     } else {
         too_old(input["version"].as_str().unwrap_or("")).then_some("too_old")
@@ -444,6 +456,10 @@ pub fn input() -> crate::Result<Value> {
     input["compacted"] = json!(head.compacted);
     input["last"] = json!(head.last);
     input["source"] = json!(source(&sid, &head));
+    if let Some(main) = main {
+        input["session_id"] = json!(main.id);
+        input["agent_id"] = json!(sid);
+    }
     if input["prompt_id"].is_null() {
         input["prompt_id"] = json!(head.asked);
     }

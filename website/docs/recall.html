@@ -92,7 +92,7 @@ Monot: the user's standing habits. global/ ones apply in every repo; github.com/
 - global/small-commits: Keep each commit to one change
 - github.com/acme/exporter/export-dates: Name export files by date</code></pre></div>
 <details class="more"><summary>Details</summary><p>Global habits come first. The repo's come next: the ones you said, then ones of unknown origin, such as from an older version, then ones that only stood in a brief or other pasted text. Those last lines end with <code>(from pasted text)</code>, and the list says that they give way to every other line. Each group is newest change first. When the list holds both global and repo lines, it says that a repo line wins over a global line that disagrees. Past 9,900 characters, a last line counts the habits left out. A flagged preference is left out until the flag clears.</p></details>
-<p>A repo rule that did not fit the list still arrives. Monot shows it after the first tool call that touches its files or commands.</p>
+<p>A repo rule that did not fit the list still arrives. Monot shows it after the first tool call that touches its files or commands. A subagent, a helper agent that the assistant starts, gets no list, so every repo rule reaches it this way.</p>
 <div class="code code-wrap" data-copy-root><div class="code-bar"><span>example</span><button class="copy" type="button" aria-label="copy this code"><span>Copy</span></button></div><pre><code><span class="c"># the rule's file holds this line</span>
 when: file:web/**
 <span class="c"># after the assistant reads web/pages/a.js, it sees</span>

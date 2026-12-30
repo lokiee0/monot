@@ -232,4 +232,23 @@ fn opencode_gets_the_typed_rules_of_a_repo_first_and_a_left_out_rule_from_the_wo
     let out = call("read", json!({"path": path("lib/a.rs")}));
     assert!(has(&out, "read"), "{out}");
     assert_eq!(call("read", json!({"path": path("lib/a.rs")})), "", "each rule comes once");
+
+    // A subagent, and one that it starts, get the rules of the session that they work for.
+    let read = |sid: &str| texts(&w.hook("deliver", sid, json!({"tool": "read", "tool_input": {"path": path("lib/a.rs")}, "status": "completed"})));
+    for (sid, parent) in [(S2, S1), ("ses_00000000000000000000000003", S2)] {
+        w.session(sid);
+        w.change(sid, "parent_id", parent);
+        let out = read(sid);
+        assert!(has(&out, "read") && !has(&out, "shell"), "{out}");
+        assert_eq!(read(sid), "", "each rule comes once to each subagent");
+    }
+    let last = "ses_00000000000000000000000004";
+    w.session(last);
+    w.change(last, "parent_id", S1);
+    let side = |on: bool| w.change(S1, "metadata", json!({"$opencode_experimental_side": on}).to_string());
+    side(true);
+    assert_eq!(read(last), "", "a subagent of a side question");
+    side(false);
+    w.hook("off", S1, json!({}));
+    assert_eq!(read(last), "", "Monot is off in the session");
 }
