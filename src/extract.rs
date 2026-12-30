@@ -407,6 +407,7 @@ pub fn work() -> crate::Result<()> {
     let ours = file_id(&exe);
     let one_run = fs::File::create(dir.join("run.lock"))?;
     let (mut other_account, mut told) = (0, false);
+    let mut stops: HashMap<String, u32> = HashMap::new();
     loop {
         if file_id(&exe) != ours {
             crate::log(json!({"event": "extract", "stop": "new binary"}));
@@ -443,6 +444,10 @@ pub fn work() -> crate::Result<()> {
         if let Some(own) = &own_model {
             settings.model = opencode::model_for(&settings.model, own);
         }
+        // One stop can be the fault of the session's text, so a second session tries the model too.
+        if stops.get(&settings.model) >= Some(&2) {
+            continue;
+        }
         let started = crate::now_ms();
         let run = match kept {
             Some(why) => Ok(json!({"event": "extract", "session": sid, "from": e.cursor, "to": size, "skip": why})),
@@ -477,6 +482,11 @@ pub fn work() -> crate::Result<()> {
             }
             Err(Fail::Stop(why)) => {
                 crate::log(json!({"event": "extract", "session": sid, "stop": why}));
+                // Each OpenCode session has its own model, so one that fails must not keep the others waiting.
+                if crate::opencode() && opencode::wait(Duration::ZERO) {
+                    *stops.entry(settings.model).or_default() += 1;
+                    continue;
+                }
                 break;
             }
         }

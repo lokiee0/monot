@@ -349,9 +349,10 @@ fn an_import_takes_nothing_from_a_session_that_is_turned_off_while_it_runs() {
 #[test]
 fn a_failed_call_is_a_strike_or_stops_the_run() {
     let cases = [
-        ("model", json!({"error": "Model not found: acme/gone", "kind": "ModelNotFoundError"}), "strike", "opencode: Model not found"),
+        // OpenCode says this also of each model of a provider without a login, which can come back.
+        ("model", json!({"error": "Model not found: acme/gone"}), "stop", "opencode: Model not found"),
         ("window", json!({"error": "This request exceeds the context window"}), "strike", "context length"),
-        ("limit", json!({"error": "You have hit your usage limit", "kind": "SessionError"}), "stop", "opencode: You have hit your usage limit"),
+        ("limit", json!({"error": "You have hit your usage limit"}), "stop", "opencode: You have hit your usage limit"),
         ("network", json!({"error": "fetch failed"}), "stop", "opencode: fetch failed"),
     ];
     for (name, answer, class, why) in cases {
@@ -369,6 +370,28 @@ fn a_failed_call_is_a_strike_or_stops_the_run() {
     let fenced = json!({"text": "```json\n{\"facts\": []}\n```"});
     assert_eq!(work(&w, &[json!({"text": "I found nothing."}), fenced]).len(), 2);
     assert_eq!(w.log_of("extract")[0]["strike"], Value::Null);
+}
+
+#[test]
+fn a_model_that_fails_does_not_keep_the_sessions_of_another_model_waiting() {
+    let w = world("other-model");
+    let ids: Vec<String> = (1..=5).map(|n| format!("ses_000000000000000000000002{n:02}")).collect();
+    for (n, sid) in ids.iter().enumerate() {
+        w.session(sid);
+        w.live(sid, 0, ASK, ANSWER);
+        let model = json!({"id": "m", "providerID": if n < 4 { "gone" } else { "acme" }}).to_string();
+        w.sql("UPDATE session_message SET data = json_set(data, '$.model', json(?1), '$.time.completed', ?2) WHERE session_id = ?3 AND type = 'assistant'",
+              rusqlite::params![model, START + n as i64, sid]);
+    }
+    let lines = w.plugin(&["extract", "--job", "--opencode"], &Value::Null, |call| match call["model"]["providerID"].as_str() {
+        Some("gone") => json!({"error": "Model not found: gone/m"}),
+        _ => facts(&[]),
+    });
+    let asked: Vec<&str> = lines.iter().filter_map(|l| l["model"]["providerID"].as_str()).collect();
+    assert_eq!(asked, ["gone", "gone", "acme"]);
+    let done: Vec<bool> = ids.iter().map(|sid| w.entry(sid)["cursor"] != 0).collect();
+    assert_eq!(done, [false, false, false, false, true]);
+    assert_eq!(w.entry(&ids[0])["strikes"].as_u64().unwrap_or(0), 0);
 }
 
 #[test]

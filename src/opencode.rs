@@ -546,8 +546,7 @@ pub fn call(model: &str, prompt: &str, limit: Duration) -> Result<String, Fail> 
         if ["context length", "context window", "too long", "too large"].iter().any(|p| low.contains(p)) {
             return Err(Fail::Strike("context length".into()));
         }
-        let why = format!("opencode: {}", error.chars().take(80).collect::<String>());
-        // A model that the provider no longer has is the session's fault, and a login or a network error is not.
-        return Err(if reply["kind"] == "ModelNotFoundError" { Fail::Strike(why) } else { Fail::Stop(why) });
+        // Also a model that is not found: OpenCode says that of each model of a provider without a login.
+        return Err(Fail::Stop(format!("opencode: {}", error.chars().take(80).collect::<String>())));
     }
 }

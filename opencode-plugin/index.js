@@ -38,7 +38,7 @@ export default {
         const { text } = await ctx.experimental.generate.text({ model, prompt })
         return { id, text }
       } catch (e) {
-        return { id, error: String(e?.message || e), kind: e?._tag ?? e?.name }
+        return { id, error: String(e?.message || e) }
       }
     }
 

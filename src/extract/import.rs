@@ -542,6 +542,9 @@ fn import(repo: &git::Repo, input: &Value) -> Result<(Value, String), Fail> {
         s.tries = 2;
         line["proposed"] = json!(proposed.len());
 
+        // The wait for this lock can take minutes, so it comes before the check of each session below.
+        let one_run = fs::File::create(crate::home().join("extract/run.lock"))?;
+        one_run.lock()?;
         let mut screen = Screen::default();
         let today = &record::iso(crate::now_secs())[..10];
         let mut facts = vec![];
@@ -567,8 +570,6 @@ fn import(repo: &git::Repo, input: &Value) -> Result<(Value, String), Fail> {
             folder: repo.folder.display().to_string(),
             ..Default::default()
         };
-        let one_run = fs::File::create(crate::home().join("extract/run.lock"))?;
-        one_run.lock()?;
         let (ix, scopes) = open_index(&e)?;
         line = store(Run {
             sid: "import",
