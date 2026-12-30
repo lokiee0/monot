@@ -9520,6 +9520,28 @@ fn what_was_asked_after_a_resume_with_monot_0_is_never_extracted() {
 }
 
 #[test]
+fn a_worker_that_waits_reads_no_turn_made_with_monot_0_during_the_wait() {
+    let (mut w, _) = rules_world("hidden-wait");
+    let p = Provider::start(vec![answer(json!({"facts": []}))]);
+    extraction_on(&w, &p);
+    let first = [ago(5, user("first about the walrus")), said("One.", None)];
+    let path = queue(&w, "S1", &first, json!({"ended": true}));
+    let run = fs::File::create(w.home.join(".monot/extract/run.lock")).unwrap();
+    run.lock().unwrap();
+    let mut worker = w.spawn(&["extract", "--job"]);
+    std::thread::sleep(Duration::from_millis(1000));
+    w.off = true;
+    w.hook(&["handoff"], "S1", json!({"source": "resume"}));
+    let entry: Value = serde_json::from_str(&fs::read_to_string(w.home.join(".monot/extract/S1.json")).unwrap()).unwrap();
+    let secret = stamped(entry["hidden"][0][0].as_u64().unwrap(), user("second about the seal"));
+    fs::write(&path, format!("{}{secret}\n", fs::read_to_string(&path).unwrap())).unwrap();
+    drop(run);
+    assert!(worker.wait().unwrap().success());
+    let sent = input_of(&p, 0);
+    assert!(sent.contains("first about") && !sent.contains("second about"), "{sent}");
+}
+
+#[test]
 fn a_session_that_started_with_monot_0_gives_its_first_turns_to_no_call() {
     let (mut w, repo) = rules_world("hidden-start");
     w.memory(&repo, "walrus-header", "decision", OLD, "The walrus export puts the header row first", "The header row comes first.");

@@ -216,7 +216,7 @@ fn turns(input: &Value, sid: &str, prompt: &str) -> Vec<turn::Turn> {
     } else {
         (turn::turns(&fs::read(path).unwrap_or_default()), prompt.to_string())
     };
-    extract::leave_hidden_of(sid, &mut turns);
+    extract::leave_hidden(sid, &mut turns);
     earlier(turns, &ask)
 }
 

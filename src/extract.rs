@@ -390,21 +390,18 @@ pub fn hide(sid: &str, on: bool) -> crate::Result<()> {
     })
 }
 
-/// Takes out what the user asked while the session ran with `MONOT=0`, and says how many turns that were.
-fn leave_hidden(turns: &mut Vec<(Turn, usize)>, hidden: &[(i64, i64)]) -> usize {
-    let all = turns.len();
-    turns.retain(|(t, _)| !hidden.iter().any(|(from, until)| (*from..*until).contains(&t.at)));
-    all - turns.len()
-}
-
-/// The same for a pick, which can run before the session has a queue entry.
-pub fn leave_hidden_of(sid: &str, turns: &mut Vec<(Turn, usize)>) {
+/// Takes out what the user asked while the session ran with `MONOT=0`, and says how many turns that were. Called after
+/// the read of the turns, so that a session which goes on with `MONOT=0` during a wait hides them too.
+pub fn leave_hidden(sid: &str, turns: &mut Vec<(Turn, usize)>) -> usize {
     let hidden = match load(&entry_path(sid)) {
         Some(e) => e.hidden,
+        // A pick can run before the session has an entry.
         None if import::left_out(sid) => vec![(0, i64::MAX)],
         None => vec![],
     };
-    leave_hidden(turns, &hidden);
+    let all = turns.len();
+    turns.retain(|(t, _)| !hidden.iter().any(|(from, until)| (*from..*until).contains(&t.at)));
+    all - turns.len()
 }
 
 /// Takes a session out of the queue, so no later worker reads it.
@@ -769,7 +766,7 @@ fn extract(sid: &str, e: &Entry, s: &Settings, scanner: &scan::Scanner) -> Resul
         return Err(Fail::Strike("no repo identity".into()));
     }
     let Source { mut turns, to, last_time } = if e.opencode() { read_rows(e)? } else { read_file(sid, e)? };
-    let hidden = leave_hidden(&mut turns, &e.hidden);
+    let hidden = leave_hidden(sid, &mut turns);
     let split = first_new(&turns, e.cursor);
     let mut detail = json!({"event": "extract", "session": sid, "from": e.cursor, "to": to, "model": s.model});
     if hidden > 0 {
