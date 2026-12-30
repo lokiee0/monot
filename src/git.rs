@@ -495,7 +495,8 @@ mod tests {
             fs::write(&config, format!("{base}{added}")).unwrap();
             Repo::find(tmp.to_str().unwrap()).unwrap().identity
         };
-        let url = "git@github.com:someone/app.git";
+        // A host that no `insteadOf` in the Git settings of a developer can rewrite.
+        let url = "https://git.example.invalid/someone/app.git";
         fs::write(tmp.join(".git/more"), format!("[remote \"origin\"]\n\turl = {url}\n")).unwrap();
         for added in [
             format!("[remote \"origin\"]\n\turl = {url}\n"),
@@ -503,7 +504,7 @@ mod tests {
             format!("[remote.origin]\n\turl = {url}\n"),
             "[include]\n\tpath = more\n".to_string(),
         ] {
-            assert_eq!(identity(&added), "github.com/someone/app", "{added}");
+            assert_eq!(identity(&added), "git.example.invalid/someone/app", "{added}");
         }
         assert_eq!(identity(""), format!("local{}", tmp.display()));
         fs::remove_dir_all(tmp).unwrap();
