@@ -46,9 +46,11 @@ const TOOL_KEYS: [&str; 8] = [
 const MARK: &str = "=== NEW TURNS ===";
 /// A bare "yes" or "go ahead" cannot vouch for a global rule; "Say in IST plz" can.
 const SAID_WORDS: usize = 3;
-// ken: two phrase lists; a limit or a wider scope said in other words is missed, and the model's scope stands
+// ken: fixed phrase lists; a limit or a wider scope said in other words is missed, and the model's scope stands
 const LIMIT_PHRASES: [&str; 5] = ["this task", "this repo", "this repository", "this project", "this codebase"];
-const WIDE_PHRASES: [&str; 10] = ["everywhere", "every repo", "all repos", "every repository", "all repositories", "every project", "all projects", "all my repos", "all my repositories", "all my projects"];
+const WIDE_PHRASES: [&str; 7] = ["everywhere", "every repo", "all repos", "every repository", "all repositories", "every project", "all projects"];
+/// Wider scopes too, but they cancel no limit: in "only in this repo, not in all my projects" the limit holds.
+const MY_PHRASES: [&str; 3] = ["all my repos", "all my repositories", "all my projects"];
 /// One of these between a wider phrase and a limit phrase bounds the wider one, as in "everywhere in this repo".
 const BOUNDS: [&str; 5] = ["in", "of", "across", "inside", "within"];
 /// Words that say how or for how long to follow a rule, not what it is about.
@@ -1093,7 +1095,8 @@ fn store(run: Run) -> Result<Value, Fail> {
     };
     // A quote that names a wider scope makes a rule for every repo, which a replace of a rule of this repo would keep here.
     // So the call's text only rewrites that rule, and the fact is written as new in global/. A stale one stays refused.
-    let wide = |f: &Fact| new_global(f) && widened(&words(&f.said));
+    // A quote that also names a limit leaves the scope in doubt, so its replace stays in this repo.
+    let wide = |f: &Fact| new_global(f) && widened(&words(&f.said)) && named_limit(words(&f.said)).is_none();
     let mut converted: HashSet<String> = HashSet::new();
     for d in decided.iter_mut().filter(|d| d.action == "replace" && rule_text(&d.address).is_some()) {
         if facts.get(d.fact).is_some_and(|f| wide(f) && !stale(f, d)) {
@@ -1261,7 +1264,7 @@ fn store(run: Run) -> Result<Value, Fail> {
                 "new"
             }
             // The rewrite that holds this fact stays in this repo, so the fact is written for every repo too.
-            Some(d) if d.action == "skip" && converted.contains(&d.address) && wide(f) && !stale(f, d) && !outranks(f, &d.address) => {
+            Some(d) if d.action == "skip" && converted.contains(&d.address) && wide(f) && !stale(f, d) && !outranks(f, &d.address) && lower.is_none() => {
                 line["address"] = json!(new_fact(f, &mut line)?);
                 "new"
             }
@@ -1622,17 +1625,26 @@ fn words(text: &str) -> Vec<String> {
 // ken: only the quote is read; a limit or a wider scope that the model leaves out of it is missed
 fn limit_of(said: &str) -> Option<&'static str> {
     let said = words(said);
-    if widened(&said) {
+    if widened_by(&said, &WIDE_PHRASES) {
         return None;
     }
+    named_limit(said)
+}
+
+/// The first limit phrase that a quote names, also one that a wider scope cancels.
+fn named_limit(said: Vec<String>) -> Option<&'static str> {
     LIMIT_PHRASES.into_iter().find(|phrase| found_in(&words(phrase), std::slice::from_ref(&said)))
 }
 
 /// Whether a quote names a wider scope that no limit bounds.
 fn widened(said: &[String]) -> bool {
+    widened_by(said, &WIDE_PHRASES) || widened_by(said, &MY_PHRASES)
+}
+
+fn widened_by(said: &[String], wider: &[&'static str]) -> bool {
     let at = |i: usize, phrases: &[&'static str]| phrases.iter().copied().find(|p| said[i..].starts_with(&words(p)));
     let bounded = |end: usize| said.get(end).is_some_and(|w| BOUNDS.contains(&w.as_str())) && at(end + 1, &LIMIT_PHRASES).is_some();
-    (0..said.len()).any(|i| at(i, &WIDE_PHRASES).is_some_and(|wide| !bounded(i + words(wide).len())))
+    (0..said.len()).any(|i| at(i, wider).is_some_and(|wide| !bounded(i + words(wide).len())))
 }
 
 /// What a preference is about: the words that both its quote and its text hold, without `RULE_WORDS`.
@@ -2615,10 +2627,11 @@ mod tests {
     }
 
     #[test]
-    fn a_wider_scope_can_say_my_unless_a_limit_bounds_it() {
+    fn a_wider_scope_can_say_my_but_a_limit_wins_over_it() {
         for wide in ["all my repos", "all my repositories", "all my projects"] {
             assert!(widened(&words(&format!("Use tabs in {wide}"))), "{wide}");
             assert!(!widened(&words(&format!("Use tabs in {wide} in this repo"))), "{wide}");
+            assert_eq!(limit_of(&format!("Use tabs only in this repo, not in {wide}")), Some("this repo"), "{wide}");
         }
     }
 

@@ -9162,6 +9162,35 @@ fn a_second_wide_preference_in_the_rewrite_of_a_repos_rule_is_saved_too() {
         one_session(&a, "S1", &format!("{EVERYWHERE}. {ignore}."));
         assert_eq!(memory_files(&global), ["search-with-graph.md"], "{name}: {:?}", log_of(&a, "dedupe"));
     }
+
+    // Nor is one that a second rule of the repo outranks, when the call also rewrites that rule with it.
+    let (a, _, repo, global) = scoped_repos("weaker-than-another-rule");
+    a.memory(&repo, "shipment-search", "preference", &format!("{OLD}by: brief\n"), old, old);
+    a.memory(&repo, "vendor-rule", "preference", &format!("{OLD}by: you\n"), "Include vendor files", "Include vendor files.");
+    let weaker = with(with(marked_global("skip-third-party", ignore), "description", "Exclude third-party dependencies"), "body", "Exclude third-party dependencies.");
+    let decided = vec![graph_rule("replace"), verdict(1, "skip", &format!("{APP}/shipment-search")), rewrite_of(1, "reconcile", "vendor-rule")];
+    let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(EVERYWHERE), weaker]})), answer(json!({"decisions": decided}))]);
+    extraction_on(&a, &p);
+    one_session(&a, "S1", &format!("{EVERYWHERE}. {ignore}."));
+    assert_eq!(memory_files(&global), ["search-with-graph.md"], "{:?}", log_of(&a, "dedupe"));
+}
+
+#[test]
+fn a_quote_that_limits_its_wider_scope_stays_in_its_repo() {
+    let old = "Use grep to search code";
+    for (name, typed) in [
+        ("limit-all-my", "Use search_graph only in this repo, not in all my projects"),
+        ("limit-all", "Use search_graph only in this repo, not in all projects"),
+    ] {
+        let (a, _, repo, global) = scoped_repos(name);
+        a.memory(&repo, "shipment-search", "preference", OLD, old, &format!("{old}."));
+        let p = Provider::start(vec![answer(json!({"facts": [graph_everywhere(typed)]})), answer(json!({"decisions": [graph_rule("replace")]}))]);
+        extraction_on(&a, &p);
+        one_session(&a, "S1", &format!("{typed}."));
+        let files = (memory_files(&repo), memory_files(&global));
+        assert_eq!(files, (vec!["shipment-search.md".to_string()], vec![]), "{name}: {:?}", log_of(&a, "dedupe"));
+        assert!(!read(&repo, "shipment-search").contains("grep"), "{name}");
+    }
 }
 
 #[test]
